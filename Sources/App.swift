@@ -9,7 +9,7 @@ let sun = Color(red:1.0,green:0.43,blue:0.06)
 struct PVBadge:View {
     var body:some View {
         HStack(spacing:9) {
-            Image("PVMark").resizable().frame(width:32,height:32).clipShape(RoundedRectangle(cornerRadius:8,style:.continuous))
+            Image(uiImage:UIImage(named:"PVMark") ?? UIImage()).resizable().frame(width:32,height:32).clipShape(RoundedRectangle(cornerRadius:8,style:.continuous))
             Text("Zalo PV").font(.system(size:19,weight:.bold,design:.rounded))
             Text("iOSVN").font(.system(size:10,weight:.bold,design:.rounded)).tracking(0.8).foregroundStyle(brand)
                 .padding(.horizontal,8).padding(.vertical,4).background(brand.opacity(0.12),in:Capsule())
@@ -66,18 +66,16 @@ func openZalo(_ channel: Channel) {
     init() {
         // Only temporary copies created by this app live here.
         try? FileManager.default.removeItem(at: OriginalFile.folder)
-        do {
-            var dir = url.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
-            var v = URLResourceValues()
-            v.isExcludedFromBackup = true
-            try dir.setResourceValues(v)
-            if FileManager.default.fileExists(atPath:url.path) {
-                book = try Book.decode(Data(contentsOf:url))
+        load()
+        // store.json uses complete file protection: a launch before the iPhone
+        // is unlocked cannot read it. Retry as soon as protected data returns.
+        NotificationCenter.default.addObserver(forName:UIApplication.protectedDataDidBecomeAvailableNotification,
+                                               object:nil,queue:.main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.readOnly else { return }
+                self.load()
+                if !self.readOnly { self.error = "" }
             }
-        } catch {
-            self.readOnly = true
-            self.error = "Không mở được sổ. Dữ liệu cũ được giữ nguyên. Hãy thử lại sau khi mở khóa máy."
         }
         #if targetEnvironment(simulator)
         if CommandLine.arguments.contains("-preview") {
@@ -89,6 +87,22 @@ func openZalo(_ channel: Channel) {
             book.orders.append(Order(client:c.id,title:"Bộ quà tháng 12",amount:1950000,state:.paid))
         }
         #endif
+    }
+    private func load() {
+        do {
+            var dir = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+            var v = URLResourceValues()
+            v.isExcludedFromBackup = true
+            try dir.setResourceValues(v)
+            if FileManager.default.fileExists(atPath:url.path) {
+                book = try Book.decode(Data(contentsOf:url))
+            }
+            readOnly = false
+        } catch {
+            self.readOnly = true
+            self.error = "Không mở được sổ. Dữ liệu cũ được giữ nguyên. Hãy thử lại sau khi mở khóa máy."
+        }
     }
     @discardableResult func update(_ mutate:(inout Book)->Void) -> Bool {
         guard !readOnly else { error = "Sổ đang bị khóa để bảo vệ dữ liệu."; return false }

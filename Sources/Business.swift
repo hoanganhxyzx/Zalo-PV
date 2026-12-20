@@ -54,6 +54,7 @@ struct Sales: View {
     }
     func newOrder() { s.route = .order(Order(client:UUID())) }
 }
+private func amountValue(_ text:String) -> Int64? { Int64(text.filter { $0.isASCII && $0.isNumber }) }
 struct OrderForm: View {
     @EnvironmentObject var s: Store
     @Environment(\.dismiss) var dismiss
@@ -69,7 +70,7 @@ struct OrderForm: View {
             Section("Đơn hàng") {
                 TextField("Tên đơn / mã đơn",text:$order.title)
                 TextField("Tổng tiền (đồng)",text:$sum).keyboardType(.numberPad)
-                if let amount = Int64(sum) { Text(money(amount)).foregroundStyle(.secondary) }
+                if let amount = amountValue(sum) { Text(money(amount)).foregroundStyle(.secondary) }
                 Picker("Trạng thái",selection:$order.state) { ForEach(StateOfOrder.allCases,id:\.self){Text($0.rawValue).tag($0)} }
                 DatePicker("Ngày tạo",selection:$order.date,displayedComponents:.date)
             }
@@ -78,10 +79,10 @@ struct OrderForm: View {
             if s.book.customer(order.client) != nil { client = order.client }
             if order.amount>0 {sum = String(order.amount)}
         }.navigationTitle("Chi tiết đơn").navigationBarTitleDisplayMode(.inline)
-        .toolbar { FormBar(enabled:!order.title.clean.isEmpty && (client != nil || !name.clean.isEmpty) && (1...9999999999999).contains(Int64(sum) ?? 0)) {
+        .toolbar { FormBar(enabled:!order.title.clean.isEmpty && (client != nil || !name.clean.isEmpty) && (1...9999999999999).contains(amountValue(sum) ?? 0)) {
             let c = Client(name:name.clean,channel:channel)
             order.client = client ?? c.id
-            order.amount = Int64(sum) ?? 0
+            order.amount = amountValue(sum) ?? 0
             if s.update({ b in
                 if client == nil { b.put(c) }
                 b.orders.removeAll { $0.id == order.id }
@@ -158,7 +159,7 @@ struct ToolsView: View {
                 Text("Để bàn giao công việc, xuất tệp mã hóa trước khi gỡ ứng dụng hoặc đổi điện thoại. Gửi mật khẩu qua kênh riêng.")
             }.font(.subheadline)
             Section {
-                Text("iOSVN · PV Sổ khách 1.1").font(.headline)
+                Text("iOSVN · PV Sổ khách " + (Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "")).font(.headline)
                 Text("Dữ liệu lưu trên iPhone. Ứng dụng không đăng nhập, đọc thông báo, tự đồng bộ tin hoặc theo dõi thao tác thu hồi trong Zalo.").foregroundStyle(.secondary).font(.footnote)
             }
         }.navigationTitle("Tiện ích")
