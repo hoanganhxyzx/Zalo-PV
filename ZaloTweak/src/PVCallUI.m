@@ -44,18 +44,78 @@ static UIViewController *PVTopController(void) {
     [super viewDidLoad];
     self.title = @"Ghi âm cuộc gọi";
     self.view.tintColor = PVOrange();
+    self.tableView.allowsMultipleSelectionDuringEditing = YES;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:PVRecorderDidChange object:nil];
     [self reload];
 }
+
+- (void)updateBar {
+    self.navigationItem.rightBarButtonItem = _items.count
+        ? [[UIBarButtonItem alloc] initWithTitle:self.editing ? @"Xong" : @"Chọn" style:self.editing ? UIBarButtonItemStyleDone : UIBarButtonItemStylePlain target:self action:@selector(toggleEditing)]
+        : nil;
+    NSUInteger n = self.tableView.indexPathsForSelectedRows.count;
+    UIBarButtonItem *del = [[UIBarButtonItem alloc] initWithTitle:n ? [NSString stringWithFormat:@"Xoá %lu bản đã chọn", (unsigned long)n] : @"Chọn bản ghi để xoá" style:UIBarButtonItemStylePlain target:self action:@selector(deleteSelected)];
+    del.tintColor = UIColor.systemRedColor; del.enabled = n > 0;
+    UIBarButtonItem *all = [[UIBarButtonItem alloc] initWithTitle:@"Xoá hết" style:UIBarButtonItemStylePlain target:self action:@selector(deleteAll)];
+    all.tintColor = UIColor.systemRedColor;
+    self.toolbarItems = @[ del, [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil], all ];
+    [self.navigationController setToolbarHidden:!self.editing animated:YES];
+}
+
+- (void)toggleEditing { [self setEditing:!self.editing animated:YES]; [self updateBar]; }
+- (void)viewWillDisappear:(BOOL)a { [super viewWillDisappear:a]; [self.navigationController setToolbarHidden:YES animated:NO]; }
+
+- (void)deleteRecordings:(NSArray<PVRecording *> *)list title:(NSString *)title {
+    if (!list.count) return;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:@"Không khôi phục lại được." preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Xoá" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+        for (PVRecording *r in list) [PVRecorder.shared deleteRecording:r];
+        [self setEditing:NO animated:YES];
+        [self reload];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)deleteSelected {
+    NSMutableArray *list = [NSMutableArray array];
+    for (NSIndexPath *ip in self.tableView.indexPathsForSelectedRows) if (ip.section == 1 && ip.row < (NSInteger)_items.count) [list addObject:_items[ip.row]];
+    [self deleteRecordings:list title:[NSString stringWithFormat:@"Xoá %lu bản ghi đã chọn?", (unsigned long)list.count]];
+}
+
+- (void)deleteAll { [self deleteRecordings:_items title:[NSString stringWithFormat:@"Xoá cả %lu bản ghi?", (unsigned long)_items.count]]; }
+
+- (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)ip { return ip.section == 1 && _items.count > 0; }
+
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)t trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
+    if (ip.section != 1 || !_items.count) return nil;
+    PVRecording *r = _items[ip.row];
+    UIContextualAction *del = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:@"Xoá"
+        handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+            [PVRecorder.shared deleteRecording:r];
+            done(YES);
+        }];
+    del.image = [UIImage systemImageNamed:@"trash.fill"];
+    UISwipeActionsConfiguration *cfg = [UISwipeActionsConfiguration configurationWithActions:@[ del ]];
+    cfg.performsFirstActionWithFullSwipe = YES;
+    return cfg;
+}
+
+- (void)tableView:(UITableView *)t didDeselectRowAtIndexPath:(NSIndexPath *)ip { if (self.editing) [self updateBar]; }
 - (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
-- (void)reload { _items = [PVRecorder.shared recordings]; [self.tableView reloadData]; }
+- (void)reload {
+    _items = [PVRecorder.shared recordings];
+    if (!_items.count && self.editing) [self setEditing:NO animated:NO];
+    [self.tableView reloadData];
+    [self updateBar];
+}
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 2 : MAX(1, (NSInteger)_items.count); }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 0 ? @"Cài đặt" : @"Bản ghi trên máy"; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     if (s == 0) return @"Khi bật, mỗi cuộc gọi Zalo được ghi lại từ lúc kết nối đến lúc cúp máy. Đầu bên kia nghe hai tiếng bíp báo cuộc gọi đang được ghi. Hãy báo cho người nghe và chỉ dùng bản ghi đúng mục đích.";
-    return @"Chạm vào bản ghi để nghe, chia sẻ (ví dụ vào PV Sổ khách) hoặc xoá. Bản ghi chỉ nằm trên iPhone này.";
+    return @"Chạm để nghe hoặc chia sẻ. Vuốt sang trái để xoá nhanh, hoặc bấm \"Chọn\" ở góc trên để xoá nhiều bản / xoá hết. Bản ghi chỉ nằm trên iPhone này.";
 }
 
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -116,6 +176,11 @@ static UIViewController *PVTopController(void) {
 }
 
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    if (self.editing) {
+        if (ip.section != 1) [t deselectRowAtIndexPath:ip animated:NO];
+        [self updateBar];
+        return;
+    }
     [t deselectRowAtIndexPath:ip animated:YES];
     if (ip.section != 1 || _items.count == 0) return;
     PVRecording *r = _items[ip.row];
