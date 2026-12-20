@@ -455,6 +455,18 @@ static char kPVWebFirstLoad;
     [PVMedia.shared noteVideoURL:url];
     return r;
 }
+- (instancetype)initWithAsset:(AVAsset *)asset {
+    id r = %orig;
+    if ([asset isKindOfClass:AVURLAsset.class]) [PVMedia.shared noteVideoURL:((AVURLAsset *)asset).URL];
+    return r;
+}
+%end
+
+%hook AVPlayer
+- (void)replaceCurrentItemWithPlayerItem:(AVPlayerItem *)item {
+    %orig;
+    if ([item.asset isKindOfClass:AVURLAsset.class]) [PVMedia.shared noteVideoURL:((AVURLAsset *)item.asset).URL];
+}
 %end
 
 %hook ALChatTableItemCell
@@ -536,7 +548,7 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
 
 static void PVIntroduceOnce(void) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    if ([d boolForKey:@"pvbiz.introduced"]) return;
+    if ([d boolForKey:@"pvbiz.introduced.2"]) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         UIWindowScene *scene = nil;
         for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
@@ -544,13 +556,13 @@ static void PVIntroduceOnce(void) {
         UIViewController *top = scene.windows.firstObject.rootViewController;
         while (top.presentedViewController) top = top.presentedViewController;
         if (!top) return;
-        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Zalo PV Business"
-            message:@"Mở Zalo PV: vào Cá nhân → Cài đặt (thẻ Zalo PV màu cam ở trên cùng), giữ lâu thanh tab dưới cùng, hoặc chạm 2 lần bằng 3 ngón. Trong khung chat có nút tròn cam để gửi mẫu trả lời và lưu khách."
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Zalo PV Business · iOSVN"
+            message:@"Mở Zalo PV: nút bánh răng nhỏ ở tab Cá nhân, thẻ cam trong Cài đặt, giữ lâu thanh tab, hoặc chạm 2 lần bằng 3 ngón.\n\nBản quyền © 2026 iOSVN (iosvn.com.vn) · GNU GPL v3."
             preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"Mở ngay" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [PVCallUI openList]; }]];
         [a addAction:[UIAlertAction actionWithTitle:@"Để sau" style:UIAlertActionStyleCancel handler:nil]];
         [top presentViewController:a animated:YES completion:nil];
-        [d setBool:YES forKey:@"pvbiz.introduced"];
+        [d setBool:YES forKey:@"pvbiz.introduced.2"];
     });
 }
 

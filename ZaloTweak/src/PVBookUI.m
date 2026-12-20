@@ -811,7 +811,7 @@ static char kCardKey;
         title.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
         title.textColor = UIColor.whiteColor;
         UILabel *sub = [UILabel new];
-        sub.text = @"Sổ khách · chống thu hồi · ghi âm · tự trả lời";
+        sub.text = @"© iOSVN · Sổ khách · chống thu hồi · ghi âm · tự trả lời";
         sub.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
         sub.textColor = [UIColor colorWithWhite:1 alpha:0.9];
         sub.adjustsFontSizeToFitWidth = YES; sub.minimumScaleFactor = 0.8;

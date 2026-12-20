@@ -15,6 +15,8 @@
 #import "PVBookUI.h"
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
+
+NSString *PVVersion(void) { return @"2.3"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -402,26 +404,30 @@ static UIViewController *PVTopController(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Zalo PV Business";
+    self.navigationItem.prompt = nil;
     self.view.tintColor = PVOrange();
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
     _chat = PVChat.current != nil && PVChat.threadId.length > 0;
 }
 - (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; [self.tableView reloadData]; }
-// sections: [chat], sales, calls
+// sections: [chat], sales, Zalo tools, about (iOSVN)
 - (NSInteger)sec:(NSInteger)s { return _chat ? s : s + 1; }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return _chat ? 3 : 2; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return _chat ? 4 : 3; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
-    return k == 0 ? (PVChat.isGroup ? 1 : 2) : k == 1 ? 5 : 6;
+    return k == 0 ? (PVChat.isGroup ? 1 : 2) : k == 1 ? 5 : k == 2 ? 6 : 3;
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
     if (k == 0) return [@"Đang chat: " stringByAppendingString:PVChat.displayName ?: @""];
-    return k == 1 ? @"Bán hàng" : @"Tiện ích Zalo";
+    return k == 1 ? @"Bán hàng" : k == 2 ? @"Tiện ích Zalo" : @"Thông tin";
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    return [self sec:s] == 2 ? @"Mở lại màn hình này bằng cách chạm 2 lần bằng 3 ngón ở bất kỳ đâu trong Zalo, hoặc bấm nút cặp cam trong khung chat." : nil;
+    NSInteger k = [self sec:s];
+    if (k == 2) return @"Mở lại màn hình này: giữ lâu thanh tab, chạm 2 lần bằng 3 ngón, hoặc nút bánh răng ở tab Cá nhân.";
+    if (k == 3) return [NSString stringWithFormat:@"Zalo PV Business %@ · Bản quyền © 2026 iOSVN (iosvn.com.vn). Phần mềm tự do theo giấy phép GNU GPL v3. Zalo là thương hiệu của VNG; Zalo PV không liên kết với VNG.", PVVersion()];
+    return nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
@@ -458,6 +464,11 @@ static UIViewController *PVTopController(void) {
             [sw addTarget:self action:@selector(floatToggled:) forControlEvents:UIControlEventValueChanged];
             c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
         }
+    } else if (k == 3) {
+        NSArray *titles = @[ @"Zalo PV Business · iOSVN", @"Nhóm Telegram iOSVN", @"Mã nguồn (GPL v3)" ];
+        NSArray *subs = @[ [NSString stringWithFormat:@"Phiên bản %@ · © 2026 iOSVN · iosvn.com.vn", PVVersion()], @"t.me/ioscrackvn · hỏi đáp, báo lỗi, bản mới", @"github.com/iOSVNNews/Zalo-PV" ];
+        NSArray *icons = @[ @"checkmark.seal.fill", @"paperplane.fill", @"chevron.left.forwardslash.chevron.right" ];
+        c.textLabel.text = titles[ip.row]; c.detailTextLabel.text = subs[ip.row]; icon = icons[ip.row];
     } else if (ip.row == 3) {
         c.textLabel.text = @"Chặn quảng cáo";
         c.detailTextLabel.text = @"Ẩn banner, quảng cáo Nhật ký, Khám phá, Video";
@@ -508,13 +519,18 @@ static UIViewController *PVTopController(void) {
     UIViewController *vc = nil;
     if (k == 0) vc = ip.row == 0 ? [PVBookUI templatesControllerPicking:YES] : [PVBookUI controllerForCurrentChat];
     else if (k == 1) vc = ip.row == 0 ? [PVBookUI customersController] : ip.row == 1 ? [PVBookUI templatesControllerPicking:NO] : ip.row == 2 ? [PVBookUI appointmentsController] : nil;
-    else vc = ip.row == 0 ? [PVRecordsController new] : ip.row == 1 ? [PVAutoReplyController new] : ip.row == 2 ? [PVAntiRecall archiveController] : ip.row == 4 ? [PVMedia videosController] : nil;
+    else if (k == 2) vc = ip.row == 0 ? [PVRecordsController new] : ip.row == 1 ? [PVAutoReplyController new] : ip.row == 2 ? [PVAntiRecall archiveController] : ip.row == 4 ? [PVMedia videosController] : nil;
     if (k == 2 && ip.row == 5) {
         NSURL *f = PVLogFile();
         if (![NSFileManager.defaultManager fileExistsAtPath:f.path]) { [PVBookUI toast:@"Chưa có nhật ký"]; return; }
         UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[ f ] applicationActivities:nil];
         share.popoverPresentationController.sourceView = [t cellForRowAtIndexPath:ip];
         [self presentViewController:share animated:YES completion:nil];
+        return;
+    }
+    if (k == 3) {
+        NSArray *links = @[ @"https://iosvn.com.vn", @"https://t.me/ioscrackvn", @"https://github.com/iOSVNNews/Zalo-PV" ];
+        [UIApplication.sharedApplication openURL:[NSURL URLWithString:links[ip.row]] options:@{} completionHandler:nil];
         return;
     }
     if (vc) [self.navigationController pushViewController:vc animated:YES];

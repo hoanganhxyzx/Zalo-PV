@@ -16,3 +16,5 @@
 - (void)start;
 + (void)openList;
 @end
+
+FOUNDATION_EXPORT NSString *PVVersion(void);

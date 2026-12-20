@@ -22,7 +22,7 @@ NSString *const PVMediaKeyOriginal = @"pvmedia.original";
 NSString *const PVLinkKeySafari = @"pvlink.safari";
 
 
-static char kItemKey2, kCellDLKey;
+static char kItemKey2, kCellDLKey, kTriedKey;
 
 #pragma mark - Download feedback (like Facebook PV: no progress UI, a tick when done)
 
@@ -214,6 +214,26 @@ static NSURL *PVBestURL(NSArray<NSURL *> *urls) {
         return;
     }
     PVDownloadStarted(button);
+    // Zalo's video CDN keeps each rendition under /<height>/ in the same signed
+    // folder: ask for 1080p first, fall back to what was playing.
+    if (!url.isFileURL && ![objc_getAssociatedObject(url, &kTriedKey) boolValue]) {
+        NSString *s = url.absoluteString;
+        NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"/(240|360|480|540|720)/" options:0 error:nil];
+        NSTextCheckingResult *m1 = [re firstMatchInString:s options:0 range:NSMakeRange(0, s.length)];
+        if (m1 && [url.host hasSuffix:@"zadn.vn"]) {
+            NSURL *hd = [NSURL URLWithString:[s stringByReplacingCharactersInRange:m1.range withString:@"/1080/"]];
+            NSMutableURLRequest *head = [NSMutableURLRequest requestWithURL:hd];
+            head.HTTPMethod = @"HEAD"; head.timeoutInterval = 8;
+            [[NSURLSession.sharedSession dataTaskWithRequest:head completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+                NSInteger code = [(NSHTTPURLResponse *)r statusCode];
+                NSURL *pick = (code >= 200 && code < 300) ? hd : url;
+                PVLog(@"video: 1080p %@ (HTTP %ld)", pick == hd ? @"available" : @"not available", (long)code);
+                objc_setAssociatedObject(pick, &kTriedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                [self saveVideo:pick from:button];
+            }] resume];
+            return;
+        }
+    }
     void (^toPhotos)(NSURL *) = ^(NSURL *file) {
         [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelReadWrite handler:^(PHAuthorizationStatus st) {
             if (st != PHAuthorizationStatusAuthorized && st != PHAuthorizationStatusLimited) {
@@ -394,17 +414,28 @@ static id PVFindItemIn(UIView *v, int depth) {
     if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
 }
 
+static NSURL *PVURLFromPlayerLayers(CALayer *layer, int depth) {
+    if ([layer isKindOfClass:AVPlayerLayer.class]) {
+        AVAsset *a = ((AVPlayerLayer *)layer).player.currentItem.asset;
+        if ([a isKindOfClass:AVURLAsset.class]) return ((AVURLAsset *)a).URL;
+    }
+    if (depth > 12) return nil;
+    for (CALayer *s in layer.sublayers) { NSURL *u = PVURLFromPlayerLayers(s, depth + 1); if (u) return u; }
+    return nil;
+}
+
 - (void)cellDownloadTapped:(UIButton *)b {
     UIView *cell = b.superview;
     while (cell && ![cell isKindOfClass:UICollectionViewCell.class] && ![cell isKindOfClass:UITableViewCell.class]) cell = cell.superview;
     id item = PVFindItemIn(cell ?: b.superview, 0);
     NSURL *u = [item isKindOfClass:NSURL.class] ? item : (item ? PVBestURL(PVURLsOfItem(item)) : nil);
+    if (!u) u = PVURLFromPlayerLayers((cell ?: b.superview).layer, 0);
     PVLog(@"download: Zalo Video cell item=%@ url=%@", item ? NSStringFromClass([item class]) : @"-", u);
     if (!u) {
         NSDictionary *recent = self.recentVideos.firstObject;
         if (recent && [recent[@"at"] timeIntervalSinceNow] > -120) u = recent[@"url"];
     }
-    if (u) [self saveVideo:u from:b]; else PVDownloadFinished(b, NO, @"Chưa lấy được video, cho video chạy vài giây rồi bấm lại");
+    if (u) [self saveVideo:u from:b]; else PVDownloadFinished(b, NO, @"Chưa lấy được video này. Bấm Gửi nhật ký lỗi trong menu Zalo PV để báo lại");
 }
 
 - (void)savePhoto:(NSURL *)url { [self savePhoto:url from:nil]; }
