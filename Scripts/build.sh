@@ -1,8 +1,17 @@
 #!/bin/bash
 set -euo pipefail
 mkdir -p build
-xcrun swiftc -swift-version 5 -parse-as-library Sources/Model.swift Tests/Check.swift -o build/check
+xcrun swiftc -swift-version 5 -parse-as-library Sources/Model.swift Sources/Original.swift Tests/Check.swift -o build/check
 build/check
+python3 - <<'PY'
+from pathlib import Path
+import zipfile
+z = zipfile.ZipFile('build/fixture.zip')
+assert len(z.namelist()) == 1 and z.namelist()[0] == 'Ảnh thử.png'
+assert z.testzip() is None and z.read(z.namelist()[0]) == Path('Icon.png').read_bytes()
+assert z.infolist()[0].compress_type == zipfile.ZIP_STORED
+print("PASS independent ZIP extraction, Vietnamese filename, CRC and byte-for-byte match")
+PY
 app=build/Payload/ZaloPV.app
 mkdir -p "$app"
 cp Info.plist "$app"

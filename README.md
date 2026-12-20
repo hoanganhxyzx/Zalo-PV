@@ -12,6 +12,10 @@ Sổ khách độc lập cho iPhone chạy iOS 16 trở lên. Dùng chung với 
 6. Trong hồ sơ khách, mở **Mẫu trả lời** và sao chép nội dung. Mẫu có {tên} sẽ điền tên khách. Bạn tự chọn người nhận và gửi trong Zalo. Nút mở Zalo dùng ứng dụng đăng ký liên kết Zalo trên máy. Nếu có nhiều bản cài, hãy kiểm tra đúng tài khoản trước khi gửi.
 7. Tạo đơn bằng tiền đồng. Đổi trạng thái thành **Đã thu tiền** khi thanh toán. Báo cáo chỉ cộng các đơn đã thu, theo ngày tạo. Có thể lọc tháng này hoặc tất cả và tìm theo nhân viên.
 
+## Gửi ảnh, video giữ nguyên tệp
+
+Vào **Tổng quan → Gửi ảnh và video gốc**. Chọn từ Tệp để có đúng tệp nguồn, hoặc chọn một ảnh hay video bằng bộ chọn của iOS. Ứng dụng dùng phiên bản hiện tại mà iOS cung cấp. Với Story, hãy lưu nội dung được phép tải từ Zalo trước. Chọn **Gửi ZIP giữ nguyên tệp** rồi chọn Zalo. Nếu Zalo không có trong danh sách chia sẻ, lưu ZIP vào Tệp và gửi dạng tài liệu. Người nhận giải nén và đối chiếu SHA-256 của tệp bên trong. Ảnh có thể chứa thông tin vị trí. Giới hạn dưới 2 GB mỗi tệp và cần đủ dung lượng cho bản tạm và ZIP. Bản tạm được dọn khi ứng dụng khởi động lại hoặc bấm Xóa bản tạm.
+
 ## Bảo vệ và bàn giao
 
 - Trong **Tiện ích**, bật **Khóa khi rời ứng dụng** để yêu cầu Face ID, Touch ID hoặc mật mã thiết bị khi quay lại.

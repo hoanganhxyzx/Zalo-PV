@@ -23,6 +23,8 @@ func openZalo(_ channel: Channel) {
     @Published var readOnly = false
     private let url = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("PV/store.json")
     init() {
+        // Only temporary copies created by this app live here.
+        try? FileManager.default.removeItem(at: OriginalFile.folder)
         do {
             var dir = url.deletingLastPathComponent()
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
@@ -202,6 +204,11 @@ struct Home: View {
                     quick("Lưu tin","tray.and.arrow.down.fill",mint){ s.route = .message(nil) }
                     quick("Tạo đơn","bag.badge.plus",.orange){ s.route = .order(Order(client:s.book.customers.first?.id ?? UUID())) }
                 }.buttonStyle(.plain)
+            }
+            Section {
+                NavigationLink { MediaView() } label:{
+                    Label("Gửi ảnh và video gốc",systemImage:"paperplane.fill").foregroundColor(blue)
+                }
             }
             Section("Lịch chăm sóc") {
                 if reminders.isEmpty { Text("Thêm lịch hẹn trong hồ sơ khách hàng.").foregroundStyle(.secondary).font(.subheadline) }

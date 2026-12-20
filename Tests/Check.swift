@@ -28,6 +28,11 @@ import Foundation
         assert(b.orders.isEmpty && b.messages.isEmpty && b.customers.isEmpty)
         b.add(original)
         assert((try? b.encoded()) == nil)
+        let img = URL(fileURLWithPath:"Icon.png")
+        let item = try OriginalFile.prepare(img,name:"Ảnh thử.png")
+        let zip = try item.container()
+        try FileManager.default.copyItem(at:zip,to:URL(fileURLWithPath:"build/fixture.zip"))
+        try FileManager.default.removeItem(at:item.file.deletingLastPathComponent())
         print("PASS storage, archive, deleted records, revenue, search, encrypted handover and invalid input")
     }
 }

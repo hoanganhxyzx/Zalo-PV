@@ -139,6 +139,7 @@ struct ToolsView: View {
     var body: some View {
         List {
             Section("Công cụ") {
+                NavigationLink { MediaView() } label:{ Label("Gửi tệp gốc",systemImage:"paperplane.fill") }
                 NavigationLink { Replies() } label:{Label("Mẫu trả lời",systemImage:"text.bubble")}
                 Button {s.route = .backup} label:{ Label("Sao lưu và bàn giao",systemImage:"lock.doc") }
                 Toggle(isOn:Binding(get:{protect},set:{ newValue in s.authenticate {protect = newValue} })) {
