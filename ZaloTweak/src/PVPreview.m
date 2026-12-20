@@ -6,6 +6,7 @@
 @implementation PVPreview {
     NSArray<NSURL *> *_urls;
     NSUInteger _index;
+    BOOL _unverified;
     AVPlayerViewController *_movie;
     UIButton *_save;
     UILabel *_label;
@@ -63,19 +64,30 @@
     _prev.enabled = _index > 0;
     _next.enabled = _index+1 < _urls.count;
     _save.enabled = NO;
+    _unverified = NO;
+    [_save setTitle:@"Lưu clip này vào Ảnh" forState:UIControlStateNormal];
     _label.text = @"Đang mở bản xem trước…";
     [_movie.player pause];
     _movie.player = [AVPlayer playerWithURL:_urls[_index]];
     _movie.player.muted = YES;
     [_movie.player play];
-    [self checkItem:_movie.player.currentItem remaining:75];
+    if ([_urls[_index].pathExtension.lowercaseString isEqualToString:@"ts"]) [self offerUnverified];
+    [self checkItem:_movie.player.currentItem remaining:40];
+}
+- (void)offerUnverified {
+    _unverified = YES;
+    _label.text = @"Chưa xem trước được. Ứng dụng sẽ kiểm tra tệp trước khi thêm vào Ảnh.";
+    [_save setTitle:@"Thử lưu vào Ảnh" forState:UIControlStateNormal];
+    _save.enabled = YES;
 }
 - (void)checkItem:(AVPlayerItem *)item remaining:(NSUInteger)n {
     if (!item || item != _movie.player.currentItem) return;
     if (item.status == AVPlayerItemStatusFailed || !n) {
-        _label.text = @"Không xem được clip. Hãy chọn clip khác hoặc mở Tệp."; return;
+        [self offerUnverified]; return;
     }
     if (item.status == AVPlayerItemStatusReadyToPlay && _movie.readyForDisplay) {
+        _unverified = NO;
+        [_save setTitle:@"Lưu clip này vào Ảnh" forState:UIControlStateNormal];
         _label.text = @"Kiểm tra đúng clip trước khi lưu. Danh sách có cả video tải trước.";
         _save.enabled = YES; return;
     }
@@ -89,12 +101,25 @@
 - (void)cancel { [_movie.player pause]; [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)files { [_movie.player pause]; [self dismissViewControllerAnimated:YES completion:_browse]; }
 - (void)confirm {
-    if (!_save.enabled || self.isBeingDismissed) return;
+    if (!_save.enabled || self.isBeingDismissed || self.presentedViewController) return;
+    NSURL *selected = _urls[_index];
+    if (!_unverified) { [self acceptMovie:selected]; return; }
+    NSString *origin = selected.isFileURL ? @"Tệp trên máy" : selected.host;
+    NSString *detail = [NSString stringWithFormat:@"%@ · %@. Chưa xác nhận được hình ảnh. Clip này có thể là video tải trước. Bạn vẫn muốn thử lưu?",self.title,origin];
+    UIAlertController *ask = [UIAlertController alertControllerWithTitle:@"Xác nhận video" message:detail preferredStyle:UIAlertControllerStyleAlert];
+    [ask addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    [ask addAction:[UIAlertAction actionWithTitle:@"Thử lưu" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [self acceptMovie:selected];
+    }]];
+    [self presentViewController:ask animated:YES completion:nil];
+}
+- (void)acceptMovie:(NSURL *)selected {
+    if (!_save.enabled || ![selected isEqual:_urls[_index]]) return;
     _save.enabled = NO;
     [_movie.player pause];
-    NSURL *selected = _urls[_index];
     void (^done)(NSURL *) = _select;
-    [self dismissViewControllerAnimated:YES completion:^{ done(selected); }];
+    UINavigationController *nav = self.navigationController;
+    [nav.presentingViewController dismissViewControllerAnimated:YES completion:^{ done(selected); }];
 }
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];

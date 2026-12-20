@@ -415,7 +415,7 @@ static void PVWrappedWillPresent(id self, SEL _cmd, UNUserNotificationCenter *ce
     NSString *text = PVGet(chat, @"message");
     if (![text isKindOfClass:NSString.class] || !text.length) text = @"Đã gửi tin nhắn mới (ảnh, tệp, sticker…)";
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) return;
+        if (!self.notifies || !gAuthOK || UIApplication.sharedApplication.applicationState == UIApplicationStateActive) return;
         UNMutableNotificationContent *c = [UNMutableNotificationContent new];
         c.title = who;
         if (group) c.subtitle = @"Tin nhắn nhóm";
@@ -435,6 +435,7 @@ static void PVWrappedWillPresent(id self, SEL _cmd, UNUserNotificationCenter *ce
 
 - (void)incomingChat:(id)chat {
     [self bannerFor:chat];
+    NSString *generation = [NSUserDefaults.standardUserDefaults stringForKey:@"pvar.cancelled"] ?: @"";
     if (!self.enabled || !chat) return;
     NSString *thread = PVGet(chat, @"threadId");
     NSString *from = PVGet(chat, @"fuid");
@@ -463,9 +464,10 @@ static void PVWrappedWillPresent(id self, SEL _cmd, UNUserNotificationCenter *ce
     if (![text isKindOfClass:NSString.class]) text = @"";
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        if ([self shouldStayQuiet]) return; // you are here
+        if (!self.enabled || [self shouldStayQuiet]) return;
+        if (![generation isEqual:([NSUserDefaults.standardUserDefaults stringForKey:@"pvar.cancelled"] ?: @"")]) return;
         if ([self->_pending containsObject:thread]) return;
-        NSMutableDictionary *last = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kLastReplied] mutableCopy] ?: [NSMutableDictionary dictionary];
+        NSDictionary *last = [NSUserDefaults.standardUserDefaults dictionaryForKey:kLastReplied];
         double cooldown = [NSUserDefaults.standardUserDefaults doubleForKey:PVReplyKeyCooldown] * 60.0;
         double prev = [last[thread] doubleValue];
         if (prev > 0 && [NSDate date].timeIntervalSince1970 - prev < cooldown) { [self note:@"  bỏ qua: đã trả lời người này gần đây"]; return; }
@@ -476,10 +478,16 @@ static void PVWrappedWillPresent(id self, SEL _cmd, UNUserNotificationCenter *ce
         double delay = 4.0 + arc4random_uniform(4000) / 1000.0;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [self->_pending removeObject:thread];
+            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+            if (!self.enabled || ![generation isEqual:([defaults stringForKey:@"pvar.cancelled"] ?: @"")]) return;
+            if (![reply isEqual:[self replyForText:text]]) return;
+            double latest = [[defaults dictionaryForKey:kLastReplied][thread] doubleValue];
+            if (latest > 0 && NSDate.date.timeIntervalSince1970 - latest < [defaults doubleForKey:PVReplyKeyCooldown] * 60.0) return;
             if ([self shouldStayQuiet]) { [self note:@"  không gửi: bạn đang mở Zalo"]; return; }
             if ([self send:reply to:thread]) {
-                last[thread] = @([NSDate date].timeIntervalSince1970);
-                [NSUserDefaults.standardUserDefaults setObject:last forKey:kLastReplied];
+                NSMutableDictionary *current = [[defaults dictionaryForKey:kLastReplied] mutableCopy] ?: [NSMutableDictionary dictionary];
+                current[thread] = @(NSDate.date.timeIntervalSince1970);
+                [defaults setObject:current forKey:kLastReplied];
                 NSString *name = PVGet(chat, @"displayname");
                 [self note:[NSString stringWithFormat:@"đã trả lời %@", [name isKindOfClass:NSString.class] && name.length ? name : thread]];
             }

@@ -18,7 +18,7 @@
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
 
-NSString *PVVersion(void) { return @"2.9.3"; }
+NSString *PVVersion(void) { return @"2.9.4"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -299,7 +299,7 @@ static UIViewController *PVTopController(void) {
     if (ip.section != 1 || _items.count == 0) return;
     PVRecording *r = _items[ip.row];
     UIAlertController *s = [UIAlertController alertControllerWithTitle:r.name message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    [s addAction:[UIAlertAction actionWithTitle:@"Nghe (loa ngoài)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+    [s addAction:[UIAlertAction actionWithTitle:@"Nghe" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         PVRecordPlayerController *p = [PVRecordPlayerController new];
         p.player = [AVPlayer playerWithURL:r.file];
         p.player.volume = 1.0f;
@@ -423,7 +423,11 @@ static UIViewController *PVTopController(void) {
 - (void)toggleAlways:(UISwitch *)sw { [self.d setBool:sw.on forKey:PVReplyKeyAlways]; }
 
 - (void)toggle:(UISwitch *)sw {
-    if (!sw.on) { [self.d setBool:NO forKey:PVReplyKeyEnabled]; return; }
+    if (!sw.on) {
+        [self.d setBool:NO forKey:PVReplyKeyEnabled];
+        [self.d setObject:NSUUID.UUID.UUIDString forKey:@"pvar.cancelled"];
+        return;
+    }
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Bật tự trả lời?"
         message:@"Tài khoản cá nhân tự động gửi tin là trái điều khoản của Zalo và có thể bị hạn chế hoặc khoá. Zalo phải chạy nền (không vuốt tắt) và sẽ hao pin hơn."
         preferredStyle:UIAlertControllerStyleAlert];
