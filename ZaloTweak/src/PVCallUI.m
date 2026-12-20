@@ -16,7 +16,7 @@
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
 
-NSString *PVVersion(void) { return @"2.3"; }
+NSString *PVVersion(void) { return @"2.4"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -403,8 +403,15 @@ static UIViewController *PVTopController(void) {
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Zalo PV Business";
+    self.title = @"Zalo PV";
     self.navigationItem.prompt = nil;
+    UILabel *h = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
+    h.text = [NSString stringWithFormat:@"Zalo PV %@ · Bản quyền © 2026 iOSVN", PVVersion()];
+    h.textAlignment = NSTextAlignmentCenter;
+    h.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+    h.textColor = PVOrange();
+    h.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    self.tableView.tableHeaderView = h;
     self.view.tintColor = PVOrange();
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
     _chat = PVChat.current != nil && PVChat.threadId.length > 0;
@@ -426,7 +433,7 @@ static UIViewController *PVTopController(void) {
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
     if (k == 2) return @"Mở lại màn hình này: giữ lâu thanh tab, chạm 2 lần bằng 3 ngón, hoặc nút bánh răng ở tab Cá nhân.";
-    if (k == 3) return [NSString stringWithFormat:@"Zalo PV Business %@ · Bản quyền © 2026 iOSVN (iosvn.com.vn). Phần mềm tự do theo giấy phép GNU GPL v3. Zalo là thương hiệu của VNG; Zalo PV không liên kết với VNG.", PVVersion()];
+    if (k == 3) return [NSString stringWithFormat:@"Zalo PV %@ · Bản quyền © 2026 iOSVN (iosvn.com.vn). Phần mềm tự do theo giấy phép GNU GPL v3. Zalo là thương hiệu của VNG; Zalo PV không liên kết với VNG.", PVVersion()];
     return nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -465,7 +472,7 @@ static UIViewController *PVTopController(void) {
             c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
         }
     } else if (k == 3) {
-        NSArray *titles = @[ @"Zalo PV Business · iOSVN", @"Nhóm Telegram iOSVN", @"Mã nguồn (GPL v3)" ];
+        NSArray *titles = @[ @"Zalo PV · Bản quyền iOSVN", @"Nhóm Telegram iOSVN", @"Mã nguồn (GPL v3)" ];
         NSArray *subs = @[ [NSString stringWithFormat:@"Phiên bản %@ · © 2026 iOSVN · iosvn.com.vn", PVVersion()], @"t.me/ioscrackvn · hỏi đáp, báo lỗi, bản mới", @"github.com/iOSVNNews/Zalo-PV" ];
         NSArray *icons = @[ @"checkmark.seal.fill", @"paperplane.fill", @"chevron.left.forwardslash.chevron.right" ];
         c.textLabel.text = titles[ip.row]; c.detailTextLabel.text = subs[ip.row]; icon = icons[ip.row];

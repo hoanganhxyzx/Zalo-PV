@@ -413,8 +413,6 @@ static const long long kPVQualityOriginal = 2;
 + (void)openURL:(id)u withSourceId:(long long)a sourceOpen:(long long)s { PV_SAFARI(u); %orig; }
 + (void)openURL:(id)u withSourceId:(long long)a sourceOpen:(long long)s navigationMode:(long long)n { PV_SAFARI(u); %orig; }
 + (void)openURL:(id)u withSourceId:(long long)a sourceOpen:(long long)s withFeatureId:(long long)f navigationMode:(long long)n { PV_SAFARI(u); %orig; }
-+ (void)openURL:(id)u withSourceId:(long long)a sourceOpen:(long long)s withFeatureId:(long long)f navigationMode:(long long)n showWebViewHandler:(id)h { PV_SAFARI(u); %orig; }
-+ (void)openURL:(id)u withSourceId:(long long)a navigationMode:(long long)n query:(id)q showWebViewHandler:(id)h { PV_SAFARI(u); %orig; }
 + (void)openURL:(id)u withSourceId:(long long)a query:(id)q { PV_SAFARI(u); %orig; }
 + (void)openURL:(id)u withSourceId:(long long)a navigationMode:(long long)n query:(id)q { PV_SAFARI(u); %orig; }
 %end
@@ -423,19 +421,29 @@ static const long long kPVQualityOriginal = 2;
 + (void)openURL:(id)u sourceId:(long long)a { PV_SAFARI(u); %orig; }
 %end
 
-static char kPVWebFirstLoad;
+static char kPVWebFirstLoad, kPVWebBounce;
+// Close a web page we sent to Safari, but never in the middle of its own
+// push/present animation: doing that leaves UIKit's transition view on top and
+// every tap is swallowed (Zalo "treo" after sharing / coming back).
+static void PVCloseWeb(UIViewController *vc, int tries) {
+    if (!vc || tries > 20) return;
+    if (vc.transitionCoordinator || vc.isBeingPresented || vc.isMovingToParentViewController || !vc.view.window) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ PVCloseWeb(vc, tries + 1); });
+        return;
+    }
+    UINavigationController *nav = vc.navigationController;
+    if (nav && nav.viewControllers.count > 1 && nav.topViewController == vc) [nav popViewControllerAnimated:YES];
+    else if (vc.presentingViewController) [vc dismissViewControllerAnimated:YES completion:nil];
+    else if (nav.presentingViewController) [nav dismissViewControllerAnimated:YES completion:nil];
+}
 %hook UXWebViewController
 - (void)loadRequest:(NSURLRequest *)request {
     UIViewController *vc = (UIViewController *)self;
     if (!objc_getAssociatedObject(vc, &kPVWebFirstLoad)) {
         objc_setAssociatedObject(vc, &kPVWebFirstLoad, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if ([request isKindOfClass:NSURLRequest.class] && [PVMedia.shared openInSafariIfExternal:request.URL]) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                UINavigationController *nav = vc.navigationController;
-                if (nav && nav.viewControllers.count > 1 && nav.topViewController == vc) [nav popViewControllerAnimated:NO];
-                else if (vc.presentingViewController) [vc dismissViewControllerAnimated:NO completion:nil];
-                else if (nav.presentingViewController) [nav dismissViewControllerAnimated:NO completion:nil];
-            });
+            objc_setAssociatedObject(vc, &kPVWebBounce, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ PVCloseWeb(vc, 0); });
             return;
         }
     }
@@ -547,27 +555,32 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
 %end
 
 static void PVIntroduceOnce(void) {
+    static BOOL tried;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    if ([d boolForKey:@"pvbiz.introduced.2"]) return;
+    if (tried || [d boolForKey:@"pvbiz.introduced.3"]) return;
+    tried = YES;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        UIWindowScene *scene = nil;
+        if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) { tried = NO; return; }
+        UIWindow *key = nil;
         for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
-            if ([s isKindOfClass:UIWindowScene.class]) scene = (UIWindowScene *)s;
-        UIViewController *top = scene.windows.firstObject.rootViewController;
+            if ([s isKindOfClass:UIWindowScene.class] && s.activationState == UISceneActivationStateForegroundActive)
+                for (UIWindow *w in ((UIWindowScene *)s).windows) if (w.isKeyWindow) key = w;
+        UIViewController *top = key.rootViewController;
         while (top.presentedViewController) top = top.presentedViewController;
-        if (!top) return;
-        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Zalo PV Business · iOSVN"
+        if (!top || top.isBeingPresented || top.isBeingDismissed || top.transitionCoordinator ||
+            [top isKindOfClass:UIAlertController.class] || [top isKindOfClass:UIActivityViewController.class]) { tried = NO; return; }
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Zalo PV · Bản quyền iOSVN"
             message:@"Mở Zalo PV: nút bánh răng nhỏ ở tab Cá nhân, thẻ cam trong Cài đặt, giữ lâu thanh tab, hoặc chạm 2 lần bằng 3 ngón.\n\nBản quyền © 2026 iOSVN (iosvn.com.vn) · GNU GPL v3."
             preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"Mở ngay" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [PVCallUI openList]; }]];
         [a addAction:[UIAlertAction actionWithTitle:@"Để sau" style:UIAlertActionStyleCancel handler:nil]];
         [top presentViewController:a animated:YES completion:nil];
-        [d setBool:YES forKey:@"pvbiz.introduced.2"];
+        [d setBool:YES forKey:@"pvbiz.introduced.3"];
     });
 }
 
 %ctor {
-    PVLog(@"ZaloPV 2.1 loaded in %@ %@", NSBundle.mainBundle.bundleIdentifier, [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
+    PVLog(@"ZaloPV %@ loaded", PVVersion()); PVLog(@"ZaloPV loaded in %@ %@", NSBundle.mainBundle.bundleIdentifier, [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
     [PVRecorder.shared start];
     [PVCallUI.shared start];
     [PVAutoReply.shared start];
@@ -576,5 +589,11 @@ static void PVIntroduceOnce(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
                                                      queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
         PVIntroduceOnce();
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            UIViewController *top = UIApplication.sharedApplication.keyWindow.rootViewController;
+            while (top.presentedViewController) top = top.presentedViewController;
+            if ([top isKindOfClass:UINavigationController.class]) top = ((UINavigationController *)top).topViewController;
+            PVLog(@"app: active again, top=%@", top ? NSStringFromClass(top.class) : @"-");
+        });
     }];
 }
