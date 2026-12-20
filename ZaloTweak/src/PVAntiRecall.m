@@ -147,7 +147,7 @@ static NSString *PVGidKey(long long gid) { return [NSString stringWithFormat:@"%
     if (PVIsMine(e)) return;
     long long gid = PVLL(e, @"globalId");
     NSString *text = PVStr(e, @"message");
-    if (gid <= 0 || PVIsPlaceholder(text)) return;
+    if (gid <= 0 || PVIsPlaceholder(text)) { PVLog(@"recall: incoming gid=%lld skipped (no text)", gid); return; }
     NSDictionary *s = [self snapshot:e text:text];
     @synchronized (self) { _cache[PVGidKey(gid)] = s; }
     [self scheduleSave];
@@ -168,7 +168,9 @@ static NSString *PVGidKey(long long gid) { return [NSString stringWithFormat:@"%
     if (cached || PVIsMine(e)) return;
     NSString *text = PVStr(e, @"message");
     if (PVIsPlaceholder(text)) return;
-    @synchronized (self) { _cache[key] = [self snapshot:e text:text]; }
+    NSUInteger n;
+    @synchronized (self) { _cache[key] = [self snapshot:e text:text]; n = _cache.count; }
+    if (n % 25 == 1) PVLog(@"recall: %lu messages kept (latest gid=%lld)", (unsigned long)n, gid);
     [self scheduleSave];
 }
 
@@ -193,21 +195,36 @@ static NSString *PVGidKey(long long gid) { return [NSString stringWithFormat:@"%
 
 - (void)noteRecallOfEntity:(id)e original:(NSString *)text {
     if (!self.enabled || !e) return;
-    if (PVIsMine(e)) return;   // our own recall
     long long gid = PVLL(e, @"globalId");
-    if (gid <= 0) return;
     NSDictionary *cached;
-    @synchronized (self) { cached = _cache[PVGidKey(gid)]; }
+    @synchronized (self) { cached = gid > 0 ? _cache[PVGidKey(gid)] : nil; }
+    PVLog(@"recall: entity gid=%lld mine=%d cached=%d", gid, PVIsMine(e), cached != nil);
+    if (PVIsMine(e) || gid <= 0) return;   // our own recall
     if (cached) { [self file:cached]; return; }
     if (PVIsPlaceholder(text)) text = PVStr(e, @"_originTextRecallMsg");
     if (PVIsPlaceholder(text)) text = PVStr(e, @"message");
     if (!PVIsPlaceholder(text)) [self file:[self snapshot:e text:text]];
 }
 
+- (void)noteRecallOperation:(id)op from:(NSString *)where {
+    if (!self.enabled || !op) return;
+    NSString *by = PVStr(op, @"fromUID");
+    for (NSString *k in @[ @"orgMessageID", @"messageID" ]) {
+        long long gid = PVLL(PVKV(op, k), @"globalId");
+        NSDictionary *cached;
+        @synchronized (self) { cached = gid > 0 ? _cache[PVGidKey(gid)] : nil; }
+        PVLog(@"recall: %@ %@=%lld from=%@ cached=%d", where, k, gid, by, cached != nil);
+        if (!cached) continue;
+        if (by.length && [cached[@"fuid"] length] && ![by isEqualToString:cached[@"fuid"]]) continue;
+        [self file:cached];
+    }
+}
+
 - (void)noteRecallOfGlobalId:(long long)gid byEntity:(id)u {
     if (!self.enabled || gid <= 0) return;
     NSDictionary *cached;
     @synchronized (self) { cached = _cache[PVGidKey(gid)]; }
+    PVLog(@"recall: updateDBUndo gid=%lld cached=%d", gid, cached != nil);
     if (!cached) return;
     NSString *by = PVStr(u, @"fuid");
     if (by.length && [cached[@"fuid"] length] && ![by isEqualToString:cached[@"fuid"]]) return;   // not the sender's recall
@@ -262,19 +279,36 @@ static UILabel *PVFindPlaceholderLabel(UIView *v, int depth) {
     return nil;
 }
 
+static char kItemKey;
+- (void)noteCell:(UIView *)cell item:(id)item {
+    id e = PVKV(item, @"chatEntity");
+    objc_setAssociatedObject(cell, &kItemKey, e, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self noteSeen:e];
+}
+
+static id PVCellEntity(UIView *cell) {
+    id e = PVKV(cell, @"chatItem");
+    return e ?: objc_getAssociatedObject(cell, &kItemKey);
+}
+
 - (void)decorateCell:(UIView *)cell {
     if (!self.enabled) return;
-    id e = PVKV(cell, @"chatItem");
+    id e = PVCellEntity(cell);
     if (!e || !PVIsRecalled(e)) return;
     NSDictionary *r = [self recordForGlobalId:PVLL(e, @"globalId")];
     if (!r) { [self noteSeen:e]; r = [self recordForGlobalId:PVLL(e, @"globalId")]; }
-    if (!r) return;
+    if (!r) {
+        static NSMutableSet *logged; if (!logged) logged = [NSMutableSet set];
+        NSNumber *g = @(PVLL(e, @"globalId"));
+        if (![logged containsObject:g]) { [logged addObject:g]; PVLog(@"recall: recalled cell gid=%@ but no copy kept", g); }
+        return;
+    }
     NSString *line = [@"↩︎ Đã thu hồi: " stringByAppendingString:[[PVAntiRecall previewOf:r] stringByReplacingOccurrencesOfString:@"\n" withString:@" "]];
     UILabel *l = objc_getAssociatedObject(cell, &kLabelKey);
     if (!l || ![l isDescendantOfView:cell]) {
         id own = PVKV(cell, @"internalLabel");
         l = [own isKindOfClass:UILabel.class] && PVIsPlaceholder(((UILabel *)own).text) ? own : PVFindPlaceholderLabel(cell, 0);
-        if (!l) return;
+        if (!l) { PVLog(@"recall: no placeholder label in %@", NSStringFromClass(cell.class)); return; }
         objc_setAssociatedObject(cell, &kLabelKey, l, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(cell, &kLinesKey, @(l.numberOfLines), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -302,7 +336,7 @@ static UILabel *PVFindPlaceholderLabel(UIView *v, int depth) {
 }
 
 - (void)cellTapped:(UITapGestureRecognizer *)g {
-    id e = PVKV(g.view, @"chatItem");
+    id e = PVCellEntity(g.view);
     if (!PVIsRecalled(e)) return;
     NSDictionary *r = [self recordForGlobalId:PVLL(e, @"globalId")];
     if (r) [PVAntiRecall showRecord:r from:PVBizTop() source:g.view];

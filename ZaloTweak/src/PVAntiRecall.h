@@ -18,6 +18,7 @@ extern NSString *const PVRecallDidChange;
 - (void)noteSeen:(id)chatEntity;                           // a message was loaded for the chat list or a chat
 - (void)noteRecallOfEntity:(id)chatEntity original:(NSString *)text;   // an entity is being turned into a recall
 - (void)noteRecallOfGlobalId:(long long)gid byEntity:(id)undoEntity;   // a recall packet names its target
+- (void)noteRecallOperation:(id)operationItem from:(NSString *)where;   // ChatOperationItem of a recall
 
 /// Archive, newest first: {gid, thread, fuid, name, text, type, group, ts, recalledAt}.
 - (NSArray<NSDictionary *> *)records;
@@ -26,6 +27,7 @@ extern NSString *const PVRecallDidChange;
 - (void)clear;
 
 /// Puts the original back into a recalled chat cell (ALChatTableItemCell).
+- (void)noteCell:(UIView *)cell item:(id)talkTableItem;
 - (void)decorateCell:(UIView *)cell;
 - (void)restoreCell:(UIView *)cell;
 

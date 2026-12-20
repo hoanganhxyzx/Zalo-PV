@@ -12,6 +12,7 @@ Mở menu: thẻ cam "Zalo PV Business" đầu màn Cài đặt của Zalo (`Set
 
 ## Chống thu hồi (`PVAntiRecall`)
 - Giữ bản sao tin nhận được 48 giờ (`InsertDataChatProcessor preInsert…`, `TalkTableItem initWithChatEntity:…`/`setChatEntity:`, `+[InboxEntity _updatePreviewContentForInbox:withChat:]`), lưu ở `Documents/PVBusiness/recall-cache.json`.
+- Bắt lệnh thu hồi theo `ChatOperationItem.orgMessageID` (`+[ChatUIManager processUndoMessageWithOperationItem:completion:]`, `-[ChatOperationProcessor _processUndoMessageWithOperationItem:]`) và `-[TalkTableItem updateUndoWithParser:]`.
 - Tin của chính mình không lưu: nhận ra qua `_isRecallDelByMySelf`, và uid của mình học từ `tuid` trong chat 1-1.
 - Bắt lúc tin bị thu hồi: `-[ChatEntity preprocessMessageUndo]`, `-set_recallTime:`, `-set_originTextRecallMsg:`,
   `+[UndoChatProcessor updateDBUndoWithChatEntity:undoGlobalId:…]`. Bỏ qua tin tự thu hồi (`_isRecallDelByMySelf`).

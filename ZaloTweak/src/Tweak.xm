@@ -82,6 +82,24 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
     %orig;
     [PVAntiRecall.shared noteSeen:entity];
 }
+- (void)updateUndoWithParser:(id)parser {
+    [PVAntiRecall.shared noteRecallOfEntity:[(NSObject *)self valueForKey:@"chatEntity"] original:nil];
+    %orig;
+}
+%end
+
+%hook ChatUIManager
++ (void)processUndoMessageWithOperationItem:(id)item completion:(id)completion {
+    [PVAntiRecall.shared noteRecallOperation:item from:@"ui"];
+    %orig;
+}
+%end
+
+%hook ChatOperationProcessor
+- (void)_processUndoMessageWithOperationItem:(id)item {
+    [PVAntiRecall.shared noteRecallOperation:item from:@"op"];
+    %orig;
+}
 %end
 
 %hook InboxEntity
@@ -172,6 +190,7 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 %hook ALChatTableItemCell
 - (void)displayTalkTableItem:(id)item shouldRetryDownload:(BOOL)retry {
     %orig;
+    [PVAntiRecall.shared noteCell:(UIView *)self item:item];
     [PVAntiRecall.shared decorateCell:(UIView *)self];
 }
 - (void)layoutSubviews {
@@ -266,6 +285,7 @@ static void PVIntroduceOnce(void) {
 }
 
 %ctor {
+    PVLog(@"ZaloPV 2.1 loaded in %@ %@", NSBundle.mainBundle.bundleIdentifier, [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
     [PVRecorder.shared start];
     [PVCallUI.shared start];
     [PVAutoReply.shared start];

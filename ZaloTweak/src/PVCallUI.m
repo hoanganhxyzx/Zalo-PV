@@ -1,4 +1,5 @@
 #import "PVCallUI.h"
+#import "PVLog.h"
 #import "PVRecorder.h"
 #import "PVAutoReply.h"
 #import "PVBook.h"
@@ -315,7 +316,7 @@ static UIViewController *PVTopController(void) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return _chat ? 3 : 2; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
-    return k == 0 ? (PVChat.isGroup ? 1 : 2) : k == 1 ? 4 : 5;
+    return k == 0 ? (PVChat.isGroup ? 1 : 2) : k == 1 ? 4 : 6;
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
@@ -359,6 +360,10 @@ static UIViewController *PVTopController(void) {
         sw.on = PVMedia.shared.blockAds;
         [sw addTarget:self action:@selector(adsToggled:) forControlEvents:UIControlEventValueChanged];
         c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if (ip.row == 5) {
+        c.textLabel.text = @"Gửi nhật ký lỗi";
+        c.detailTextLabel.text = @"Gửi tệp pvzalo.log qua Telegram, Zalo...";
+        icon = @"doc.text.magnifyingglass";
     } else if (ip.row == 4) {
         c.textLabel.text = @"Tải video";
         NSUInteger n = PVMedia.shared.recentVideos.count;
@@ -394,6 +399,14 @@ static UIViewController *PVTopController(void) {
     if (k == 0) vc = ip.row == 0 ? [PVBookUI templatesControllerPicking:YES] : [PVBookUI controllerForCurrentChat];
     else if (k == 1) vc = ip.row == 0 ? [PVBookUI customersController] : ip.row == 1 ? [PVBookUI templatesControllerPicking:NO] : ip.row == 2 ? [PVBookUI appointmentsController] : nil;
     else vc = ip.row == 0 ? [PVRecordsController new] : ip.row == 1 ? [PVAutoReplyController new] : ip.row == 2 ? [PVAntiRecall archiveController] : ip.row == 4 ? [PVMedia videosController] : nil;
+    if (k == 2 && ip.row == 5) {
+        NSURL *f = PVLogFile();
+        if (![NSFileManager.defaultManager fileExistsAtPath:f.path]) { [PVBookUI toast:@"Chưa có nhật ký"]; return; }
+        UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[ f ] applicationActivities:nil];
+        share.popoverPresentationController.sourceView = [t cellForRowAtIndexPath:ip];
+        [self presentViewController:share animated:YES completion:nil];
+        return;
+    }
     if (vc) [self.navigationController pushViewController:vc animated:YES];
 }
 @end
