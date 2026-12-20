@@ -8,6 +8,7 @@
 // version. See the LICENSE file at the root of this repository.
 
 #import "PVAntiRecall.h"
+#import <LocalAuthentication/LocalAuthentication.h>
 #import "PVBook.h"
 #import "PVBookUI.h"
 #import "PVLog.h"
@@ -22,7 +23,16 @@ NSString *const PVRecallKeyEnabled = @"pvrc.enabled";
 NSString *const PVRecallDidChange = @"PVRecallDidChange";
 
 static const NSTimeInterval kCacheAge = 48 * 3600;
-static const NSUInteger kCacheMax = 4000, kArchiveMax = 1500;
+static const NSUInteger kCacheMax = 4000;
+// Archive housekeeping (menu "Chống thu hồi"): keep N days, at most M entries
+// (oldest overwritten when full), and optionally hide the list behind Face ID.
+static NSString *const PVRecallKeyDays = @"pvrc.days";      // 0 = keep until full
+static NSString *const PVRecallKeyMax  = @"pvrc.max";
+static NSString *const PVRecallKeyHide = @"pvrc.hide";
+static NSUInteger PVArchiveMax(void) {
+    NSInteger v = [NSUserDefaults.standardUserDefaults integerForKey:PVRecallKeyMax];
+    return v >= 20 ? (NSUInteger)v : 200;
+}
 
 static id PVKV(id o, NSString *k) {
     if (!o) return nil;
@@ -95,7 +105,7 @@ static BOOL PVIsRecalled(id e) {
 }
 
 - (void)start {
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVRecallKeyEnabled: @YES }];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVRecallKeyEnabled: @YES, PVRecallKeyDays: @7, PVRecallKeyMax: @200, PVRecallKeyHide: @NO }];
     gMyUid = [NSUserDefaults.standardUserDefaults stringForKey:@"pvrc.me"];
     _io = dispatch_queue_create("pv.recall", DISPATCH_QUEUE_SERIAL);
     NSData *c = [NSData dataWithContentsOfURL:[self.dir URLByAppendingPathComponent:@"recall-cache.json"]];
@@ -106,8 +116,13 @@ static BOOL PVIsRecalled(id e) {
     _records = [ad isKindOfClass:NSArray.class] ? [ad mutableCopy] : [NSMutableArray array];
     [self reindex];
     [self prune];
+    [self tidyArchive];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil
                                                 usingBlock:^(NSNotification *n) { [self flush]; }];
+    // Scheduled clean-up: every time Zalo comes back, and every few hours while open.
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
+                                                usingBlock:^(NSNotification *n) { [self tidyArchive]; }];
+    [NSTimer scheduledTimerWithTimeInterval:3 * 3600 repeats:YES block:^(NSTimer *t) { [self tidyArchive]; }];
 }
 
 - (BOOL)enabled { return [NSUserDefaults.standardUserDefaults boolForKey:PVRecallKeyEnabled]; }
@@ -126,6 +141,28 @@ static BOOL PVIsRecalled(id e) {
             [_cache removeObjectsForKeys:[keys subarrayWithRange:NSMakeRange(0, _cache.count - kCacheMax)]];
         }
     }
+}
+
+/// Drops archived recalls older than the chosen number of days and trims the
+/// list to its size limit (oldest first), then saves if anything changed.
+- (void)tidyArchive {
+    NSInteger days = [NSUserDefaults.standardUserDefaults integerForKey:PVRecallKeyDays];
+    NSUInteger before, after;
+    @synchronized (self) {
+        before = _records.count;
+        if (days > 0) {
+            double cutoff = NSDate.date.timeIntervalSince1970 - days * 86400.0;
+            NSIndexSet *old = [_records indexesOfObjectsPassingTest:^BOOL(NSDictionary *r, NSUInteger i, BOOL *s) { return [r[@"recalledAt"] doubleValue] < cutoff; }];
+            [_records removeObjectsAtIndexes:old];
+        }
+        if (_records.count > PVArchiveMax()) [_records removeObjectsInRange:NSMakeRange(PVArchiveMax(), _records.count - PVArchiveMax())];
+        after = _records.count;
+        if (after != before) [self reindex];
+    }
+    if (after == before) return;
+    PVLog(@"recall: tidied archive %lu -> %lu", (unsigned long)before, (unsigned long)after);
+    [self scheduleSave];
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:PVRecallDidChange object:self]; });
 }
 
 - (void)scheduleSave {
@@ -230,7 +267,7 @@ static NSArray<NSString *> *PVKeysForMessageId(id mid, NSString *thread) {
         r[@"recalledAt"] = @(NSDate.date.timeIntervalSince1970);
         [r removeObjectForKey:@"seen"];
         [_records insertObject:r atIndex:0];
-        if (_records.count > kArchiveMax) [_records removeObjectsInRange:NSMakeRange(kArchiveMax, _records.count - kArchiveMax)];
+        if (_records.count > PVArchiveMax()) [_records removeObjectsInRange:NSMakeRange(PVArchiveMax(), _records.count - PVArchiveMax())];
         [self reindex];
         added = YES;
     }
@@ -440,8 +477,9 @@ static id PVCellEntity(UIView *cell) {
 
 @interface PVRecallController : UITableViewController <UISearchResultsUpdating>
 @end
-@implementation PVRecallController { NSArray *_shown; UISearchController *_search; }
+@implementation PVRecallController { NSArray *_shown; UISearchController *_search; BOOL _unlocked; }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+- (BOOL)hidden { return [NSUserDefaults.standardUserDefaults boolForKey:PVRecallKeyHide] && !_unlocked; }
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Chống thu hồi";
@@ -450,13 +488,15 @@ static id PVCellEntity(UIView *cell) {
     _search.searchResultsUpdater = self;
     _search.obscuresBackgroundDuringPresentation = NO;
     _search.searchBar.placeholder = @"Tìm theo tên hoặc nội dung";
-    self.navigationItem.searchController = _search;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Xoá hết" style:UIBarButtonItemStylePlain target:self action:@selector(clearAll)];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:PVRecallDidChange object:nil];
+    [PVAntiRecall.shared tidyArchive];
     [self reload];
 }
+- (void)viewWillDisappear:(BOOL)a { [super viewWillDisappear:a]; if (self.isMovingFromParentViewController) _unlocked = NO; }
 - (void)updateSearchResultsForSearchController:(UISearchController *)s { [self reload]; }
 - (void)reload {
+    self.navigationItem.searchController = self.hidden ? nil : _search;
     NSString *q = PVBookFold(_search.searchBar.text);
     NSMutableArray *out = [NSMutableArray array];
     for (NSDictionary *r in PVAntiRecall.shared.records)
@@ -470,26 +510,77 @@ static id PVCellEntity(UIView *cell) {
     [a addAction:[UIAlertAction actionWithTitle:@"Xoá hết" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) { [PVAntiRecall.shared clear]; }]];
     [self presentViewController:a animated:YES completion:nil];
 }
+- (void)unlock {
+    LAContext *ctx = [LAContext new];
+    NSError *err = nil;
+    if (![ctx canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication error:&err]) { _unlocked = YES; [self reload]; return; }
+    [ctx evaluatePolicy:LAPolicyDeviceOwnerAuthentication localizedReason:@"Xem tin đã bị thu hồi" reply:^(BOOL ok, NSError *e) {
+        dispatch_async(dispatch_get_main_queue(), ^{ if (ok) { self->_unlocked = YES; [self reload]; } });
+    }];
+}
+static NSString *PVDaysText(NSInteger d) { return d <= 0 ? @"Không tự xoá" : d == 1 ? @"Sau 1 ngày" : [NSString stringWithFormat:@"Sau %ld ngày", (long)d]; }
+- (void)pickDays:(UIView *)src {
+    UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Tự dọn tin đã lưu" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSNumber *n in @[ @1, @3, @7, @30, @0 ]) {
+        [s addAction:[UIAlertAction actionWithTitle:PVDaysText(n.integerValue) style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            [NSUserDefaults.standardUserDefaults setInteger:n.integerValue forKey:PVRecallKeyDays];
+            [PVAntiRecall.shared tidyArchive]; [self reload];
+        }]];
+    }
+    [s addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    s.popoverPresentationController.sourceView = src;
+    [self presentViewController:s animated:YES completion:nil];
+}
+- (void)pickMax:(UIView *)src {
+    UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Giữ tối đa" message:@"Khi đầy, tin cũ nhất bị ghi đè." preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSNumber *n in @[ @50, @100, @200, @500, @1000 ]) {
+        [s addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"%@ tin", n] style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            [NSUserDefaults.standardUserDefaults setInteger:n.integerValue forKey:PVRecallKeyMax];
+            [PVAntiRecall.shared tidyArchive]; [self reload];
+        }]];
+    }
+    [s addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    s.popoverPresentationController.sourceView = src;
+    [self presentViewController:s animated:YES completion:nil];
+}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 1 : MAX(1, (NSInteger)_shown.count); }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
+    if (s == 0) return 4;
+    return self.hidden ? 1 : MAX(1, (NSInteger)_shown.count);
+}
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 1 ? [NSString stringWithFormat:@"Tin đã bị thu hồi (%lu)", (unsigned long)_shown.count] : nil; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    return s == 0 ? @"Zalỏ Business giữ bản sao tin nhận được trong 48 giờ. Khi người gửi thu hồi, nội dung gốc hiện màu cam ngay trong khung chat (chạm để xem đủ) và được lưu ở danh sách dưới. Tin bạn tự thu hồi không lưu. Tin đến lúc Zalo đang tắt hẳn có thể không giữ được." : nil;
+    return s == 0 ? @"Khi người gửi thu hồi, nội dung gốc hiện màu cam trong khung chat và được lưu ở danh sách dưới. Danh sách tự dọn theo số ngày đã chọn; khi đầy, tin cũ nhất bị ghi đè. Bật \"Ẩn danh sách\" để phải dùng Face ID / mật mã mới xem được." : nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
-    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:(ip.section == 0 && ip.row >= 2) ? UITableViewCellStyleValue1 : UITableViewCellStyleSubtitle reuseIdentifier:nil];
     c.textLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
     c.detailTextLabel.font = [UIFont systemFontOfSize:16];
     c.detailTextLabel.numberOfLines = 3;
     c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     c.imageView.tintColor = PVBizOrange();
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     if (ip.section == 0) {
-        UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
-        sw.on = PVAntiRecall.shared.enabled;
-        [sw addTarget:self action:@selector(toggled:) forControlEvents:UIControlEventValueChanged];
-        c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
-        c.textLabel.text = @"Chống thu hồi tin nhắn";
-        c.imageView.image = [UIImage systemImageNamed:@"arrow.uturn.backward.circle.fill"];
+        if (ip.row <= 1) {
+            UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
+            sw.on = ip.row == 0 ? PVAntiRecall.shared.enabled : [d boolForKey:PVRecallKeyHide];
+            sw.tag = ip.row;
+            [sw addTarget:self action:@selector(toggled:) forControlEvents:UIControlEventValueChanged];
+            c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+            c.textLabel.text = ip.row == 0 ? @"Chống thu hồi tin nhắn" : @"Ẩn danh sách";
+            c.imageView.image = [UIImage systemImageNamed:ip.row == 0 ? @"arrow.uturn.backward.circle.fill" : @"eye.slash.fill"];
+        } else {
+            c.textLabel.text = ip.row == 2 ? @"Tự dọn" : @"Giữ tối đa";
+            c.detailTextLabel.text = ip.row == 2 ? PVDaysText([d integerForKey:PVRecallKeyDays]) : [NSString stringWithFormat:@"%ld tin", (long)PVArchiveMax()];
+            c.imageView.image = [UIImage systemImageNamed:ip.row == 2 ? @"clock.arrow.circlepath" : @"tray.full.fill"];
+            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        }
+        return c;
+    }
+    if (self.hidden) {
+        c.textLabel.text = _shown.count ? @"Đã ẩn · chạm để xem" : @"Chưa có tin nào bị thu hồi";
+        c.textLabel.textColor = PVBizOrange();
+        c.imageView.image = [UIImage systemImageNamed:@"lock.fill"];
         return c;
     }
     if (!_shown.count) {
@@ -506,13 +597,19 @@ static id PVCellEntity(UIView *cell) {
     c.imageView.image = [UIImage systemImageNamed:@"arrow.uturn.backward"];
     return c;
 }
-- (void)toggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVRecallKeyEnabled]; }
+- (void)toggled:(UISwitch *)sw {
+    [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:sw.tag == 0 ? PVRecallKeyEnabled : PVRecallKeyHide];
+    if (sw.tag == 1) { _unlocked = NO; [self reload]; }
+}
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
-    if (ip.section == 0 || !_shown.count) return;
-    [PVAntiRecall showRecord:_shown[ip.row] from:self source:[t cellForRowAtIndexPath:ip]];
+    UIView *cell = [t cellForRowAtIndexPath:ip];
+    if (ip.section == 0) { if (ip.row == 2) [self pickDays:cell]; else if (ip.row == 3) [self pickMax:cell]; return; }
+    if (self.hidden) { if (_shown.count) [self unlock]; return; }
+    if (!_shown.count) return;
+    [PVAntiRecall showRecord:_shown[ip.row] from:self source:cell];
 }
-- (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)ip { return ip.section == 1 && _shown.count; }
+- (BOOL)tableView:(UITableView *)t canEditRowAtIndexPath:(NSIndexPath *)ip { return ip.section == 1 && _shown.count && !self.hidden; }
 - (void)tableView:(UITableView *)t commitEditingStyle:(UITableViewCellEditingStyle)st forRowAtIndexPath:(NSIndexPath *)ip {
     [PVAntiRecall.shared removeRecord:_shown[ip.row]];
 }

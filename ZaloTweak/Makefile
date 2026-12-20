@@ -11,6 +11,6 @@ ifneq ($(wildcard $(CURDIR)/../build/iphoneos/lib/libavformat.a),)
 ZaloPV_CFLAGS += -DPV_LOCAL_TS -I$(CURDIR)/../build/iphoneos/include
 ZaloPV_LDFLAGS += -L$(CURDIR)/../build/iphoneos/lib -lavformat -lavcodec -lavutil
 endif
-ZaloPV_FRAMEWORKS = UIKit AVFoundation AVKit AudioToolbox CallKit UserNotifications UniformTypeIdentifiers Photos
+ZaloPV_FRAMEWORKS = LocalAuthentication UIKit AVFoundation AVKit AudioToolbox CallKit UserNotifications UniformTypeIdentifiers Photos
 
 include $(THEOS_MAKE_PATH)/tweak.mk

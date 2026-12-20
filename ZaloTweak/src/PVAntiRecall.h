@@ -48,4 +48,5 @@ extern NSString *const PVRecallDidChange;
 + (UIViewController *)archiveController;
 + (NSString *)previewOf:(NSDictionary *)record;
 + (BOOL)isPlaceholder:(NSString *)text;
+- (void)tidyArchive;
 @end
