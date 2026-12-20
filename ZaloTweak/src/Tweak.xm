@@ -324,6 +324,71 @@ static id PVEmptyLike(id r) {
 + (id)getStoryAdsMemory { id r = %orig; return PVMedia.shared.blockAds ? PVEmptyLike(r) : r; }
 %end
 
+// Gửi ảnh/video nguyên độ phân giải. Zalo's picker quality: 0 = thường
+// (nén), 1 = HD, 2 = gốc (see +[ZAPhotoExporter isHighQualityMainResourceForQuality:encodeType:]).
+#define PV_ORIG (PVMedia.shared.sendOriginal)
+static const long long kPVQualityOriginal = 2;
+
+%hook ZCFPickerConfig
++ (BOOL)enableOriginalPicker { return PV_ORIG ? YES : %orig; }
++ (BOOL)canUploadOriginalQuality { return PV_ORIG ? YES : %orig; }
+%end
+
+%hook UXMediaPickerUnities
++ (long long)getSavedPickerQuality { return PV_ORIG ? kPVQualityOriginal : %orig; }
++ (long long)getCurrentChatPickerQuality { return PV_ORIG ? kPVQualityOriginal : %orig; }
++ (id)getSendingInfoPhotoItem:(id)item pickerType:(unsigned long long)type pickerQuality:(long long)q ownerId:(id)owner toUserId:(id)to isSendToGroup:(BOOL)group shouldRemoveEditPhoto:(BOOL)remove {
+    return %orig(item, type, PV_ORIG ? kPVQualityOriginal : q, owner, to, group, remove);
+}
++ (int)autoTrimVideoIfNeed:(id)item isHighQuality:(BOOL)hq { return %orig(item, PV_ORIG ? YES : hq); }
+%end
+
+%hook BaseChatTVC
+- (long long)getCurrentPhotoPickerQuality { return PV_ORIG ? kPVQualityOriginal : %orig; }
+%end
+
+%hook UXChatPickerViewController
+- (void)setPickerQuality:(long long)q { %orig(PV_ORIG ? kPVQualityOriginal : q); }
+%end
+%hook UXChatPickerFullViewController
+- (void)setPickerQuality:(long long)q { %orig(PV_ORIG ? kPVQualityOriginal : q); }
+- (BOOL)mediaPickerPageView:(id)view isHighQualityForItem:(id)item { return PV_ORIG ? YES : %orig; }
+%end
+%hook ResourceUploadInfo
+- (void)setPickerQuality:(long long)q { %orig(PV_ORIG ? kPVQualityOriginal : q); }
+%end
+%hook UploadResourceRequest
+- (void)setPickerQuality:(long long)q { %orig(PV_ORIG ? kPVQualityOriginal : q); }
+%end
+
+%hook ResourceExportUploader
+- (id)preUploadForAsset:(id)asset pickerQuality:(long long)q withMessageType:(unsigned long long)type toUserId:(id)to isE2eeChat:(BOOL)e2ee andRegisterDelegateForObject:(id)obj {
+    return %orig(asset, PV_ORIG ? kPVQualityOriginal : q, type, to, e2ee, obj);
+}
+%end
+
+%hook ChatDataManager
++ (id)createPhotoChatToUserId:(id)to isHighQuality:(BOOL)hq withDecorLog:(id)log isSendToGroup:(BOOL)group referenceSrc:(long long)src {
+    return %orig(to, PV_ORIG ? YES : hq, log, group, src);
+}
++ (id)createPhotoChatWithQuickMessageMedia:(id)media isHighQuality:(BOOL)hq ownerId:(id)owner toUserId:(id)to isSendToGroup:(BOOL)group referenceSrc:(long long)src {
+    return %orig(media, PV_ORIG ? YES : hq, owner, to, group, src);
+}
+%end
+
+%hook ZAChatVideoExporter
++ (id)exportVideoWithPHAsset:(id)asset isHighQuality:(BOOL)hq videoID:(id)vid mediaID:(id)mid saveToFile:(id)file entryPoint:(int)entry progressBlock:(id)progress completion:(id)completion {
+    return %orig(asset, PV_ORIG ? YES : hq, vid, mid, file, entry, progress, completion);
+}
++ (id)_exportVideoWithPHAsset:(id)asset isHighQuality:(BOOL)hq videoID:(id)vid mediaID:(id)mid saveToFile:(id)file entryPoint:(int)entry progressBlock:(id)progress completion:(id)completion transcodeUploadId:(id)tid {
+    return %orig(asset, PV_ORIG ? YES : hq, vid, mid, file, entry, progress, completion, tid);
+}
++ (void)exportEditedVideoResourcesWithVideoID:(id)vid forMediaID:(id)mid isHighQuality:(BOOL)hq entryPoint:(int)entry shouldSaveVideoToGallery:(BOOL)save videoOutputPath:(id)vout thumbOutputPath:(id)tout progressBlock:(id)progress completion:(id)completion {
+    %orig(vid, mid, PV_ORIG ? YES : hq, entry, save, vout, tout, progress, completion);
+}
++ (id)createVideoIdWithAssetUrl:(id)url isHighQuality:(BOOL)hq { return %orig(url, PV_ORIG ? YES : hq); }
+%end
+
 // Tải video: remember what Zalo plays.
 %hook AVPlayerItem
 - (instancetype)initWithAsset:(AVAsset *)asset automaticallyLoadedAssetKeys:(NSArray *)keys {

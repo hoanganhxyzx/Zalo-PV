@@ -11,6 +11,7 @@
 
 extern NSString *const PVAdsKeyBlock;    // BOOL, default YES
 extern NSString *const PVMediaKeySave;   // BOOL, default YES
+extern NSString *const PVMediaKeyOriginal; // BOOL, default YES: send photos/videos at original resolution
 extern NSString *const PVStoryKeyAnon;   // BOOL, default YES: view Stories without a view receipt
 
 /// Chặn quảng cáo (hides Zalo's ad and promotion views) and
@@ -22,6 +23,7 @@ extern NSString *const PVStoryKeyAnon;   // BOOL, default YES: view Stories with
 /// Zalo's own "Lưu" for others' Stories and Nhật ký photos/videos.
 @property (nonatomic, readonly) BOOL allowSave;
 @property (nonatomic, readonly) BOOL anonStory;
+@property (nonatomic, readonly) BOOL sendOriginal;
 - (BOOL)isAdView:(UIView *)v;
 /// A video Zalo is about to play.
 - (void)noteVideoURL:(NSURL *)url;

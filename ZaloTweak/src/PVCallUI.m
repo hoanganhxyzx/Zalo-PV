@@ -471,7 +471,7 @@ static UIViewController *PVTopController(void) {
         c.detailTextLabel.text = @"Gửi tệp pvzalo.log qua Telegram, Zalo...";
         icon = @"doc.text.magnifyingglass";
     } else if (ip.row == 4) {
-        c.textLabel.text = @"Tải video & Story ẩn danh";
+        c.textLabel.text = @"Tải & gửi ảnh, video · Story ẩn danh";
         NSUInteger n = PVMedia.shared.recentVideos.count;
         c.detailTextLabel.text = n ? [NSString stringWithFormat:@"%lu video vừa xem", (unsigned long)n] : @"Mở video trong Zalo trước";
         icon = @"arrow.down.circle.fill";

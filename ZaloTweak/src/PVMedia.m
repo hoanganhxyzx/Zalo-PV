@@ -17,6 +17,7 @@
 NSString *const PVAdsKeyBlock = @"pvads.block";
 NSString *const PVMediaKeySave = @"pvmedia.save";
 NSString *const PVStoryKeyAnon = @"pvstory.anon";
+NSString *const PVMediaKeyOriginal = @"pvmedia.original";
 
 
 #pragma mark - Download feedback (like Facebook PV: no progress UI, a tick when done)
@@ -64,7 +65,7 @@ static CGPoint PVDownloadSpot(UIView *host) {
 @implementation PVMedia {
     NSSet<Class> *_adClasses;
     NSMutableArray<NSDictionary *> *_videos;
-    BOOL _block, _save, _anon;
+    BOOL _block, _save, _anon, _original;
 }
 
 + (UIViewController *)videosController { return [NSClassFromString(@"PVVideosController") new]; }
@@ -76,15 +77,17 @@ static CGPoint PVDownloadSpot(UIView *host) {
 }
 
 - (void)start {
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVAdsKeyBlock: @YES, PVMediaKeySave: @YES, PVStoryKeyAnon: @YES }];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVAdsKeyBlock: @YES, PVMediaKeySave: @YES, PVStoryKeyAnon: @YES, PVMediaKeyOriginal: @YES }];
     _videos = [NSMutableArray array];
     _block = [NSUserDefaults.standardUserDefaults boolForKey:PVAdsKeyBlock];
     _save = [NSUserDefaults.standardUserDefaults boolForKey:PVMediaKeySave];
     _anon = [NSUserDefaults.standardUserDefaults boolForKey:PVStoryKeyAnon];
+    _original = [NSUserDefaults.standardUserDefaults boolForKey:PVMediaKeyOriginal];
     [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
         self->_block = [NSUserDefaults.standardUserDefaults boolForKey:PVAdsKeyBlock];
         self->_save = [NSUserDefaults.standardUserDefaults boolForKey:PVMediaKeySave];
         self->_anon = [NSUserDefaults.standardUserDefaults boolForKey:PVStoryKeyAnon];
+        self->_original = [NSUserDefaults.standardUserDefaults boolForKey:PVMediaKeyOriginal];
     }];
     // Ad and promotion views in Zalo 26.12 (chat list banners, Nhật ký / Khám phá
     // feed ads, Video channel ads and sponsored comments).
@@ -106,6 +109,7 @@ static CGPoint PVDownloadSpot(UIView *host) {
 - (BOOL)blockAds { return _block; }
 - (BOOL)allowSave { return _save; }
 - (BOOL)anonStory { return _anon; }
+- (BOOL)sendOriginal { return _original; }
 
 - (BOOL)isAdView:(UIView *)v {
     if (!_adClasses.count) return NO;
@@ -393,12 +397,13 @@ static id PVFindItemIn(UIView *v, int depth) {
 - (void)viewDidLoad { [super viewDidLoad]; self.title = @"Tải video & Story"; self.view.tintColor = PVBizOrange(); }
 - (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; _items = PVMedia.shared.recentVideos; [self.tableView reloadData]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 2 : MAX(1, (NSInteger)_items.count); }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 3 : MAX(1, (NSInteger)_items.count); }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 0 ? @"Story, ảnh, video Nhật ký" : @"Video vừa xem trong Zalo"; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"Khi xem Story, ảnh hay video toàn màn hình sẽ có nút tròn cam ⬇︎ để tải về Ảnh. Xem Story ẩn danh: người đăng không thấy bạn trong danh sách đã xem (bật trước khi mở Story; lượt xem đã gửi trước đó không gỡ được).";
+    if (s == 0) return @"Gửi nguyên độ phân giải: ảnh và video gửi đi ở chất lượng gốc (Zalo vẫn có thể giới hạn dung lượng hoặc độ dài video). Khi xem Story, ảnh hay video toàn màn hình sẽ có nút ⬇︎ để tải về Ảnh. Xem Story ẩn danh: người đăng không thấy bạn trong danh sách đã xem (bật trước khi mở Story; lượt xem đã gửi trước đó không gỡ được).";
     return @"Cách khác: mở video ở Nhật ký, Khám phá, Story hoặc trong chat cho chạy vài giây, rồi vào đây chạm vào video mới nhất để lưu vào Ảnh.";
 }
+- (void)originalToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVMediaKeyOriginal]; }
 - (void)anonToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVStoryKeyAnon]; }
 - (void)saveToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVMediaKeySave]; }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -407,6 +412,16 @@ static id PVFindItemIn(UIView *v, int depth) {
     c.detailTextLabel.font = [UIFont systemFontOfSize:14];
     c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     c.imageView.tintColor = PVBizOrange();
+    if (ip.section == 0 && ip.row == 2) {
+        c.textLabel.text = @"Gửi ảnh, video nguyên độ phân giải";
+        c.detailTextLabel.text = @"Không để Zalo nén khi gửi";
+        c.imageView.image = [UIImage systemImageNamed:@"photo.badge.checkmark"];
+        UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
+        sw.on = PVMedia.shared.sendOriginal;
+        [sw addTarget:self action:@selector(originalToggled:) forControlEvents:UIControlEventValueChanged];
+        c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+        return c;
+    }
     if (ip.section == 0 && ip.row == 1) {
         c.textLabel.text = @"Xem Story ẩn danh";
         c.imageView.image = [UIImage systemImageNamed:@"eye.slash.fill"];
