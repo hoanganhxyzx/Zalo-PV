@@ -19,9 +19,16 @@ codesign --force --sign - --timestamp=none "$app"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 dir="$(xcrun simctl get_app_container "$device" "$id" data)"
+# The ephemeral test device contains only the generated test movie.
+count_movies() {
+  python3 - "$HOME/Library/Developer/CoreSimulator/Devices/$device/data/Media/DCIM" <<'PY'
+import sys,pathlib
+print(sum(1 for f in pathlib.Path(sys.argv[1]).rglob('*') if f.is_file() and f.suffix.lower() in {'.mp4','.mov','.m4v'} and f.stat().st_size>0))
+PY
+}
 for state in grant revoke; do
+  before=$(count_movies)
   xcrun simctl privacy "$device" "$state" photos-add "$id"
-  xcrun simctl privacy "$device" "$state" photos "$id"
   if [ "$state" = grant ]; then flag=-allowed; else flag=-denied; fi
   xcrun simctl launch --stdout="$PWD/build/stdout" --stderr="$PWD/build/stderr" "$device" "$id" "$flag"
   dir="$(xcrun simctl get_app_container "$device" "$id" data)"
@@ -34,6 +41,14 @@ for state in grant revoke; do
   fi
   cat "$marker"; echo
   grep -q '^PASS' "$marker"
+  sleep 2
+  after=$(count_movies)
+  echo "DCIM before=$before after=$after mode=$state"
+  if [ "$state" = grant ]; then
+    test "$after" -eq "$((before+1))"
+  else
+    test "$after" -eq "$before"
+  fi
   mv "$marker" "build/$state.txt"
   xcrun simctl terminate "$device" "$id" || true
 done

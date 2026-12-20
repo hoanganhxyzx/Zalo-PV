@@ -24,23 +24,18 @@ static void state(NSString *label) {
         NSURL *out = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
         NSURL *result = [out URLByAppendingPathComponent:@"album-status"];
         BOOL denied = [NSProcessInfo.processInfo.arguments containsObject:@"-denied"];
-        PHAuthorizationStatus status = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelReadWrite];
+        PHAuthorizationStatus status = [PHPhotoLibrary authorizationStatusForAccessLevel:PHAccessLevelAddOnly];
         state(@"permissions");
-        if (status == PHAuthorizationStatusNotDetermined) return;
-            dispatch_async(dispatch_get_main_queue(),^{
-                NSUInteger before = denied ? 0 : [PHAsset fetchAssetsWithMediaType:PHAssetMediaTypeVideo options:nil].count;
-                state(@"counted");
-                NSURL *src = [NSBundle.mainBundle URLForResource:@"converted" withExtension:@"mp4"];
-                PVSaveLocalMovie(src,NO,^(BOOL ok,NSString *message) {
-                    state(message);
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
-                        PHFetchResult *videos = denied ? nil : [PHAsset fetchAssetsWithMediaType:PHAssetMediaTypeVideo options:nil];
-                        BOOL correct = denied ? (!ok && videos.count == before) : (ok && videos.count == before+1);
-                        NSString *log = [NSString stringWithFormat:@"%@ before=%lu after=%lu denied=%d status=%ld %@",correct?@"PASS":@"FAIL",(unsigned long)before,(unsigned long)videos.count,denied,(long)status,message];
-                        [log writeToURL:result atomically:YES encoding:NSUTF8StringEncoding error:nil];
-                    });
-                });
-            });
+        NSURL *src = [NSBundle.mainBundle URLForResource:@"converted" withExtension:@"mp4"];
+        if (status == PHAuthorizationStatusNotDetermined) {
+            [@"FAIL unconfigured simulator" writeToURL:result atomically:YES encoding:NSUTF8StringEncoding error:nil]; return;
+        }
+        PVSaveLocalMovie(src,NO,^(BOOL ok,NSString *message) {
+            state(message);
+            BOOL correct = denied ? (!ok && status == PHAuthorizationStatusDenied) : (ok && status == PHAuthorizationStatusAuthorized);
+            NSString *log = [NSString stringWithFormat:@"%@ denied=%d status=%ld %@",correct?@"PASS":@"FAIL",denied,(long)status,message];
+            [log writeToURL:result atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        });
     });
     return YES;
 }
