@@ -8,7 +8,16 @@ Vào **Tiện ích → Tự soạn trả lời**, dán câu hỏi và chọn kh�
 
 Trong **Mẫu trả lời và từ khóa**, nhập các cụm cách nhau bằng dấu phẩy. Mẫu để trống từ khóa vẫn dùng được thủ công. Với sổ cũ, chọn **Thêm 6 mẫu gợi ý bán hàng** nếu chưa có mẫu chứa từ khóa. Khách nhắn “ship bao nhiêu” có thể khớp nhiều mẫu, hãy chọn câu phù hợp.
 
-Mã trong thư mục `Extension` dành cho thử nghiệm tác vụ Chia sẻ và bộ lọc Safari riêng. Bản phát hành Sổ khách độc lập không chứa các tiện ích này.
+## Chia sẻ vào sổ và chặn quảng cáo Zalo Web
+
+Từ bản 1.2.1, IPA có sẵn hai tiện ích (mã nguồn trong thư mục `Extension`):
+
+- **PV Sổ khách** trong bảng chia sẻ của mọi ứng dụng: nhận văn bản, liên kết, ảnh, video hoặc bản ghi âm, gợi ý câu trả lời và chỉ lưu vào hồ sơ khi bạn xác nhận. Video được xuất ra Tệp, sổ chỉ lưu ghi chú.
+- **PV • Zalo Web** cho Safari (Cài đặt → Safari → Tiện ích): chặn vài miền quảng cáo khi mở chat.zalo.me.
+
+Ứng dụng và tiện ích dùng chung một sổ qua App Group `group.com.iosvn.zalopv.business`. Nếu công cụ ký lại bỏ App Group, tiện ích chia sẻ báo rõ là tin lưu ở đó chưa hiện trong ứng dụng.
+
+Thư mục `CallRecorder` chứa dylib ghi âm cuộc gọi tiêm vào IPA Zalo; xem `CallRecorder/README.md`.
 
 ## Bắt đầu
 

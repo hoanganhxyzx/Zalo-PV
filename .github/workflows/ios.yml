@@ -6,6 +6,8 @@ on:
       - 'Sources/**'
       - 'Tests/**'
       - 'Scripts/**'
+      - 'Extension/**'
+      - 'PV.entitlements'
       - 'Info.plist'
       - 'Icon.png'
       - 'ChatIcon.png'
@@ -17,24 +19,6 @@ concurrency:
   group: zalo-pv-release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  extension:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/share-workspace'
-    runs-on: macos-15
-    timeout-minutes: 16
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: bash Scripts/extensions.sh
-      - run: bash Scripts/build.sh
-      - run: bash Scripts/sim-share.sh
-      - name: Stage PV build in existing draft
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="extensions-$GITHUB_RUN_ID"
-          test "$(gh release view "$tag" --json isDraft --jq '.isDraft')" = true
-          gh release upload "$tag" build/PVExtensions.zip build/checksums.txt build/PVShare.png build/ZaloPV-Business-*.ipa build/SHA256.txt
   ios:
     if: github.ref == 'refs/heads/main'
     runs-on: macos-15
@@ -63,6 +47,9 @@ jobs:
           test -d build/Payload/ZaloPV.app/PlugIns/PVBlocker.appex
       - name: Test on simulator
         run: bash Scripts/sim.sh
+      # Share and Safari extensions: text, photo and rule-list checks on the simulator.
+      - name: Test share extension on simulator
+        run: bash Scripts/sim-share.sh
       # Only a build that passed the simulator test is published.
       - name: Publish release
         env:
@@ -74,7 +61,7 @@ jobs:
           set -euo pipefail
           ipa="build/ZaloPV-Business-$VERSION.ipa"
           assets=("$ipa" build/SHA256.txt)
-          for f in home dark archive audio tools; do
+          for f in home dark archive audio tools PVShare; do
             [ -f "build/$f.png" ] && assets+=("build/$f.png")
           done
           notes="PV Sổ khách $VERSION (build $BUILD) · iPhone iOS 16+. Ký lại trước khi cài. Lưu nội dung chủ động trên thiết bị. Commit: ${GITHUB_SHA::7}"
