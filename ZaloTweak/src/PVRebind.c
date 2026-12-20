@@ -33,7 +33,7 @@ typedef struct { size_t count; PVRebinding items[]; } PVTable;
 static _Atomic(PVTable *) gTable;
 static pthread_mutex_t gWriteLock = PTHREAD_MUTEX_INITIALIZER;
 static atomic_int gRegistered;
-static const struct mach_header *gSelf;
+static _Atomic(const struct mach_header *) gSelf;
 
 static void PVPatchSection(const PVTable *table, const struct section_64 *sect, intptr_t slide,
                            const struct nlist_64 *symtab, uint32_t nsyms, const char *strtab, uint32_t strsize,
@@ -99,7 +99,7 @@ static int PVCommandFits(const struct mach_header *header, const struct load_com
 }
 
 static void PVPatchImage(const PVTable *table, const struct mach_header *header, intptr_t slide) {
-    if (!table || !table->count || !header || header == gSelf || header->magic != MH_MAGIC_64) return;
+    if (!table || !table->count || !header || header == atomic_load(&gSelf) || header->magic != MH_MAGIC_64) return;
     const struct segment_command_64 *linkedit = NULL;
     const struct symtab_command *symcmd = NULL;
     const struct dysymtab_command *dycmd = NULL;
@@ -113,7 +113,8 @@ static void PVPatchImage(const PVTable *table, const struct mach_header *header,
         else if (lc->cmd == LC_DYSYMTAB && lc->cmdsize >= sizeof(struct dysymtab_command)) dycmd = (const struct dysymtab_command *)lc;
     }
     if (!linkedit || !symcmd || !dycmd || !dycmd->nindirectsyms) return;
-    uint64_t lo = linkedit->fileoff, hi = linkedit->fileoff + linkedit->filesize;
+    uint64_t lo = linkedit->fileoff, hi;
+    if (__builtin_add_overflow(linkedit->fileoff, linkedit->filesize, &hi)) return;
     if (symcmd->symoff < lo || symcmd->symoff + (uint64_t)symcmd->nsyms * sizeof(struct nlist_64) > hi) return;
     if (symcmd->stroff < lo || symcmd->stroff + (uint64_t)symcmd->strsize > hi) return;
     if (dycmd->indirectsymoff < lo || dycmd->indirectsymoff + (uint64_t)dycmd->nindirectsyms * sizeof(uint32_t) > hi) return;
@@ -145,9 +146,9 @@ static void PVImageAdded(const struct mach_header *header, intptr_t slide) {
 
 int PVRebindSymbols(const PVRebinding *bindings, size_t count) {
     if (!bindings || !count) return 0;
-    if (!gSelf) {
+    if (!atomic_load(&gSelf)) {
         Dl_info info;
-        if (dladdr((const void *)&PVRebindSymbols, &info)) gSelf = (const struct mach_header *)info.dli_fbase;
+        if (dladdr((const void *)&PVRebindSymbols, &info)) atomic_store(&gSelf, (const struct mach_header *)info.dli_fbase);
     }
     // Resolve the real functions first, outside any lock.
     for (size_t i = 0; i < count; i++)

@@ -488,15 +488,23 @@ static id PVCellEntity(UIView *cell) {
     _search.searchResultsUpdater = self;
     _search.obscuresBackgroundDuringPresentation = NO;
     _search.searchBar.placeholder = @"Tìm theo tên hoặc nội dung";
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Xoá hết" style:UIBarButtonItemStylePlain target:self action:@selector(clearAll)];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:PVRecallDidChange object:nil];
+    // Hidden list locks again whenever Zalo leaves the screen.
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(lock) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [PVAntiRecall.shared tidyArchive];
     [self reload];
 }
-- (void)viewWillDisappear:(BOOL)a { [super viewWillDisappear:a]; if (self.isMovingFromParentViewController) _unlocked = NO; }
+- (void)lock { if (_unlocked) { _unlocked = NO; [self reload]; } }
+- (void)viewWillDisappear:(BOOL)a {
+    [super viewWillDisappear:a];
+    if (self.isMovingFromParentViewController || self.isBeingDismissed || self.navigationController.isBeingDismissed) _unlocked = NO;
+}
 - (void)updateSearchResultsForSearchController:(UISearchController *)s { [self reload]; }
 - (void)reload {
     self.navigationItem.searchController = self.hidden ? nil : _search;
+    // "Xoá hết" only once the list is visible (unlocked): it cannot bypass Face ID.
+    self.navigationItem.rightBarButtonItem = self.hidden ? nil
+        : [[UIBarButtonItem alloc] initWithTitle:@"Xoá hết" style:UIBarButtonItemStylePlain target:self action:@selector(clearAll)];
     NSString *q = PVBookFold(_search.searchBar.text);
     NSMutableArray *out = [NSMutableArray array];
     for (NSDictionary *r in PVAntiRecall.shared.records)
@@ -505,6 +513,7 @@ static id PVCellEntity(UIView *cell) {
     [self.tableView reloadData];
 }
 - (void)clearAll {
+    if (self.hidden) return;
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Xoá toàn bộ tin đã lưu?" message:@"Tin trong Zalo không bị ảnh hưởng." preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
     [a addAction:[UIAlertAction actionWithTitle:@"Xoá hết" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) { [PVAntiRecall.shared clear]; }]];
@@ -548,7 +557,10 @@ static NSString *PVDaysText(NSInteger d) { return d <= 0 ? @"Không tự xoá" :
     if (s == 0) return 4;
     return self.hidden ? 1 : MAX(1, (NSInteger)_shown.count);
 }
-- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 1 ? [NSString stringWithFormat:@"Tin đã bị thu hồi (%lu)", (unsigned long)_shown.count] : nil; }
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
+    if (s != 1) return nil;
+    return self.hidden ? @"Tin đã bị thu hồi" : [NSString stringWithFormat:@"Tin đã bị thu hồi (%lu)", (unsigned long)_shown.count];
+}
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     return s == 0 ? @"Khi người gửi thu hồi, nội dung gốc hiện màu cam trong khung chat và được lưu ở danh sách dưới. Danh sách tự dọn theo số ngày đã chọn; khi đầy, tin cũ nhất bị ghi đè. Bật \"Ẩn danh sách\" để phải dùng Face ID / mật mã mới xem được." : nil;
 }

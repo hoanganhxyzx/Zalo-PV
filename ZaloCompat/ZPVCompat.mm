@@ -125,10 +125,15 @@ void ZCLog(NSString *format, ...) {
 	NSDate *start = NSDate.date;
 	ZCLog(@"push in: title=%lu body=%lu keys=%lu", (unsigned long)incoming.title.length,
 	      (unsigned long)incoming.body.length, (unsigned long)incoming.userInfo.count);
+	// Zalo may answer from one thread while the time-out fires on another:
+	// only the first answer is passed on.
+	NSObject *once = [NSObject new];
 	__block BOOL done = NO;
 	[self zpv_didReceiveNotificationRequest:request withContentHandler:^(UNNotificationContent *out) {
-		if (done) return;
-		done = YES;
+		@synchronized (once) {
+			if (done) return;
+			done = YES;
+		}
 		BOOL empty = !out.title.length && !out.body.length;
 		BOOL hadText = incoming.title.length || incoming.body.length;
 		BOOL changed = ![out.body isEqualToString:incoming.body ?: @""] || ![out.title isEqualToString:incoming.title ?: @""];
