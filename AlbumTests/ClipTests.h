@@ -57,6 +57,23 @@ void PVLog(NSString *fmt, ...) {
 @implementation TestCell
 @end
 
+// Drive the real confirm button only when AVKit has rendered the test movie.
+static void selectPreview(PVPreview *preview, NSUInteger tries, void (^finish)(BOOL,NSString *)) {
+    UIButton *confirm = nil;
+    for (UIView *stack in preview.view.subviews)
+        if ([stack isKindOfClass:UIStackView.class])
+            for (UIView *entry in ((UIStackView *)stack).arrangedSubviews)
+                if ([entry isKindOfClass:UIButton.class]) confirm = (UIButton *)entry;
+    if (confirm.enabled && confirm.window && CGRectGetHeight(confirm.bounds) > 0) {
+        [confirm sendActionsForControlEvents:UIControlEventTouchUpInside];
+        return;
+    }
+    if (!tries) { finish(NO,@"preview did not become ready"); return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,250*NSEC_PER_MSEC), dispatch_get_main_queue(),^{
+        selectPreview(preview,tries-1,finish);
+    });
+}
+
 static void exerciseClip(UIView *root, NSURL *src, BOOL denied, void (^finish)(BOOL,NSString *)) {
     NSString *sample = @"2026-12-20 08:20:20 +0000 clip: preview\n2026-12-20 08:20:21 +0000 download: https://user.invalid/private\n2026-12-20 08:20:22 +0000 secret\n";
     NSString *filtered = PVPublicDiagnostics(sample);
@@ -75,6 +92,17 @@ static void exerciseClip(UIView *root, NSURL *src, BOOL denied, void (^finish)(B
     void (^tap)(void) = ^{ [button sendActionsForControlEvents:UIControlEventTouchUpInside]; };
     tap();
     if (![presented isKindOfClass:UIAlertController.class]) { finish(NO,@"empty selection"); return; }
+    // No matching URL for the cell. Open the explicit chooser and hold it
+    // while another item arrives. The selected URL must not change.
+    [media noteVideoURL:src];
+    tap();
+    if (![presented isKindOfClass:UINavigationController.class] ||
+        ![((UINavigationController *)presented).topViewController isKindOfClass:PVPreview.class]) {
+        finish(NO,@"no recent preview"); return;
+    }
+    UINavigationController *recent = (UINavigationController *)presented;
+    [media noteVideoURL:[src.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"missing.mp4"]];
+    presented = nil;
     NSURL *master = [NSURL URLWithString:@"https://video.invalid/12345678/master.m3u8"];
     [media noteZChannelPrecache:master];
     tap();
@@ -100,9 +128,16 @@ static void exerciseClip(UIView *root, NSURL *src, BOOL denied, void (^finish)(B
             [layer removeFromSuperlayer];
             cell.video = @{@"id":@12345678,@"encodedId":@""};
             dispatch_async(dispatch_get_main_queue(),^{ tap(); if (presented) finish(NO,@"id match"); });
+        } else if (step == 2) {
+            dispatch_async(dispatch_get_main_queue(),^{
+                [root.window.rootViewController presentViewController:recent animated:NO completion:^{
+                    selectPreview((PVPreview *)recent.topViewController,80,finish);
+                }];
+            });
         } else {
             albumEvent = nil;
-            finish(YES,@"direct + playlist + unknown + ambiguous + log filter");
+            if (root.window.rootViewController.presentedViewController) { finish(NO,@"preview still on screen"); return; }
+            finish(YES,@"direct + playlist + unknown + ambiguous + log filter + AVKit confirmation and dismissal");
         }
     };
     tap();

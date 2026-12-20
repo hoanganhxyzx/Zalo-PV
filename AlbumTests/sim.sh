@@ -45,7 +45,7 @@ for state in grant revoke; do
   after=$(count_movies)
   echo "DCIM before=$before after=$after mode=$state"
   if [ "$state" = grant ]; then
-    test "$after" -eq "$((before+2))"
+    test "$after" -eq "$((before+3))"
   else
     test "$after" -eq "$before"
   fi
