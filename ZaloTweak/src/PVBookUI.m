@@ -306,7 +306,7 @@ static double PVParseMoney(NSString *s) {
 - (NSMutableArray *)items { return PVBook.shared.templates; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return self.items.count; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    return self.picking ? @"Chạm một mẫu để chèn vào ô chat, gửi luôn hoặc chép. {tên} được thay bằng tên khách."
+    return self.picking ? @"Chạm một mẫu để gửi nhanh cho khách đang chat hoặc sao chép. {tên} được thay bằng tên khách."
                         : @"Viết {tên} để tự điền tên khách. Vuốt sang trái để xoá. Dùng mẫu bằng nút PV trong khung chat.";
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -349,22 +349,23 @@ static double PVParseMoney(NSString *s) {
     NSString *text = [PVBook.shared fill:self.items[ip.row][@"text"] name:self.name];
     NSString *thread = PVChat.threadId;
     BOOL group = PVChat.isGroup;
-    UIAlertController *s = [UIAlertController alertControllerWithTitle:self.items[ip.row][@"title"] message:text preferredStyle:UIAlertControllerStyleActionSheet];
-    if (PVChat.current) {
-        [s addAction:[UIAlertAction actionWithTitle:@"Chèn vào ô chat (xem lại rồi gửi)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            [self dismissViewControllerAnimated:YES completion:^{
-                BOOL ok = [PVChat insertText:text];
-                [PVBookUI toast:ok ? @"Đã chèn vào ô chat" : @"Đã chép. Chạm giữ ô chat → Dán"];
-            }];
-        }]];
-        if (thread.length) [s addAction:[UIAlertAction actionWithTitle:@"Gửi luôn" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            BOOL ok = [PVAutoReply.shared sendText:text toThread:thread group:group];
-            [self dismissViewControllerAnimated:YES completion:^{ [PVBookUI toast:ok ? @"Đã gửi" : @"Không gửi được, hãy dùng Chèn vào ô chat"]; }];
-        }]];
-    }
-    [s addAction:[UIAlertAction actionWithTitle:@"Chép" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+    void (^copy)(NSString *) = ^(NSString *toast) {
         UIPasteboard.generalPasteboard.string = text;
-        [PVBookUI toast:@"Đã chép"];
+        [PVBookUI toast:toast];
+    };
+    // Outside a chat there is nobody to send to: copy straight away.
+    if (!PVChat.current || !thread.length) { copy(@"Đã sao chép"); return; }
+    // In a chat: two choices only, quick send or copy.
+    UIAlertController *s = [UIAlertController alertControllerWithTitle:self.items[ip.row][@"title"] message:text preferredStyle:UIAlertControllerStyleActionSheet];
+    [s addAction:[UIAlertAction actionWithTitle:@"Gửi nhanh" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        BOOL ok = [PVAutoReply.shared sendText:text toThread:thread group:group];
+        if (!ok) UIPasteboard.generalPasteboard.string = text;
+        [self dismissViewControllerAnimated:YES completion:^{
+            [PVBookUI toast:ok ? @"Đã gửi" : @"Không gửi được, đã sao chép: chạm giữ ô chat → Dán"];
+        }];
+    }]];
+    [s addAction:[UIAlertAction actionWithTitle:@"Sao chép" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        copy(@"Đã sao chép");
     }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
     s.popoverPresentationController.sourceView = [t cellForRowAtIndexPath:ip];

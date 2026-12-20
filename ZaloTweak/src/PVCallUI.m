@@ -20,7 +20,7 @@
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
 
-NSString *PVVersion(void) { return @"3.5.3"; }
+NSString *PVVersion(void) { return @"3.5.4"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
