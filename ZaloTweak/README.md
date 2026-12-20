@@ -1,6 +1,6 @@
 # Zalo PV Business (dylib tiêm vào IPA Zalo gốc)
 
-Tiêm vào IPA Zalo gốc đã giải mã (261202.1). Tên hiển thị "Zalo PV Biz", mã gói `com.iosvn.zalopv`, biểu tượng Z kèm cặp hồ sơ.
+Tiêm vào IPA Zalo gốc đã giải mã (261202.1). Tên hiển thị "Zalo PV Biz", mã gói gốc `vn.com.vng.zingalo`, biểu tượng Z kèm cặp hồ sơ.
 Mở menu: nút cam "Zalo PV" ở tab Cá nhân (`ZSTabMeViewController`), giữ lâu thanh tab (`ZaloTabBarViewController.tabBar`), thẻ cam "Zalo PV Business" đầu màn Cài đặt của Zalo (`SettingUI40TableViewController`), giữ lâu thanh tab (`UITabBar`), chạm 2 lần bằng 3 ngón, hoặc nút tròn cam trong khung chat.
 
 ## Bán hàng
@@ -47,4 +47,4 @@ Mở menu: nút cam "Zalo PV" ở tab Cá nhân (`ZSTabMeViewController`), giữ
 
 Nhật ký: `Documents/PVCallRecords/pvzalo.log` trong Zalo.
 
-Build: `make FINALPACKAGE=1` (Theos), rồi `cyan -i Zalo.ipa -o Zalo-PV.ipa -f .theos/obj/ZaloPV.dylib -n "Zalo PV Biz" -b com.iosvn.zalopv -k icon.png -s`.
+Build: `make FINALPACKAGE=1` (Theos), rồi `cyan -i Zalo.ipa -o Zalo-PV.ipa -f .theos/obj/ZaloPV.dylib -n "Zalo PV Biz" -k icon.png -s`.
