@@ -1,7 +1,7 @@
 # Zalo PV Business (dylib tiêm vào IPA Zalo gốc)
 
 Tiêm vào IPA Zalo gốc đã giải mã (261202.1). Tên hiển thị "Zalo PV Biz", mã gói `com.iosvn.zalopv`, biểu tượng Z kèm cặp hồ sơ.
-Mở menu: chạm 2 lần bằng 3 ngón ở bất kỳ đâu, hoặc bấm nút tròn cam trong khung chat.
+Mở menu: thẻ cam "Zalo PV Business" đầu màn Cài đặt của Zalo (`SettingUI40TableViewController`), giữ lâu thanh tab (`UITabBar`), chạm 2 lần bằng 3 ngón, hoặc nút tròn cam trong khung chat.
 
 ## Bán hàng
 - **Sổ khách** (`PVBook`, `PVBookUI`): khách gồm tên, SĐT, nhãn, ghi chú, đơn hàng (số tiền, trạng thái), lịch hẹn có thông báo nhắc.
@@ -11,7 +11,8 @@ Mở menu: chạm 2 lần bằng 3 ngón ở bất kỳ đâu, hoặc bấm nút
 - **Nút bán hàng nổi** trong khung chat, kéo để đổi chỗ, tắt được trong menu.
 
 ## Chống thu hồi (`PVAntiRecall`)
-- Giữ bản sao tin nhận được 48 giờ (`InsertDataChatProcessor preInsert…`), lưu ở `Documents/PVBusiness/recall-cache.json`.
+- Giữ bản sao tin nhận được 48 giờ (`InsertDataChatProcessor preInsert…`, `TalkTableItem initWithChatEntity:…`/`setChatEntity:`, `+[InboxEntity _updatePreviewContentForInbox:withChat:]`), lưu ở `Documents/PVBusiness/recall-cache.json`.
+- Tin của chính mình không lưu: nhận ra qua `_isRecallDelByMySelf`, và uid của mình học từ `tuid` trong chat 1-1.
 - Bắt lúc tin bị thu hồi: `-[ChatEntity preprocessMessageUndo]`, `-set_recallTime:`, `-set_originTextRecallMsg:`,
   `+[UndoChatProcessor updateDBUndoWithChatEntity:undoGlobalId:…]`. Bỏ qua tin tự thu hồi (`_isRecallDelByMySelf`).
 - Thu hồi của Zalo vẫn chạy bình thường; bản gốc được lưu ở `recalled.json` và hiện màu cam thay dòng
@@ -20,6 +21,7 @@ Mở menu: chạm 2 lần bằng 3 ngón ở bất kỳ đâu, hoặc bấm nút
 ## Chặn quảng cáo và tải video (`PVMedia`)
 - Ẩn các view quảng cáo/khuyến mãi (banner, quảng cáo Nhật ký `ZInstantFeedAdsView`, quảng cáo kênh Video `ZCH*Ads*`…)
   khi chúng gắn vào cửa sổ, layout hoặc bị hiện lại. Bật/tắt trong menu (mặc định bật).
+- Bật nút Lưu sẵn có của Zalo cho Story và ảnh/video Nhật ký của người khác (`-[UXStoryMediaObject isAllowDownloadCurrentStory]`, `-[UXSocialMediaViewControllerContext isAllowSave]`).
 - Ghi lại URL video Zalo vừa phát (`AVPlayerItem initWithAsset:…` / `initWithURL:`), tải về và lưu vào Ảnh. Không tải được video HLS (.m3u8).
 
 ## Ghi âm cuộc gọi

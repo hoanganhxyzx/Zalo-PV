@@ -3,6 +3,11 @@
 #import "PVBookUI.h"
 #import "PVLog.h"
 #import <objc/runtime.h>
+#import <objc/message.h>
+
+@interface NSObject (PVRecallSel)
+- (BOOL)isMessageUndoOrDelete;
+@end
 
 NSString *const PVRecallKeyEnabled = @"pvrc.enabled";
 NSString *const PVRecallDidChange = @"PVRecallDidChange";
@@ -28,6 +33,35 @@ static BOOL PVIsPlaceholder(NSString *s) {
 + (void)showRecord:(NSDictionary *)r from:(UIViewController *)vc source:(UIView *)src;
 @end
 
+static NSString *gMyUid;
+
+/// In a 1-1 chat the thread id is the other person: a message from them
+/// tells us our own id (its tuid).
+static void PVLearnMe(id e) {
+    if ([PVKV(e, @"isGroup") boolValue]) return;
+    NSString *thread = PVStr(e, @"threadId"), *fuid = PVStr(e, @"fuid"), *tuid = PVStr(e, @"tuid");
+    if (thread.length && [fuid isEqualToString:thread] && tuid.length && ![tuid isEqualToString:gMyUid]) {
+        gMyUid = tuid;
+        [NSUserDefaults.standardUserDefaults setObject:tuid forKey:@"pvrc.me"];
+    }
+}
+
+static BOOL PVIsMine(id e) {
+    if ([PVKV(e, @"_isRecallDelByMySelf") boolValue]) return YES;
+    NSString *fuid = PVStr(e, @"fuid"), *thread = PVStr(e, @"threadId");
+    if (gMyUid.length && [fuid isEqualToString:gMyUid]) return YES;
+    if (![PVKV(e, @"isGroup") boolValue] && fuid.length && thread.length && ![fuid isEqualToString:thread]) return YES;
+    return NO;
+}
+
+static BOOL PVIsRecalled(id e) {
+    if (PVLL(e, @"_recallTime") > 0) return YES;
+    if ([e respondsToSelector:@selector(isMessageUndoOrDelete)]) {
+        @try { if (((BOOL (*)(id, SEL))objc_msgSend)(e, @selector(isMessageUndoOrDelete))) return YES; } @catch (NSException *x) {}
+    }
+    return NO;
+}
+
 @implementation PVAntiRecall {
     NSMutableDictionary<NSString *, NSDictionary *> *_cache;   // gid → message snapshot
     NSMutableArray<NSDictionary *> *_records;
@@ -50,6 +84,7 @@ static BOOL PVIsPlaceholder(NSString *s) {
 
 - (void)start {
     [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVRecallKeyEnabled: @YES }];
+    gMyUid = [NSUserDefaults.standardUserDefaults stringForKey:@"pvrc.me"];
     _io = dispatch_queue_create("pv.recall", DISPATCH_QUEUE_SERIAL);
     NSData *c = [NSData dataWithContentsOfURL:[self.dir URLByAppendingPathComponent:@"recall-cache.json"]];
     NSDictionary *cd = c ? [NSJSONSerialization JSONObjectWithData:c options:0 error:nil] : nil;
@@ -108,11 +143,32 @@ static NSString *PVGidKey(long long gid) { return [NSString stringWithFormat:@"%
 
 - (void)noteIncoming:(id)e {
     if (!self.enabled || !e) return;
+    PVLearnMe(e);
+    if (PVIsMine(e)) return;
     long long gid = PVLL(e, @"globalId");
     NSString *text = PVStr(e, @"message");
     if (gid <= 0 || PVIsPlaceholder(text)) return;
     NSDictionary *s = [self snapshot:e text:text];
     @synchronized (self) { _cache[PVGidKey(gid)] = s; }
+    [self scheduleSave];
+}
+
+- (void)noteSeen:(id)e {
+    if (!self.enabled || !e) return;
+    long long gid = PVLL(e, @"globalId");
+    if (gid <= 0) return;
+    PVLearnMe(e);
+    NSString *key = PVGidKey(gid);
+    NSDictionary *cached;
+    @synchronized (self) { cached = _cache[key]; }
+    if (PVIsRecalled(e)) {
+        if (cached && !PVIsMine(e)) [self file:cached];
+        return;
+    }
+    if (cached || PVIsMine(e)) return;
+    NSString *text = PVStr(e, @"message");
+    if (PVIsPlaceholder(text)) return;
+    @synchronized (self) { _cache[key] = [self snapshot:e text:text]; }
     [self scheduleSave];
 }
 
@@ -137,7 +193,7 @@ static NSString *PVGidKey(long long gid) { return [NSString stringWithFormat:@"%
 
 - (void)noteRecallOfEntity:(id)e original:(NSString *)text {
     if (!self.enabled || !e) return;
-    if ([PVKV(e, @"_isRecallDelByMySelf") boolValue]) return;   // our own recall
+    if (PVIsMine(e)) return;   // our own recall
     long long gid = PVLL(e, @"globalId");
     if (gid <= 0) return;
     NSDictionary *cached;
@@ -209,8 +265,9 @@ static UILabel *PVFindPlaceholderLabel(UIView *v, int depth) {
 - (void)decorateCell:(UIView *)cell {
     if (!self.enabled) return;
     id e = PVKV(cell, @"chatItem");
-    if (!e || PVLL(e, @"_recallTime") <= 0) return;
+    if (!e || !PVIsRecalled(e)) return;
     NSDictionary *r = [self recordForGlobalId:PVLL(e, @"globalId")];
+    if (!r) { [self noteSeen:e]; r = [self recordForGlobalId:PVLL(e, @"globalId")]; }
     if (!r) return;
     NSString *line = [@"↩︎ Đã thu hồi: " stringByAppendingString:[[PVAntiRecall previewOf:r] stringByReplacingOccurrencesOfString:@"\n" withString:@" "]];
     UILabel *l = objc_getAssociatedObject(cell, &kLabelKey);
@@ -246,7 +303,7 @@ static UILabel *PVFindPlaceholderLabel(UIView *v, int depth) {
 
 - (void)cellTapped:(UITapGestureRecognizer *)g {
     id e = PVKV(g.view, @"chatItem");
-    if (PVLL(e, @"_recallTime") <= 0) return;
+    if (!PVIsRecalled(e)) return;
     NSDictionary *r = [self recordForGlobalId:PVLL(e, @"globalId")];
     if (r) [PVAntiRecall showRecord:r from:PVBizTop() source:g.view];
 }

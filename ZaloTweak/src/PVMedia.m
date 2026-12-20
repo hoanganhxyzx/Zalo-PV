@@ -5,11 +5,12 @@
 #import <objc/runtime.h>
 
 NSString *const PVAdsKeyBlock = @"pvads.block";
+NSString *const PVMediaKeySave = @"pvmedia.save";
 
 @implementation PVMedia {
     NSSet<Class> *_adClasses;
     NSMutableArray<NSDictionary *> *_videos;
-    BOOL _block;
+    BOOL _block, _save;
 }
 
 + (UIViewController *)videosController { return [NSClassFromString(@"PVVideosController") new]; }
@@ -21,11 +22,13 @@ NSString *const PVAdsKeyBlock = @"pvads.block";
 }
 
 - (void)start {
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVAdsKeyBlock: @YES }];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVAdsKeyBlock: @YES, PVMediaKeySave: @YES }];
     _videos = [NSMutableArray array];
     _block = [NSUserDefaults.standardUserDefaults boolForKey:PVAdsKeyBlock];
+    _save = [NSUserDefaults.standardUserDefaults boolForKey:PVMediaKeySave];
     [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
         self->_block = [NSUserDefaults.standardUserDefaults boolForKey:PVAdsKeyBlock];
+        self->_save = [NSUserDefaults.standardUserDefaults boolForKey:PVMediaKeySave];
     }];
     // Ad and promotion views in Zalo 26.12 (chat list banners, Nhật ký / Khám phá
     // feed ads, Video channel ads and sponsored comments).
@@ -45,6 +48,7 @@ NSString *const PVAdsKeyBlock = @"pvads.block";
 }
 
 - (BOOL)blockAds { return _block; }
+- (BOOL)allowSave { return _save; }
 
 - (BOOL)isAdView:(UIView *)v {
     if (!_adClasses.count) return NO;
@@ -115,17 +119,29 @@ NSString *const PVAdsKeyBlock = @"pvads.block";
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad { [super viewDidLoad]; self.title = @"Tải video"; self.view.tintColor = PVBizOrange(); }
 - (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; _items = PVMedia.shared.recentVideos; [self.tableView reloadData]; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return MAX(1, (NSInteger)_items.count); }
-- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return @"Video vừa xem trong Zalo"; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 1 : MAX(1, (NSInteger)_items.count); }
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 0 ? @"Story, ảnh, video Nhật ký" : @"Video vừa xem trong Zalo"; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    return @"Mở video ở Nhật ký, Khám phá, Story hoặc trong chat cho chạy vài giây, rồi vào đây chạm vào video mới nhất để lưu vào Ảnh.";
+    if (s == 0) return @"Bật để Zalo hiện nút Lưu cho Story và ảnh/video ở Nhật ký của người khác. Mở Story → bấm ••• (góc trên) → Lưu. Đổi xong hãy tắt hẳn Zalo rồi mở lại.";
+    return @"Cách khác: mở video ở Nhật ký, Khám phá, Story hoặc trong chat cho chạy vài giây, rồi vào đây chạm vào video mới nhất để lưu vào Ảnh.";
 }
+- (void)saveToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVMediaKeySave]; }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     c.textLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
     c.detailTextLabel.font = [UIFont systemFontOfSize:14];
     c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     c.imageView.tintColor = PVBizOrange();
+    if (ip.section == 0) {
+        c.textLabel.text = @"Cho phép lưu Story, ảnh, video";
+        c.imageView.image = [UIImage systemImageNamed:@"square.and.arrow.down.fill"];
+        UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
+        sw.on = PVMedia.shared.allowSave;
+        [sw addTarget:self action:@selector(saveToggled:) forControlEvents:UIControlEventValueChanged];
+        c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+        return c;
+    }
     if (!_items.count) {
         c.textLabel.text = @"Chưa có video nào";
         c.detailTextLabel.text = @"Mở một video trong Zalo trước";
@@ -142,7 +158,7 @@ NSString *const PVAdsKeyBlock = @"pvads.block";
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
-    if (_items.count) [PVMedia.shared saveVideo:_items[ip.row][@"url"]];
+    if (ip.section == 1 && _items.count) [PVMedia.shared saveVideo:_items[ip.row][@"url"]];
 }
 @end
 

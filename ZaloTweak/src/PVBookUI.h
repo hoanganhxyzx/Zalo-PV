@@ -12,6 +12,8 @@
 + (void)attachFloatButtonTo:(UIViewController *)chat;
 + (void)detachFloatButtonFrom:(UIViewController *)chat;
 + (void)toast:(NSString *)text;
+/// Orange "Zalo PV Business" card on top of Zalo's settings screen.
++ (void)addSettingsCardTo:(UIViewController *)vc;
 @end
 
 UIColor *PVBizOrange(void);

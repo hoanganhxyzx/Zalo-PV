@@ -58,6 +58,27 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 }
 %end
 
+// Messages shown in a chat or the chat list are cached too, so a recall is
+// caught whichever way Zalo applies it.
+%hook TalkTableItem
+- (id)initWithChatEntity:(id)entity allowsParseAll:(BOOL)all {
+    id r = %orig;
+    [PVAntiRecall.shared noteSeen:entity];
+    return r;
+}
+- (void)setChatEntity:(id)entity {
+    %orig;
+    [PVAntiRecall.shared noteSeen:entity];
+}
+%end
+
+%hook InboxEntity
++ (void)_updatePreviewContentForInbox:(id)inbox withChat:(id)chat {
+    [PVAntiRecall.shared noteSeen:chat];
+    %orig;
+}
+%end
+
 %hook UndoChatProcessor
 + (void)updateDBUndoWithChatEntity:(id)entity undoGlobalId:(long long)gid undoClientId:(long long)cid fromSrc:(long long)src completion:(id)completion {
     [PVAntiRecall.shared noteRecallOfGlobalId:gid byEntity:entity];
@@ -81,6 +102,47 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 }
 %end
 
+// Lưu Story / ảnh / video: turn on Zalo's own "Lưu" for other people's
+// Stories and Nhật ký media.
+%hook UXStoryMediaObject
+- (BOOL)isAllowDownloadCurrentStory { return PVMedia.shared.allowSave ? YES : %orig; }
+%end
+%hook UXSocialMediaViewControllerContext
+- (BOOL)isAllowSave { return PVMedia.shared.allowSave ? YES : %orig; }
+%end
+
+// Nút mở Zalo PV: a card at the top of Zalo's Cài đặt, and a long press on
+// the tab bar (like Facebook PV).
+%hook SettingUI40TableViewController
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    [PVBookUI addSettingsCardTo:(UIViewController *)self];
+}
+%end
+
+@interface PVTabPress : NSObject
+@end
+@implementation PVTabPress
++ (void)pressed:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+    [PVCallUI openList];
+}
+@end
+
+%hook UITabBar
+- (void)didMoveToWindow {
+    %orig;
+    static char kPress;
+    if (!self.window || objc_getAssociatedObject(self, &kPress)) return;
+    UILongPressGestureRecognizer *g = [[UILongPressGestureRecognizer alloc] initWithTarget:PVTabPress.class action:@selector(pressed:)];
+    g.minimumPressDuration = 0.6;
+    g.cancelsTouchesInView = NO;
+    [self addGestureRecognizer:g];
+    objc_setAssociatedObject(self, &kPress, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+%end
+
 // Tải video: remember what Zalo plays.
 %hook AVPlayerItem
 - (instancetype)initWithAsset:(AVAsset *)asset automaticallyLoadedAssetKeys:(NSArray *)keys {
@@ -96,6 +158,10 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 %end
 
 %hook ALChatTableItemCell
+- (void)displayTalkTableItem:(id)item shouldRetryDownload:(BOOL)retry {
+    %orig;
+    [PVAntiRecall.shared decorateCell:(UIView *)self];
+}
 - (void)layoutSubviews {
     %orig;
     [PVAntiRecall.shared decorateCell:(UIView *)self];
@@ -178,7 +244,7 @@ static void PVIntroduceOnce(void) {
         while (top.presentedViewController) top = top.presentedViewController;
         if (!top) return;
         UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Zalo PV Business"
-            message:@"Trong khung chat có nút tròn màu cam để gửi mẫu trả lời và lưu khách vào Sổ khách. Chạm 2 lần bằng 3 ngón ở bất kỳ đâu để mở menu: Sổ khách, lịch hẹn, ghi âm cuộc gọi, tự trả lời khi vắng."
+            message:@"Mở Zalo PV: vào Cá nhân → Cài đặt (thẻ Zalo PV màu cam ở trên cùng), giữ lâu thanh tab dưới cùng, hoặc chạm 2 lần bằng 3 ngón. Trong khung chat có nút tròn cam để gửi mẫu trả lời và lưu khách."
             preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"Mở ngay" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [PVCallUI openList]; }]];
         [a addAction:[UIAlertAction actionWithTitle:@"Để sau" style:UIAlertActionStyleCancel handler:nil]];

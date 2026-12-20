@@ -15,6 +15,7 @@ extern NSString *const PVRecallDidChange;
 
 /// Hook entry points, all called before Zalo's own code runs.
 - (void)noteIncoming:(id)chatEntity;                       // a message arrived
+- (void)noteSeen:(id)chatEntity;                           // a message was loaded for the chat list or a chat
 - (void)noteRecallOfEntity:(id)chatEntity original:(NSString *)text;   // an entity is being turned into a recall
 - (void)noteRecallOfGlobalId:(long long)gid byEntity:(id)undoEntity;   // a recall packet names its target
 

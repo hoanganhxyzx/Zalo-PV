@@ -1,6 +1,7 @@
 #import "PVBookUI.h"
 #import "PVBook.h"
 #import "PVAutoReply.h"
+#import "PVCallUI.h"
 #import <objc/runtime.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -767,6 +768,71 @@ static UIView *PVFloatHost(UIViewController *chat) {
     PVFloatButton *b = objc_getAssociatedObject(chat, &kFloatKey);
     if (b.superview && b.superview != chat.view) [b removeFromSuperview];
 }
+
+static char kCardKey;
++ (void)addSettingsCardTo:(UIViewController *)vc {
+    UITableView *tv = nil;
+    @try { id v = [vc valueForKey:@"tableView"]; if ([v isKindOfClass:UITableView.class]) tv = v; } @catch (NSException *e) {}
+    if (!tv) for (UIView *s in vc.view.subviews) if ([s isKindOfClass:UITableView.class]) { tv = (UITableView *)s; break; }
+    UIView *card = objc_getAssociatedObject(vc, &kCardKey);
+    if (card && (tv ? [card isDescendantOfView:tv] : vc.navigationItem.rightBarButtonItem != nil)) return;
+    if (!card) {
+        card = [[UIView alloc] initWithFrame:CGRectMake(0, 0, vc.view.bounds.size.width, 96)];
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.backgroundColor = PVBizOrange();
+        b.layer.cornerRadius = 14;
+        b.translatesAutoresizingMaskIntoConstraints = NO;
+        [b addTarget:PVBookUI.class action:@selector(openFromCard) forControlEvents:UIControlEventTouchUpInside];
+        UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"briefcase.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:26 weight:UIImageSymbolWeightBold]]];
+        icon.tintColor = UIColor.whiteColor;
+        UILabel *title = [UILabel new];
+        title.text = @"Zalo PV Business";
+        title.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
+        title.textColor = UIColor.whiteColor;
+        UILabel *sub = [UILabel new];
+        sub.text = @"Sổ khách · chống thu hồi · ghi âm · tự trả lời";
+        sub.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+        sub.textColor = [UIColor colorWithWhite:1 alpha:0.9];
+        sub.adjustsFontSizeToFitWidth = YES; sub.minimumScaleFactor = 0.8;
+        UIImageView *chev = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
+        chev.tintColor = UIColor.whiteColor;
+        for (UIView *v in @[ icon, title, sub, chev ]) { v.translatesAutoresizingMaskIntoConstraints = NO; v.userInteractionEnabled = NO; [b addSubview:v]; }
+        [card addSubview:b];
+        [NSLayoutConstraint activateConstraints:@[
+            [b.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
+            [b.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
+            [b.topAnchor constraintEqualToAnchor:card.topAnchor constant:12],
+            [b.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-8],
+            [icon.leadingAnchor constraintEqualToAnchor:b.leadingAnchor constant:16],
+            [icon.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
+            [title.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:14],
+            [title.bottomAnchor constraintEqualToAnchor:b.centerYAnchor constant:1],
+            [sub.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
+            [sub.topAnchor constraintEqualToAnchor:b.centerYAnchor constant:3],
+            [sub.trailingAnchor constraintLessThanOrEqualToAnchor:chev.leadingAnchor constant:-8],
+            [chev.trailingAnchor constraintEqualToAnchor:b.trailingAnchor constant:-16],
+            [chev.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
+        ]];
+        objc_setAssociatedObject(vc, &kCardKey, card, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (tv) {
+        UIView *old = tv.tableHeaderView;
+        if (old && old != card) {
+            // keep Zalo's own header under the card
+            UIView *wrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tv.bounds.size.width, 96 + old.frame.size.height)];
+            card.frame = CGRectMake(0, 0, tv.bounds.size.width, 96);
+            old.frame = CGRectMake(0, 96, tv.bounds.size.width, old.frame.size.height);
+            [wrap addSubview:card]; [wrap addSubview:old];
+            tv.tableHeaderView = wrap;
+        } else {
+            card.frame = CGRectMake(0, 0, tv.bounds.size.width, 96);
+            tv.tableHeaderView = card;
+        }
+    } else {
+        vc.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"briefcase.fill"] style:UIBarButtonItemStylePlain target:PVBookUI.class action:@selector(openFromCard)];
+    }
+}
++ (void)openFromCard { [PVCallUI openList]; }
 
 + (void)toast:(NSString *)text {
     UIViewController *top = PVBizTop();
