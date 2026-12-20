@@ -3,6 +3,7 @@
 #import "PVAutoReply.h"
 #import "PVBook.h"
 #import "PVBookUI.h"
+#import "PVAntiRecall.h"
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -313,7 +314,7 @@ static UIViewController *PVTopController(void) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return _chat ? 3 : 2; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
-    return k == 0 ? (PVChat.isGroup ? 1 : 2) : k == 1 ? 4 : 2;
+    return k == 0 ? (PVChat.isGroup ? 1 : 2) : k == 1 ? 4 : 3;
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
@@ -349,6 +350,11 @@ static UIViewController *PVTopController(void) {
             [sw addTarget:self action:@selector(floatToggled:) forControlEvents:UIControlEventValueChanged];
             c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
         }
+    } else if (ip.row == 2) {
+        c.textLabel.text = @"Chống thu hồi tin nhắn";
+        NSUInteger n = PVAntiRecall.shared.records.count;
+        c.detailTextLabel.text = PVAntiRecall.shared.enabled ? (n ? [NSString stringWithFormat:@"Đang bật · đã giữ %lu tin", (unsigned long)n] : @"Đang bật") : @"Đang tắt";
+        icon = @"arrow.uturn.backward.circle.fill";
     } else if (ip.row == 0) {
         c.textLabel.text = @"Ghi âm cuộc gọi";
         c.detailTextLabel.text = [d boolForKey:PVRecKeyEnabled] ? @"Đang bật" : @"Đang tắt";
@@ -372,7 +378,7 @@ static UIViewController *PVTopController(void) {
     UIViewController *vc = nil;
     if (k == 0) vc = ip.row == 0 ? [PVBookUI templatesControllerPicking:YES] : [PVBookUI controllerForCurrentChat];
     else if (k == 1) vc = ip.row == 0 ? [PVBookUI customersController] : ip.row == 1 ? [PVBookUI templatesControllerPicking:NO] : ip.row == 2 ? [PVBookUI appointmentsController] : nil;
-    else vc = ip.row == 0 ? [PVRecordsController new] : [PVAutoReplyController new];
+    else vc = ip.row == 0 ? [PVRecordsController new] : ip.row == 1 ? [PVAutoReplyController new] : [PVAntiRecall archiveController];
     if (vc) [self.navigationController pushViewController:vc animated:YES];
 }
 @end

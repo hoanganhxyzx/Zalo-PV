@@ -12,6 +12,7 @@
 #import "PVAutoReply.h"
 #import "PVBook.h"
 #import "PVBookUI.h"
+#import "PVAntiRecall.h"
 
 static NSString *PVNameFromUpdate(CXCallUpdate *u) {
     if (u.localizedCallerName.length) return u.localizedCallerName;
@@ -32,8 +33,44 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 
 %hook InsertDataChatProcessor
 - (void)preInsertChatWithIncomingChatData:(id)data chatEntity:(id)chat receiveMessage:(id)receive {
+    [PVAntiRecall.shared noteIncoming:chat];
     %orig;
     [PVAutoReply.shared incomingChat:chat];
+}
+%end
+
+// Chống thu hồi: catch the moment a message turns into a recall, while the
+// original content is still known.
+%hook ChatEntity
+- (void)preprocessMessageUndo {
+    [PVAntiRecall.shared noteRecallOfEntity:self original:nil];
+    %orig;
+}
+- (void)set_recallTime:(long long)t {
+    if (t > 0) [PVAntiRecall.shared noteRecallOfEntity:self original:nil];
+    %orig;
+}
+- (void)set_originTextRecallMsg:(NSString *)text {
+    if ([text isKindOfClass:NSString.class] && text.length) [PVAntiRecall.shared noteRecallOfEntity:self original:text];
+    %orig;
+}
+%end
+
+%hook UndoChatProcessor
++ (void)updateDBUndoWithChatEntity:(id)entity undoGlobalId:(long long)gid undoClientId:(long long)cid fromSrc:(long long)src completion:(id)completion {
+    [PVAntiRecall.shared noteRecallOfGlobalId:gid byEntity:entity];
+    %orig;
+}
+%end
+
+%hook ALChatTableItemCell
+- (void)layoutSubviews {
+    %orig;
+    [PVAntiRecall.shared decorateCell:(UIView *)self];
+}
+- (void)prepareForReuse {
+    [PVAntiRecall.shared restoreCell:(UIView *)self];
+    %orig;
 }
 %end
 
@@ -122,6 +159,7 @@ static void PVIntroduceOnce(void) {
     [PVRecorder.shared start];
     [PVCallUI.shared start];
     [PVAutoReply.shared start];
+    [PVAntiRecall.shared start];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
                                                      queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
         PVIntroduceOnce();

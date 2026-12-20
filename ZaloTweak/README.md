@@ -1,6 +1,6 @@
 # Zalo PV Business (dylib tiêm vào IPA Zalo gốc)
 
-Tiêm vào IPA Zalo gốc đã giải mã (261202.1). Tên hiển thị "Zalo PV Biz", biểu tượng Z kèm cặp hồ sơ.
+Tiêm vào IPA Zalo gốc đã giải mã (261202.1). Tên hiển thị "Zalo PV Biz", mã gói `com.iosvn.zalopv`, biểu tượng Z kèm cặp hồ sơ.
 Mở menu: chạm 2 lần bằng 3 ngón ở bất kỳ đâu, hoặc bấm nút tròn cam trong khung chat.
 
 ## Bán hàng
@@ -9,6 +9,13 @@ Mở menu: chạm 2 lần bằng 3 ngón ở bất kỳ đâu, hoặc bấm nút
 - **Lưu người đang chat**: nhận diện màn chat qua `BaseChatTVC` (`rt_threadId`, `displayName`), liên kết hồ sơ với hội thoại.
 - **Mẫu trả lời nhanh** có `{tên}`: chèn vào ô chat (`_textView` → `BaseGrowingTextView.text`), gửi luôn qua `ChatSendHelper`, hoặc chép.
 - **Nút bán hàng nổi** trong khung chat, kéo để đổi chỗ, tắt được trong menu.
+
+## Chống thu hồi (`PVAntiRecall`)
+- Giữ bản sao tin nhận được 48 giờ (`InsertDataChatProcessor preInsert…`), lưu ở `Documents/PVBusiness/recall-cache.json`.
+- Bắt lúc tin bị thu hồi: `-[ChatEntity preprocessMessageUndo]`, `-set_recallTime:`, `-set_originTextRecallMsg:`,
+  `+[UndoChatProcessor updateDBUndoWithChatEntity:undoGlobalId:…]`. Bỏ qua tin tự thu hồi (`_isRecallDelByMySelf`).
+- Thu hồi của Zalo vẫn chạy bình thường; bản gốc được lưu ở `recalled.json` và hiện màu cam thay dòng
+  "Tin nhắn đã được thu hồi" trong `ALChatTableItemCell` (chạm để xem đủ, chép, mở liên kết).
 
 ## Ghi âm cuộc gọi
 - Lấy hai luồng âm thanh trong engine WebRTC của Zalo: micrô (`AudioUnitRender`, bus 1) và tiếng đầu bên kia (render callback của Voice-Processing I/O), qua fishhook.
@@ -24,4 +31,4 @@ Mở menu: chạm 2 lần bằng 3 ngón ở bất kỳ đâu, hoặc bấm nút
 
 Nhật ký: `Documents/PVCallRecords/pvzalo.log` trong Zalo.
 
-Build: `make FINALPACKAGE=1` (Theos), rồi `cyan -i Zalo.ipa -o Zalo-PV.ipa -f .theos/obj/ZaloPV.dylib -n "Zalo PV Biz" -k icon.png -s`.
+Build: `make FINALPACKAGE=1` (Theos), rồi `cyan -i Zalo.ipa -o Zalo-PV.ipa -f .theos/obj/ZaloPV.dylib -n "Zalo PV Biz" -b com.iosvn.zalopv -k icon.png -s`.
