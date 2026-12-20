@@ -135,6 +135,7 @@ static NSString *const kPVParserEntity = @"pv.parserEntity";
 %hook InboxEntity
 + (void)_updatePreviewContentForInbox:(id)inbox withChat:(id)chat {
     [PVAntiRecall.shared noteSeen:chat];
+    [PVAutoReply.shared incomingChat:chat];
     %orig;
 }
 %end

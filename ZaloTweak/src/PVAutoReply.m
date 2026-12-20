@@ -9,6 +9,7 @@ NSString *const PVReplyKeyEnabled = @"pvar.enabled";
 NSString *const PVReplyKeyAway = @"pvar.away";
 NSString *const PVReplyKeyRules = @"pvar.rules";
 NSString *const PVReplyKeyCooldown = @"pvar.cooldown";
+NSString *const PVReplyKeyAlways = @"pvar.always";
 static NSString *const kLastReplied = @"pvar.last";
 
 static id PVGet(id obj, NSString *key) {
@@ -40,6 +41,7 @@ static NSString *PVFold(NSString *s) {
     CXCallObserver *_calls;
     NSMutableArray<NSString *> *_log;
     NSMutableSet<NSString *> *_pending;
+    NSMutableOrderedSet<NSString *> *_handled;   // messages already looked at
 }
 
 + (instancetype)shared {
@@ -51,6 +53,7 @@ static NSString *PVFold(NSString *s) {
 - (void)start {
     [NSUserDefaults.standardUserDefaults registerDefaults:@{
         PVReplyKeyEnabled : @NO,
+        PVReplyKeyAlways : @NO,
         PVReplyKeyCooldown : @120,
         PVReplyKeyAway : @"Chào bạn, mình đang bận và sẽ trả lời sớm nhất có thể nhé.",
         PVReplyKeyRules : @[
@@ -61,6 +64,7 @@ static NSString *PVFold(NSString *s) {
     }];
     _log = [NSMutableArray array];
     _pending = [NSMutableSet set];
+    _handled = [NSMutableOrderedSet orderedSet];
     _calls = [CXCallObserver new];
     [_calls setDelegate:self queue:dispatch_get_main_queue()];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
@@ -70,6 +74,8 @@ static NSString *PVFold(NSString *s) {
 }
 
 - (BOOL)enabled { return [NSUserDefaults.standardUserDefaults boolForKey:PVReplyKeyEnabled]; }
+- (BOOL)always { return [NSUserDefaults.standardUserDefaults boolForKey:PVReplyKeyAlways]; }
+- (BOOL)shouldStayQuiet { return UIApplication.sharedApplication.applicationState == UIApplicationStateActive && !self.always; }
 - (NSArray<NSString *> *)recentLog { return [_log copy]; }
 - (void)note:(NSString *)line {
     PVLog(@"autoreply: %@", line);
@@ -172,9 +178,16 @@ static NSString *PVFold(NSString *s) {
     NSString *thread = PVGet(chat, @"threadId");
     NSString *from = PVGet(chat, @"fuid");
     BOOL group = [PVGet(chat, @"isGroup") boolValue];
+    long long gid = [PVGet(chat, @"globalId") longLongValue];
+    NSString *mkey = [NSString stringWithFormat:@"%@|%lld|%lld", thread, gid, [PVGet(chat, @"clientId") longLongValue]];
+    @synchronized (self) {
+        if ([_handled containsObject:mkey]) return;
+        [_handled addObject:mkey];
+        if (_handled.count > 300) [_handled removeObjectAtIndex:0];
+    }
     NSString *who = PVGet(chat, @"displayname");
     if (![who isKindOfClass:NSString.class] || !who.length) who = [from isKindOfClass:NSString.class] ? from : @"?";
-    BOOL background = UIApplication.sharedApplication.applicationState != UIApplicationStateActive;
+    BOOL background = UIApplication.sharedApplication.applicationState != UIApplicationStateActive || self.always;
     if (background) [self note:[NSString stringWithFormat:@"có tin mới từ %@", who]];
     if (group) { if (background) [self note:@"  bỏ qua: tin nhóm"]; return; }
     if (![thread isKindOfClass:NSString.class] || ![from isKindOfClass:NSString.class] || ![thread isEqualToString:from]) {
@@ -189,7 +202,7 @@ static NSString *PVFold(NSString *s) {
     if (![text isKindOfClass:NSString.class]) text = @"";
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) return; // you are here
+        if ([self shouldStayQuiet]) return; // you are here
         if ([self->_pending containsObject:thread]) return;
         NSMutableDictionary *last = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kLastReplied] mutableCopy] ?: [NSMutableDictionary dictionary];
         double cooldown = [NSUserDefaults.standardUserDefaults doubleForKey:PVReplyKeyCooldown] * 60.0;
@@ -202,7 +215,7 @@ static NSString *PVFold(NSString *s) {
         double delay = 4.0 + arc4random_uniform(4000) / 1000.0;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [self->_pending removeObject:thread];
-            if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) return;
+            if ([self shouldStayQuiet]) { [self note:@"  không gửi: bạn đang mở Zalo"]; return; }
             if ([self send:reply to:thread]) {
                 last[thread] = @([NSDate date].timeIntervalSince1970);
                 [NSUserDefaults.standardUserDefaults setObject:last forKey:kLastReplied];
@@ -218,18 +231,37 @@ static NSString *PVFold(NSString *s) {
 - (BOOL)send:(NSString *)text to:(NSString *)thread { return [self sendText:text toThread:thread group:NO]; }
 
 - (BOOL)sendText:(NSString *)text toThread:(NSString *)thread group:(BOOL)group {
+    if (!text.length || !thread.length) return NO;
+    // 1. The path a message typed in a chat takes.
     Class helper = NSClassFromString(@"ChatSendHelper");
     SEL make = NSSelectorFromString(@"createTextChatEntitiesWithText:andMentionInfo:threadId:isSendToGroup:");
     SEL send = NSSelectorFromString(@"sendLocalMessage:needUpload:createNewChat:");
-    if (![helper respondsToSelector:make] || ![helper respondsToSelector:send]) { [self note:@"Zalo bản này không có hàm gửi tin, bỏ qua"]; return NO; }
-    @try {
-        NSArray *chats = ((id (*)(id, SEL, id, id, id, BOOL))objc_msgSend)(helper, make, text, nil, thread, group);
-        if (![chats isKindOfClass:NSArray.class] || chats.count == 0) { [self note:@"không tạo được tin trả lời"]; return NO; }
-        for (id c in chats) ((void (*)(id, SEL, id, BOOL, BOOL))objc_msgSend)(helper, send, c, NO, YES);
-        return YES;
-    } @catch (NSException *e) {
-        [self note:[NSString stringWithFormat:@"lỗi khi gửi: %@", e.reason]];
-        return NO;
+    if ([helper respondsToSelector:make] && [helper respondsToSelector:send]) {
+        @try {
+            NSArray *chats = ((id (*)(id, SEL, id, id, id, BOOL))objc_msgSend)(helper, make, text, nil, thread, group);
+            if ([chats isKindOfClass:NSArray.class] && chats.count) {
+                for (id c in chats) ((void (*)(id, SEL, id, BOOL, BOOL))objc_msgSend)(helper, send, c, NO, YES);
+                [self note:@"  đã gửi (đường chat)"];
+                return YES;
+            }
+            [self note:@"  đường chat không tạo được tin, thử đường khác"];
+        } @catch (NSException *e) {
+            [self note:[NSString stringWithFormat:@"  lỗi đường chat: %@", e.reason]];
+        }
     }
+    // 2. The path Zalo's shop tools use to send a text to a conversation.
+    Class shop = NSClassFromString(@"MiniShopChatController");
+    SEL st = NSSelectorFromString(@"sendTextToThreadId:text:footer:needParse:completion:");
+    if ([shop respondsToSelector:st]) {
+        @try {
+            ((void (*)(id, SEL, id, id, id, BOOL, id))objc_msgSend)(shop, st, thread, text, nil, NO, nil);
+            [self note:@"  đã gửi (đường dự phòng)"];
+            return YES;
+        } @catch (NSException *e) {
+            [self note:[NSString stringWithFormat:@"  lỗi đường dự phòng: %@", e.reason]];
+        }
+    }
+    [self note:@"  không gửi được"];
+    return NO;
 }
 @end

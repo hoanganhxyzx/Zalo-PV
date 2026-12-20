@@ -35,7 +35,9 @@ Mở menu: thẻ cam "Zalo PV Business" đầu màn Cài đặt của Zalo (`Set
 ## Tự trả lời khi vắng
 - Bắt tin mới qua `-[InsertDataChatProcessor preInsertChatWithIncomingChatData:chatEntity:receiveMessage:]`.
 - Chỉ chat 1-1, chỉ khi Zalo chạy nền, mỗi người một lần trong khoảng chờ; trả lời theo từ khoá hoặc tin vắng mặt.
-- Gửi bằng đường của Zalo: `+[ChatSendHelper createTextChatEntitiesWithText:andMentionInfo:threadId:isSendToGroup:]` rồi `+sendLocalMessage:needUpload:createNewChat:`.
+- Nhận tin từ hai chỗ: `preInsert…` và `+[InboxEntity _updatePreviewContentForInbox:withChat:]` (lọc trùng theo thread + id).
+- Có công tắc "Trả lời cả khi đang mở Zalo" và nút "Gửi thử vào chat đang mở".
+- Gửi bằng đường của Zalo (dự phòng: `+[MiniShopChatController sendTextToThreadId:text:footer:needParse:completion:]`): `+[ChatSendHelper createTextChatEntitiesWithText:andMentionInfo:threadId:isSendToGroup:]` rồi `+sendLocalMessage:needUpload:createNewChat:`.
 - Giữ Zalo chạy nền bằng âm thanh câm trộn với app khác (hao pin hơn), kiểm tra lại sau 1,5 / 5 / 15 giây và sau khi bị ngắt âm thanh.
 - Zalo tự tạm dừng kết nối chat khi xuống nền (`-[ContextFlowManager pauseSocket]`); khi bật tự trả lời, Zalo PV bỏ qua bước này để vẫn nhận tin.
 - Tài khoản cá nhân tự gửi tin là trái điều khoản của Zalo; người dùng tự chịu rủi ro.

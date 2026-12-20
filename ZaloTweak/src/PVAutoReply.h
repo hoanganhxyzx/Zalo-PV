@@ -3,7 +3,8 @@
 extern NSString *const PVReplyKeyEnabled;   // BOOL, default NO
 extern NSString *const PVReplyKeyAway;      // default away text
 extern NSString *const PVReplyKeyRules;     // [{keywords, text}]
-extern NSString *const PVReplyKeyCooldown;  // minutes between replies to one person (default 120)
+extern NSString *const PVReplyKeyCooldown;
+extern NSString *const PVReplyKeyAlways;   // BOOL, reply even while Zalo is open (default NO)  // minutes between replies to one person (default 120)
 
 /// Replies to new 1-1 messages while Zalo runs in the background.
 @interface PVAutoReply : NSObject
@@ -15,6 +16,7 @@ extern NSString *const PVReplyKeyCooldown;  // minutes between replies to one pe
 - (void)incomingChat:(id)chat;
 /// Text the rules would send for a message (for the in-app tester).
 - (NSString *)replyForText:(NSString *)text;
+- (void)note:(NSString *)line;
 @property (nonatomic, readonly) NSArray<NSString *> *recentLog;
 /// Sends a text into a thread through Zalo's own send path.
 - (BOOL)sendText:(NSString *)text toThread:(NSString *)thread group:(BOOL)group;

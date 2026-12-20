@@ -158,16 +158,16 @@ static UIViewController *PVTopController(void) {
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 4; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
-    if (s == 0) return 3;
+    if (s == 0) return 4;
     if (s == 1) return self.rules.count + 1;
-    if (s == 2) return 1;
+    if (s == 2) return 2;
     return MAX(1, (NSInteger)PVAutoReply.shared.recentLog.count);
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     return @[ @"Cài đặt", @"Trả lời theo từ khoá", @"Thử", @"Hoạt động gần đây" ][s];
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"Chỉ trả lời tin nhắn 1-1 khi Zalo đang chạy nền, mỗi người một lần trong khoảng chờ. Không trả lời nhóm. Tắt khi bạn mở Zalo. Nếu vuốt tắt Zalo hoặc khởi động lại máy thì không trả lời được. Giữ Zalo chạy nền làm hao pin hơn; nhạc ở app khác vẫn phát bình thường.";
+    if (s == 0) return @"Trả lời tin 1-1 ngay khi Zalo xuống nền (bấm nút Home hoặc vuốt về màn hình chính), không cần chờ. Đừng vuốt tắt Zalo trong đa nhiệm, khởi động lại máy cũng phải mở Zalo lại. Mỗi người một lần trong khoảng chờ, không trả lời nhóm. Hao pin hơn; nhạc ở app khác vẫn phát bình thường.";
     if (s == 1) return @"Tin của khách có chứa một cụm từ khoá thì gửi câu tương ứng; không khớp thì gửi tin vắng mặt. Cách nhau bằng dấu phẩy, không phân biệt dấu.";
     return nil;
 }
@@ -191,6 +191,16 @@ static UIViewController *PVTopController(void) {
         c.textLabel.text = @"Tin vắng mặt";
         c.detailTextLabel.text = [self.d stringForKey:PVReplyKeyAway];
         c.imageView.image = [UIImage systemImageNamed:@"text.bubble.fill"];
+    } else if (ip.section == 0 && ip.row == 3) {
+        UISwitch *sw = [UISwitch new];
+        sw.onTintColor = PVOrange();
+        sw.on = [self.d boolForKey:PVReplyKeyAlways];
+        [sw addTarget:self action:@selector(toggleAlways:) forControlEvents:UIControlEventValueChanged];
+        c.accessoryView = sw;
+        c.selectionStyle = UITableViewCellSelectionStyleNone;
+        c.textLabel.text = @"Trả lời cả khi đang mở Zalo";
+        c.detailTextLabel.text = @"Bật để thử ngay hoặc để máy tự trả lời mọi lúc";
+        c.imageView.image = [UIImage systemImageNamed:@"bolt.fill"];
     } else if (ip.section == 0) {
         NSInteger m = [self.d integerForKey:PVReplyKeyCooldown];
         c.textLabel.text = @"Mỗi người chỉ trả lời 1 lần trong";
@@ -207,6 +217,10 @@ static UIViewController *PVTopController(void) {
             c.detailTextLabel.text = r[@"text"];
             c.imageView.image = [UIImage systemImageNamed:@"key.fill"];
         }
+    } else if (ip.section == 2 && ip.row == 1) {
+        c.textLabel.text = @"Gửi thử tin vắng mặt vào chat đang mở";
+        c.detailTextLabel.text = PVChat.threadId.length ? [@"Gửi cho: " stringByAppendingString:PVChat.displayName ?: @"chat này"] : @"Mở một cuộc trò chuyện trước rồi vào lại đây";
+        c.imageView.image = [UIImage systemImageNamed:@"paperplane.fill"];
     } else if (ip.section == 2) {
         c.textLabel.text = @"Thử với một tin nhắn";
         c.detailTextLabel.text = @"Gõ thử tin của khách để xem câu sẽ được gửi";
@@ -220,6 +234,8 @@ static UIViewController *PVTopController(void) {
     c.imageView.tintColor = PVOrange();
     return c;
 }
+
+- (void)toggleAlways:(UISwitch *)sw { [self.d setBool:sw.on forKey:PVReplyKeyAlways]; }
 
 - (void)toggle:(UISwitch *)sw {
     if (!sw.on) { [self.d setBool:NO forKey:PVReplyKeyEnabled]; return; }
@@ -276,6 +292,13 @@ static UIViewController *PVTopController(void) {
             if (adding) [rules addObject:n]; else rules[ip.row] = n;
             [self.d setObject:rules forKey:PVReplyKeyRules];
         }];
+    } else if (ip.section == 2 && ip.row == 1) {
+        NSString *thread = PVChat.threadId;
+        if (!thread.length) { [PVBookUI toast:@"Mở một cuộc trò chuyện trước"]; return; }
+        [PVAutoReply.shared note:[NSString stringWithFormat:@"gửi thử cho %@", PVChat.displayName ?: thread]];
+        BOOL ok = [PVAutoReply.shared sendText:[self.d stringForKey:PVReplyKeyAway] toThread:thread group:PVChat.isGroup];
+        [PVBookUI toast:ok ? @"Đã gửi thử, xem trong chat" : @"Không gửi được, xem Hoạt động gần đây"];
+        [self.tableView reloadData];
     } else if (ip.section == 2) {
         [self editWithTitle:@"Khách nhắn gì?" fields:@[ @"" ] placeholders:@[ @"Ví dụ: shop ơi áo này bao nhiêu" ] done:^(NSArray *v) {
             UIAlertController *res = [UIAlertController alertControllerWithTitle:@"Sẽ trả lời" message:[PVAutoReply.shared replyForText:v[0]] preferredStyle:UIAlertControllerStyleAlert];
