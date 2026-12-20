@@ -23,6 +23,9 @@ extern NSString *const PVRecallDidChange;
 /// Archive, newest first: {gid, thread, fuid, name, text, type, group, ts, recalledAt}.
 - (NSArray<NSDictionary *> *)records;
 - (NSDictionary *)recordForGlobalId:(long long)gid;
+- (NSDictionary *)recordForEntity:(id)chatEntity;
+/// For Zalo's text parser: the original to show in place of a recall line, or nil.
+- (NSString *)displayTextForEntity:(id)chatEntity placeholder:(NSString *)text;
 - (void)removeRecord:(NSDictionary *)r;
 - (void)clear;
 
@@ -33,4 +36,5 @@ extern NSString *const PVRecallDidChange;
 
 + (UIViewController *)archiveController;
 + (NSString *)previewOf:(NSDictionary *)record;
++ (BOOL)isPlaceholder:(NSString *)text;
 @end

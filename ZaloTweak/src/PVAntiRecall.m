@@ -25,8 +25,10 @@ static long long PVLL(id o, NSString *k) { id v = PVKV(o, k); return [v responds
 /// "Tin nhắn đã được thu hồi" and similar texts are not originals.
 static BOOL PVIsPlaceholder(NSString *s) {
     if (s.length == 0) return YES;
+    if (s.length > 60) return NO;
     NSString *f = PVBookFold(s);
-    return s.length < 60 && ([f containsString:@"thu hoi"] || [f containsString:@"recalled"] || [f containsString:@"da xoa"]);
+    if ([f containsString:@"recalled"]) return YES;
+    return [f containsString:@"thu hoi"] && ([f containsString:@"tin nhan"] || [f containsString:@"da thu hoi"] || [f containsString:@"bi thu hoi"]);
 }
 
 @interface PVAntiRecall ()
@@ -50,7 +52,7 @@ static BOOL PVIsMine(id e) {
     if ([PVKV(e, @"_isRecallDelByMySelf") boolValue]) return YES;
     NSString *fuid = PVStr(e, @"fuid"), *thread = PVStr(e, @"threadId");
     if (gMyUid.length && [fuid isEqualToString:gMyUid]) return YES;
-    if (![PVKV(e, @"isGroup") boolValue] && fuid.length && thread.length && ![fuid isEqualToString:thread]) return YES;
+    (void)thread;
     return NO;
 }
 
@@ -63,8 +65,9 @@ static BOOL PVIsRecalled(id e) {
 }
 
 @implementation PVAntiRecall {
-    NSMutableDictionary<NSString *, NSDictionary *> *_cache;   // gid → message snapshot
+    NSMutableDictionary<NSString *, NSDictionary *> *_cache;   // message key → snapshot
     NSMutableArray<NSDictionary *> *_records;
+    NSDictionary<NSString *, NSDictionary *> *_index;          // message key → record
     dispatch_queue_t _io;
     BOOL _cacheDirty, _saveQueued;
 }
@@ -92,6 +95,7 @@ static BOOL PVIsRecalled(id e) {
     NSData *a = [NSData dataWithContentsOfURL:[self.dir URLByAppendingPathComponent:@"recalled.json"]];
     NSArray *ad = a ? [NSJSONSerialization JSONObjectWithData:a options:NSJSONReadingMutableContainers error:nil] : nil;
     _records = [ad isKindOfClass:NSArray.class] ? [ad mutableCopy] : [NSMutableArray array];
+    [self reindex];
     [self prune];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil
                                                 usingBlock:^(NSNotification *n) { [self flush]; }];
@@ -131,75 +135,118 @@ static BOOL PVIsRecalled(id e) {
     [a writeToURL:[self.dir URLByAppendingPathComponent:@"recalled.json"] options:o error:nil];
 }
 
-static NSString *PVGidKey(long long gid) { return [NSString stringWithFormat:@"%lld", gid]; }
+/// Keys a message is known by: thread + global id, thread + client id, and
+/// Zalo's own message key. Recall code paths do not all carry the same ids.
+static NSArray<NSString *> *PVKeysFor(id e) {
+    NSMutableOrderedSet *k = [NSMutableOrderedSet orderedSet];
+    NSString *thread = PVStr(e, @"threadId") ?: PVStr(e, @"msgParams_threadIdStr") ?: @"";
+    long long gid = PVLL(e, @"globalId");
+    if (gid > 0) [k addObject:[NSString stringWithFormat:@"g%@|%lld", thread, gid]];
+    for (NSString *sel in @[ @"globalIdStr", @"msgParams_globalMsgIdStr" ]) {
+        NSString *v = [e respondsToSelector:NSSelectorFromString(sel)] ? PVStr(e, sel) : nil;
+        if (v.length && ![v isEqualToString:@"0"]) [k addObject:[NSString stringWithFormat:@"g%@|%@", thread, v]];
+    }
+    long long cid = PVLL(e, @"clientId");
+    if (cid > 0) [k addObject:[NSString stringWithFormat:@"c%@|%lld", thread, cid]];
+    NSString *cs = [e respondsToSelector:@selector(clientIdStr)] ? PVStr(e, @"clientIdStr") : nil;
+    if (cs.length && ![cs isEqualToString:@"0"]) [k addObject:[NSString stringWithFormat:@"c%@|%@", thread, cs]];
+    NSString *mk = [e respondsToSelector:NSSelectorFromString(@"getMessageKey")] ? PVStr(e, @"getMessageKey") : nil;
+    if (mk.length) [k addObject:[@"k" stringByAppendingString:mk]];
+    return k.array;
+}
+
+static NSArray<NSString *> *PVKeysForMessageId(id mid, NSString *thread) {
+    NSMutableArray *k = [NSMutableArray array];
+    if (!mid) return k;
+    NSString *t = thread ?: PVStr(mid, @"threadId") ?: @"";
+    long long gid = PVLL(mid, @"globalId"), cid = PVLL(mid, @"clientId");
+    if (gid > 0) [k addObject:[NSString stringWithFormat:@"g%@|%lld", t, gid]];
+    if (cid > 0) [k addObject:[NSString stringWithFormat:@"c%@|%lld", t, cid]];
+    return k;
+}
 
 - (NSDictionary *)snapshot:(id)e text:(NSString *)text {
     NSString *thread = PVStr(e, @"threadId") ?: @"";
     NSNumber *group = PVKV(e, @"isGroup") ?: @NO;
-    return @{ @"gid": @(PVLL(e, @"globalId")), @"thread": thread, @"fuid": PVStr(e, @"fuid") ?: @"",
+    return @{ @"gid": @(PVLL(e, @"globalId")), @"keys": PVKeysFor(e), @"thread": thread, @"fuid": PVStr(e, @"fuid") ?: @"",
               @"name": PVStr(e, @"displayname") ?: @"", @"text": text ?: @"", @"type": @(PVLL(e, @"_messagetype")),
               @"group": group, @"ts": PVKV(e, @"ts") ?: @0, @"seen": @(NSDate.date.timeIntervalSince1970) };
+}
+
+- (NSDictionary *)cachedForKeys:(NSArray *)keys {
+    @synchronized (self) { for (NSString *k in keys) { NSDictionary *c = _cache[k]; if (c) return c; } }
+    return nil;
+}
+
+- (void)keep:(NSDictionary *)snap {
+    NSUInteger n;
+    @synchronized (self) { for (NSString *k in snap[@"keys"]) _cache[k] = snap; n = _cache.count; }
+    if (n % 40 == 1) PVLog(@"recall: %lu message keys kept", (unsigned long)n);
+    [self scheduleSave];
 }
 
 - (void)noteIncoming:(id)e {
     if (!self.enabled || !e) return;
     PVLearnMe(e);
-    if (PVIsMine(e)) return;
-    long long gid = PVLL(e, @"globalId");
     NSString *text = PVStr(e, @"message");
-    if (gid <= 0 || PVIsPlaceholder(text)) { PVLog(@"recall: incoming gid=%lld skipped (no text)", gid); return; }
-    NSDictionary *s = [self snapshot:e text:text];
-    @synchronized (self) { _cache[PVGidKey(gid)] = s; }
-    [self scheduleSave];
+    NSArray *keys = PVKeysFor(e);
+    if (!keys.count || PVIsPlaceholder(text) || PVIsRecalled(e)) return;
+    [self keep:[self snapshot:e text:text]];
 }
 
 - (void)noteSeen:(id)e {
     if (!self.enabled || !e) return;
-    long long gid = PVLL(e, @"globalId");
-    if (gid <= 0) return;
+    NSArray *keys = PVKeysFor(e);
+    if (!keys.count) return;
     PVLearnMe(e);
-    NSString *key = PVGidKey(gid);
-    NSDictionary *cached;
-    @synchronized (self) { cached = _cache[key]; }
+    NSDictionary *cached = [self cachedForKeys:keys];
     if (PVIsRecalled(e)) {
         if (cached && !PVIsMine(e)) [self file:cached];
         return;
     }
-    if (cached || PVIsMine(e)) return;
+    if (cached) return;
     NSString *text = PVStr(e, @"message");
     if (PVIsPlaceholder(text)) return;
-    NSUInteger n;
-    @synchronized (self) { _cache[key] = [self snapshot:e text:text]; n = _cache.count; }
-    if (n % 25 == 1) PVLog(@"recall: %lu messages kept (latest gid=%lld)", (unsigned long)n, gid);
-    [self scheduleSave];
+    [self keep:[self snapshot:e text:text]];
 }
 
 - (void)file:(NSDictionary *)snap {
-    long long gid = [snap[@"gid"] longLongValue];
-    if (gid <= 0 || PVIsPlaceholder(snap[@"text"])) return;
+    if (PVIsPlaceholder(snap[@"text"])) return;
+    NSArray *keys = snap[@"keys"] ?: @[];
     BOOL added = NO;
     @synchronized (self) {
-        for (NSDictionary *r in _records) if ([r[@"gid"] longLongValue] == gid) return;
+        for (NSString *k in keys) if (_index[k]) return;
         NSMutableDictionary *r = [snap mutableCopy];
         r[@"recalledAt"] = @(NSDate.date.timeIntervalSince1970);
         [r removeObjectForKey:@"seen"];
         [_records insertObject:r atIndex:0];
         if (_records.count > kArchiveMax) [_records removeObjectsInRange:NSMakeRange(kArchiveMax, _records.count - kArchiveMax)];
+        [self reindex];
         added = YES;
     }
     if (!added) return;
-    PVLog(@"recall: kept message %lld from %@", gid, snap[@"name"]);
+    PVLog(@"recall: KEPT recalled message from %@ (%@)", snap[@"name"], keys.firstObject);
     [self scheduleSave];
     dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:PVRecallDidChange object:self]; });
 }
 
+- (void)reindex {
+    NSMutableDictionary *ix = [NSMutableDictionary dictionary];
+    for (NSDictionary *r in _records) {
+        NSArray *keys = r[@"keys"];
+        if (![keys isKindOfClass:NSArray.class] || !keys.count) keys = @[ [NSString stringWithFormat:@"gid%@", r[@"gid"]] ];
+        for (NSString *k in keys) ix[k] = r;
+    }
+    _index = ix;
+}
+
 - (void)noteRecallOfEntity:(id)e original:(NSString *)text {
     if (!self.enabled || !e) return;
-    long long gid = PVLL(e, @"globalId");
-    NSDictionary *cached;
-    @synchronized (self) { cached = gid > 0 ? _cache[PVGidKey(gid)] : nil; }
-    PVLog(@"recall: entity gid=%lld mine=%d cached=%d", gid, PVIsMine(e), cached != nil);
-    if (PVIsMine(e) || gid <= 0) return;   // our own recall
+    NSArray *keys = PVKeysFor(e);
+    NSDictionary *cached = [self cachedForKeys:keys];
+    BOOL mine = PVIsMine(e);
+    PVLog(@"recall: entity %@ mine=%d cached=%d text=%d", keys.firstObject, mine, cached != nil, !PVIsPlaceholder(text));
+    if (mine || !keys.count) return;
     if (cached) { [self file:cached]; return; }
     if (PVIsPlaceholder(text)) text = PVStr(e, @"_originTextRecallMsg");
     if (PVIsPlaceholder(text)) text = PVStr(e, @"message");
@@ -208,12 +255,11 @@ static NSString *PVGidKey(long long gid) { return [NSString stringWithFormat:@"%
 
 - (void)noteRecallOperation:(id)op from:(NSString *)where {
     if (!self.enabled || !op) return;
-    NSString *by = PVStr(op, @"fromUID");
+    NSString *by = PVStr(op, @"fromUID"), *thread = PVStr(op, @"threadID");
     for (NSString *k in @[ @"orgMessageID", @"messageID" ]) {
-        long long gid = PVLL(PVKV(op, k), @"globalId");
-        NSDictionary *cached;
-        @synchronized (self) { cached = gid > 0 ? _cache[PVGidKey(gid)] : nil; }
-        PVLog(@"recall: %@ %@=%lld from=%@ cached=%d", where, k, gid, by, cached != nil);
+        NSArray *keys = PVKeysForMessageId(PVKV(op, k), thread);
+        NSDictionary *cached = [self cachedForKeys:keys];
+        PVLog(@"recall: %@ %@ %@ from=%@ cached=%d", where, k, keys.firstObject, by, cached != nil);
         if (!cached) continue;
         if (by.length && [cached[@"fuid"] length] && ![by isEqualToString:cached[@"fuid"]]) continue;
         [self file:cached];
@@ -222,30 +268,44 @@ static NSString *PVGidKey(long long gid) { return [NSString stringWithFormat:@"%
 
 - (void)noteRecallOfGlobalId:(long long)gid byEntity:(id)u {
     if (!self.enabled || gid <= 0) return;
-    NSDictionary *cached;
-    @synchronized (self) { cached = _cache[PVGidKey(gid)]; }
-    PVLog(@"recall: updateDBUndo gid=%lld cached=%d", gid, cached != nil);
+    NSString *thread = PVStr(u, @"threadId") ?: @"";
+    NSDictionary *cached = [self cachedForKeys:@[ [NSString stringWithFormat:@"g%@|%lld", thread, gid] ]];
+    PVLog(@"recall: updateDBUndo g%@|%lld cached=%d", thread, gid, cached != nil);
     if (!cached) return;
     NSString *by = PVStr(u, @"fuid");
-    if (by.length && [cached[@"fuid"] length] && ![by isEqualToString:cached[@"fuid"]]) return;   // not the sender's recall
+    if (by.length && [cached[@"fuid"] length] && ![by isEqualToString:cached[@"fuid"]]) return;
     [self file:cached];
 }
 
 - (NSArray *)records { @synchronized (self) { return [_records copy]; } }
+- (NSDictionary *)recordForEntity:(id)e {
+    NSArray *keys = PVKeysFor(e);
+    @synchronized (self) { for (NSString *k in keys) { NSDictionary *r = _index[k]; if (r) return r; } }
+    return nil;
+}
 - (NSDictionary *)recordForGlobalId:(long long)gid {
     if (gid <= 0) return nil;
     @synchronized (self) { for (NSDictionary *r in _records) if ([r[@"gid"] longLongValue] == gid) return r; }
     return nil;
 }
 - (void)removeRecord:(NSDictionary *)r {
-    @synchronized (self) { [_records removeObject:(id)r]; }
+    @synchronized (self) { [_records removeObject:(id)r]; [self reindex]; }
     [self scheduleSave];
     [NSNotificationCenter.defaultCenter postNotificationName:PVRecallDidChange object:self];
 }
 - (void)clear {
-    @synchronized (self) { [_records removeAllObjects]; [_cache removeAllObjects]; }
+    @synchronized (self) { [_records removeAllObjects]; [_cache removeAllObjects]; [self reindex]; }
     [self scheduleSave];
     [NSNotificationCenter.defaultCenter postNotificationName:PVRecallDidChange object:self];
+}
+
+/// Text to show instead of Zalo's "đã thu hồi" line, or nil.
+- (NSString *)displayTextForEntity:(id)e placeholder:(NSString *)text {
+    if (!self.enabled || !e || !PVIsPlaceholder(text)) return nil;
+    NSDictionary *r = [self recordForEntity:e];
+    if (!r) { [self noteSeen:e]; r = [self recordForEntity:e]; }
+    if (!r) return nil;
+    return [@"↩︎ Đã thu hồi: " stringByAppendingString:[PVAntiRecall previewOf:r]];
 }
 
 #pragma mark - Showing it
@@ -295,8 +355,8 @@ static id PVCellEntity(UIView *cell) {
     if (!self.enabled) return;
     id e = PVCellEntity(cell);
     if (!e || !PVIsRecalled(e)) return;
-    NSDictionary *r = [self recordForGlobalId:PVLL(e, @"globalId")];
-    if (!r) { [self noteSeen:e]; r = [self recordForGlobalId:PVLL(e, @"globalId")]; }
+    NSDictionary *r = [self recordForEntity:e];
+    if (!r) { [self noteSeen:e]; r = [self recordForEntity:e]; }
     if (!r) {
         static NSMutableSet *logged; if (!logged) logged = [NSMutableSet set];
         NSNumber *g = @(PVLL(e, @"globalId"));
@@ -338,9 +398,11 @@ static id PVCellEntity(UIView *cell) {
 - (void)cellTapped:(UITapGestureRecognizer *)g {
     id e = PVCellEntity(g.view);
     if (!PVIsRecalled(e)) return;
-    NSDictionary *r = [self recordForGlobalId:PVLL(e, @"globalId")];
+    NSDictionary *r = [self recordForEntity:e];
     if (r) [PVAntiRecall showRecord:r from:PVBizTop() source:g.view];
 }
+
++ (BOOL)isPlaceholder:(NSString *)text { return text.length > 0 && PVIsPlaceholder(text); }
 
 + (UIViewController *)archiveController { return [NSClassFromString(@"PVRecallController") new]; }
 

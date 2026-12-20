@@ -56,6 +56,15 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 // Chống thu hồi: catch the moment a message turns into a recall, while the
 // original content is still known.
 %hook ChatEntity
+- (void)setMessage:(NSString *)text {
+    if ([text isKindOfClass:NSString.class] && [PVAntiRecall isPlaceholder:text]) {
+        NSString *now = nil;
+        @try { now = [(NSObject *)self valueForKey:@"message"]; } @catch (NSException *x) {}
+        if ([now isKindOfClass:NSString.class] && now.length && ![PVAntiRecall isPlaceholder:now])
+            [PVAntiRecall.shared noteRecallOfEntity:self original:now];
+    }
+    %orig;
+}
 - (void)preprocessMessageUndo {
     [PVAntiRecall.shared noteRecallOfEntity:self original:nil];
     %orig;
@@ -72,15 +81,36 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 
 // Messages shown in a chat or the chat list are cached too, so a recall is
 // caught whichever way Zalo applies it.
+static NSString *const kPVParserEntity = @"pv.parserEntity";
+
+// While Zalo builds a message bubble, remember which entity it is for, so the
+// text parser can swap "Tin nhắn đã được thu hồi" for the original.
 %hook TalkTableItem
 - (id)initWithChatEntity:(id)entity allowsParseAll:(BOOL)all {
-    id r = %orig;
     [PVAntiRecall.shared noteSeen:entity];
+    NSMutableDictionary *td = NSThread.currentThread.threadDictionary;
+    id prev = td[kPVParserEntity];
+    if (entity) td[kPVParserEntity] = entity;
+    id r = %orig;
+    if (prev) td[kPVParserEntity] = prev; else [td removeObjectForKey:kPVParserEntity];
     return r;
 }
 - (void)setChatEntity:(id)entity {
-    %orig;
     [PVAntiRecall.shared noteSeen:entity];
+    NSMutableDictionary *td = NSThread.currentThread.threadDictionary;
+    id prev = td[kPVParserEntity];
+    if (entity) td[kPVParserEntity] = entity;
+    %orig;
+    if (prev) td[kPVParserEntity] = prev; else [td removeObjectForKey:kPVParserEntity];
+}
+- (void)createParserForMessageItemWithText:(NSString *)text allowParseAll:(BOOL)all {
+    if ([text isKindOfClass:NSString.class] && [PVAntiRecall isPlaceholder:text]) {
+        id e = NSThread.currentThread.threadDictionary[kPVParserEntity];
+        if (!e) { @try { e = [(NSObject *)self valueForKey:@"chatEntity"]; } @catch (NSException *x) {} }
+        NSString *shown = [PVAntiRecall.shared displayTextForEntity:e placeholder:text];
+        if (shown.length) { %orig(shown, all); return; }
+    }
+    %orig;
 }
 - (void)updateUndoWithParser:(id)parser {
     [PVAntiRecall.shared noteRecallOfEntity:[(NSObject *)self valueForKey:@"chatEntity"] original:nil];

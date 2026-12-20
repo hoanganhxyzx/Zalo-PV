@@ -16,6 +16,8 @@ Mở menu: thẻ cam "Zalo PV Business" đầu màn Cài đặt của Zalo (`Set
 - Tin của chính mình không lưu: nhận ra qua `_isRecallDelByMySelf`, và uid của mình học từ `tuid` trong chat 1-1.
 - Bắt lúc tin bị thu hồi: `-[ChatEntity preprocessMessageUndo]`, `-set_recallTime:`, `-set_originTextRecallMsg:`,
   `+[UndoChatProcessor updateDBUndoWithChatEntity:undoGlobalId:…]`. Bỏ qua tin tự thu hồi (`_isRecallDelByMySelf`).
+- Như ZaloTool: bắt `-[ChatEntity setMessage:]` khi Zalo thay nội dung bằng dòng "đã thu hồi" (lúc đó tin gốc còn trong entity); nhận diện tin theo nhiều khoá (thread + globalId / clientId / `getMessageKey`).
+- Hiện bản gốc ngay trong bong bóng chat: thay chữ đưa vào `-[TalkTableItem createParserForMessageItemWithText:allowParseAll:]` (entity truyền qua threadDictionary lúc `initWithChatEntity:` / `setChatEntity:`).
 - Thu hồi của Zalo vẫn chạy bình thường; bản gốc được lưu ở `recalled.json` và hiện màu cam thay dòng
   "Tin nhắn đã được thu hồi" trong `ALChatTableItemCell` (chạm để xem đủ, chép, mở liên kết).
 
