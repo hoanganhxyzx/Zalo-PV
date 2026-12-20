@@ -1,6 +1,14 @@
-# iOSVN · PV Sổ khách 1.1
+# iOSVN · PV Sổ khách 1.2
 
 Sổ khách độc lập cho iPhone chạy iOS 16 trở lên. Mã ứng dụng là `com.iosvn.zalopv.business`. Gói phát hành chỉ chứa ứng dụng quản lý khách hàng. Dùng chung với Zalo cá nhân và OA Manager. Ứng dụng không liên kết với nhà cung cấp Zalo, không yêu cầu tài khoản Zalo và không tự đọc cuộc trò chuyện, thiết bị khác hoặc thông báo.
+
+## Tự soạn trả lời cho tài khoản cá nhân
+
+Vào **Tiện ích → Tự soạn trả lời**, dán câu hỏi và chọn khách nếu muốn xưng hô theo tên. PV tìm các cụm từ trong 4.096 ký tự đầu ngay trên máy, ưu tiên cụm dài và bỏ qua dấu tiếng Việt. Chọn **Sao chép trả lời**, mở cuộc trò chuyện, kiểm tra rồi gửi. PV không tự gửi tin.
+
+Trong **Mẫu trả lời và từ khóa**, nhập các cụm cách nhau bằng dấu phẩy. Mẫu để trống từ khóa vẫn dùng được thủ công. Với sổ cũ, chọn **Thêm 6 mẫu gợi ý bán hàng** nếu chưa có mẫu chứa từ khóa. Khách nhắn “ship bao nhiêu” có thể khớp nhiều mẫu, hãy chọn câu phù hợp.
+
+Mã trong thư mục `Extension` dành cho thử nghiệm tác vụ Chia sẻ và bộ lọc Safari riêng. Bản phát hành Sổ khách độc lập không chứa các tiện ích này.
 
 ## Bắt đầu
 

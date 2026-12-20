@@ -3,6 +3,18 @@ import Foundation
     static func main() throws {
         let c = Client(name:"Ngọc Anh")
         var b = Book()
+        let rules = b.replies
+        precondition(Reply.suggestions("Shop ơi! Phí SHIP?",in:rules).first?.title == "Phí vận chuyển")
+        precondition(Reply.suggestions("DOI TRA!!",in:rules).first?.title == "Đổi trả")
+        precondition(Reply.suggestions("Con mau XANH ko?",in:rules).first?.title == "Tồn kho")
+        precondition(Reply.suggestions("dropshipping",in:rules).isEmpty)
+        precondition(Reply.suggestions("  ",in:rules).isEmpty)
+        let old = Reply(title:"Cũ",text:"Xin chào")
+        let migrated = try JSONDecoder().decode(Reply.self,from:JSONEncoder().encode(old))
+        precondition(migrated.keywords == nil)
+        let custom = Reply(title:"Riêng",text:"Chào {tên}",keywords:"Giá áo, áo khoác")
+        precondition(Reply.suggestions("gia ao?",in:rules+[custom]).first?.render(for:c) == "Chào Ngọc Anh")
+        print("PASS personal reply suggestions and legacy templates")
         b.put(c)
         b.add(Message(client:c.id,text:"Đơn áo xanh"))
         b.messages[0].audio = Data([0,1,2,3,4])
