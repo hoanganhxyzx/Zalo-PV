@@ -12,6 +12,7 @@ static char PVExportKey;
 @property(nonatomic,weak) UIWindowScene *scene;
 @property(nonatomic,strong) NSURL *url;
 @property(nonatomic) BOOL picker, leftApp, finished, closing, waiting;
+@property(nonatomic,strong) NSHashTable<UIWindow *> *windowsBefore;
 @end
 
 @implementation PVExportSession
@@ -26,9 +27,41 @@ static BOOL PVIsShareLeftover(UIViewController *vc) {
         if ([name rangeOfString:part].location != NSNotFound) return YES;
     return NO;
 }
+// Sharing to Claude left one extra full-screen window in Zalo's scene after the
+// return (log: windows=2), and it took every touch. A window that appeared
+// while our sheet was up and is still showing over the screen is hidden; UIKit
+// shows its own windows again whenever it needs them.
+- (void)hideExtraWindows {
+    UIWindowScene *scene = self.scene;
+    NSHashTable *before = self.windowsBefore;
+    if (!scene || !before) return;
+    for (UIWindow *w in scene.windows) {
+        if (w.hidden || w.isKeyWindow || [before containsObject:w] || w.alpha < 0.01) continue;
+        if ([NSStringFromClass(w.class) isEqualToString:@"PVPillWindow"]) continue;
+        if (!CGRectContainsRect(w.frame, scene.coordinateSpace.bounds)) continue;
+        PVLog(@"share: hid extra window");
+        w.hidden = YES;
+    }
+}
 - (void)clearLeftovers {
     UIViewController *host = self.host;
     if (!host || !self.leftApp) return;
+    // The sheet usually closes while the user is still in the other app: wait
+    // for Zalo to come back before looking (the 3.5.2 log: "already gone"
+    // came while Zalo was in the background).
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+        __block id token = [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
+            object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+                [NSNotificationCenter.defaultCenter removeObserver:token];
+                token = nil;
+                [self clearLeftovers];
+            }];
+        return;
+    }
+    for (NSNumber *ms in @[ @600, @1500 ])
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms.longLongValue * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [self hideExtraWindows];
+        });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 600 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
         UIViewController *above = host.presentedViewController;
@@ -147,6 +180,8 @@ static BOOL PVIsShareLeftover(UIViewController *vc) {
         sheet = activity;
     }
     self.sheet = sheet;
+    self.windowsBefore = [NSHashTable weakObjectsHashTable];
+    for (UIWindow *w in self.scene.windows) [self.windowsBefore addObject:w];
     UIPopoverPresentationController *pop = sheet.popoverPresentationController;
     if (pop) {
         pop.sourceView = owner.view;

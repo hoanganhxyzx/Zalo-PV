@@ -717,7 +717,7 @@ static int PVIgnoringTouches(void) { return UIApplication.sharedApplication.isIg
             while (top.presentedViewController) top = top.presentedViewController;
             if ([top isKindOfClass:UINavigationController.class]) top = ((UINavigationController *)top).topViewController;
             // What sits in front of the user: class names and counts only.
-            NSMutableArray *front = [NSMutableArray array];
+            NSMutableArray *front = [NSMutableArray array], *wins = [NSMutableArray array];
             NSUInteger visible = 0;
             UIWindow *key = nil;
             for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
@@ -726,13 +726,15 @@ static int PVIgnoringTouches(void) { return UIApplication.sharedApplication.isIg
                     if (w.isKeyWindow) key = w;
                     if (w.hidden || w.alpha < 0.01) continue;
                     visible++;
+                    [wins addObject:NSStringFromClass(w.class)];
                     UIView *last = w.subviews.lastObject;
                     if (last && last != w.rootViewController.viewIfLoaded && CGRectContainsRect(last.frame, w.bounds) && last.userInteractionEnabled && !last.hidden)
                         [front addObject:NSStringFromClass(last.class)];
                 }
             }
-            PVLog(@"app: active again, top=%@ windows=%lu key=%@ cover=%@ ignoring=%d", top ? NSStringFromClass(top.class) : @"-",
+            PVLog(@"app: active again, top=%@ windows=%lu key=%@ cover=%@ wins=%@ ignoring=%d", top ? NSStringFromClass(top.class) : @"-",
                   (unsigned long)visible, key ? NSStringFromClass(key.class) : @"-", front.count ? [front componentsJoinedByString:@","] : @"-",
+                  wins.count ? [wins componentsJoinedByString:@","] : @"-",
                   PVIgnoringTouches());
             PVUnfreezeIfNeeded();
         });
