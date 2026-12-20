@@ -1,0 +1,191 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// ZaloPVCompat — gives a re-signed Zalo and its extensions one shared place
+// to keep what Zalo normally keeps in its App Group and keychain group.
+//
+// Why Zalo needs it: Zalo messages are end-to-end encrypted, and the push for
+// a new message is decrypted by Zalo's NotificationServiceExtension with keys
+// the app leaves in group.vn.com.vng.zingalo and in a shared keychain group.
+// A re-signed build holds neither, so the extension cannot decrypt and the
+// notification is lost; the share extension fails the same way when sending a
+// file into Zalo. Loaded into the app AND every extension, this points all
+// group containers, group defaults suites and foreign keychain groups at the
+// ones the signing certificate does grant (see Paths.mm / SecRebinds.xm),
+// exactly as Facebook PV does for Facebook.
+//
+// Adapted from Facebook PV's FBPNotifyBridge (GPL-3.0) by iOSVN, 2026.
+
+#import <Foundation/Foundation.h>
+#import <UserNotifications/UserNotifications.h>
+#import <objc/runtime.h>
+
+#import "Header.h"
+
+#pragma mark - Shared log
+
+static NSURL *ZCLogFile(void) {
+	NSURL *group = getAppGroupPathIfExists();
+	if (!group) return nil;
+	return [group URLByAppendingPathComponent:@"zalopv-compat.log"];
+}
+
+void ZCLog(NSString *format, ...) {
+	va_list args;
+	va_start(args, format);
+	NSString *message = [[NSString alloc] initWithFormat:format arguments:args];
+	va_end(args);
+	NSURL *file = ZCLogFile();
+	if (!file) return;
+	static NSDateFormatter *df;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		df = [NSDateFormatter new];
+		df.dateFormat = @"yyyy-MM-dd HH:mm:ss";
+		df.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
+	});
+	NSString *who = NSBundle.mainBundle.bundleIdentifier.pathExtension ?: @"?";
+	NSString *line = [NSString stringWithFormat:@"%@ +0000 [%@] %@\n", [df stringFromDate:NSDate.date], who, message];
+	@synchronized ([NSFileManager class]) {
+		NSFileHandle *h = [NSFileHandle fileHandleForWritingToURL:file error:nil];
+		if (!h) {
+			[line writeToURL:file atomically:NO encoding:NSUTF8StringEncoding error:nil];
+			return;
+		}
+		[h seekToEndOfFile];
+		[h writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+		if (h.offsetInFile > 400000) {   // keep it small
+			[h closeFile];
+			NSData *all = [NSData dataWithContentsOfURL:file];
+			[[all subdataWithRange:NSMakeRange(all.length - 200000, 200000)] writeToURL:file atomically:YES];
+			return;
+		}
+		[h closeFile];
+	}
+}
+
+#pragma mark - App-Group container
+
+@interface NSFileManager (ZPVCompat)
+- (NSURL *)zpv_containerURLForSecurityApplicationGroupIdentifier:(NSString *)groupIdentifier;
+@end
+
+@implementation NSFileManager (ZPVCompat)
+- (NSURL *)zpv_containerURLForSecurityApplicationGroupIdentifier:(NSString *)groupIdentifier {
+	if (fbpShouldLeaveAppGroupAlone(groupIdentifier)) {
+		return [self zpv_containerURLForSecurityApplicationGroupIdentifier:groupIdentifier];
+	}
+	if (NSURL *ours = getAppGroupPathIfExists()) {
+		NSURL *fake = [ours URLByAppendingPathComponent:groupIdentifier];
+		prepareGroupContainer(fake);
+		return fake;
+	}
+	// No App Group on this certificate: a private stand-in so Zalo never gets
+	// nil (it shares nothing with the extensions).
+	NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+	NSString *fakePath = [[paths lastObject] stringByAppendingPathComponent:groupIdentifier];
+	NSURL *fallback = [NSURL fileURLWithPath:fakePath];
+	prepareGroupContainer(fallback);
+	return fallback;
+}
+@end
+
+#pragma mark - group-suite NSUserDefaults
+
+@interface NSUserDefaults (ZPVCompat)
+- (instancetype)initZPVWithSuiteName:(NSString *)suiteName container:(NSURL *)container;
+@end
+
+@implementation NSUserDefaults (ZPVCompat)
+- (instancetype)initZPVWithSuiteName:(NSString *)suiteName container:(NSURL *)container {
+	if (fbpShouldLeaveAppGroupAlone(suiteName) || ![suiteName hasPrefix:@"group"]) {
+		return [self initZPVWithSuiteName:suiteName container:container];
+	}
+	NSURL *appGroupURL = getAppGroupPathIfExists();
+	if (!appGroupURL) return [self initZPVWithSuiteName:suiteName container:container];
+	NSURL *custom = [appGroupURL URLByAppendingPathComponent:suiteName];
+	if (!prepareDefaultsContainer(custom)) return [self initZPVWithSuiteName:suiteName container:container];
+	return [self initZPVWithSuiteName:suiteName container:custom];
+}
+@end
+
+#pragma mark - Never lose a notification
+
+// If Zalo's extension still cannot read a message, it may hand back empty
+// content, which iOS then shows as nothing at all. Keep what Apple delivered
+// (Zalo's server-side text, e.g. "Bạn có tin nhắn mới") rather than silence.
+@interface ZPVNotificationService : NSObject
+- (void)zpv_didReceiveNotificationRequest:(UNNotificationRequest *)request
+                       withContentHandler:(void (^)(UNNotificationContent *))handler;
+- (void)zpv_serviceExtensionTimeWillExpire;
+@end
+
+@implementation ZPVNotificationService
+- (void)zpv_didReceiveNotificationRequest:(UNNotificationRequest *)request
+                       withContentHandler:(void (^)(UNNotificationContent *))handler {
+	UNNotificationContent *incoming = request.content;
+	NSDate *start = NSDate.date;
+	ZCLog(@"push in: title=%lu body=%lu keys=%lu", (unsigned long)incoming.title.length,
+	      (unsigned long)incoming.body.length, (unsigned long)incoming.userInfo.count);
+	__block BOOL done = NO;
+	[self zpv_didReceiveNotificationRequest:request withContentHandler:^(UNNotificationContent *out) {
+		if (done) return;
+		done = YES;
+		BOOL empty = !out.title.length && !out.body.length;
+		BOOL hadText = incoming.title.length || incoming.body.length;
+		BOOL changed = ![out.body isEqualToString:incoming.body ?: @""] || ![out.title isEqualToString:incoming.title ?: @""];
+		ZCLog(@"push out after %.1fs: %@", -start.timeIntervalSinceNow,
+		      empty ? (hadText ? @"EMPTY -> keeping Apple's text" : @"empty (silent push)")
+		            : (changed ? @"decrypted / rewritten by Zalo" : @"unchanged"));
+		if (handler) handler(empty && hadText ? incoming : out);
+	}];
+}
+- (void)zpv_serviceExtensionTimeWillExpire {
+	ZCLog(@"push: Zalo's extension ran out of time");
+	[self zpv_serviceExtensionTimeWillExpire];
+}
+@end
+
+#pragma mark - Install
+
+static BOOL zpvExchange(Class cls, SEL original, SEL replacement) {
+	if (!cls) return NO;
+	Method a = class_getInstanceMethod(cls, original), b = class_getInstanceMethod(cls, replacement);
+	if (!a || !b) return NO;
+	method_exchangeImplementations(a, b);
+	return YES;
+}
+
+static void zpvGraft(Class target, Class donorClass, SEL original, SEL replacement) {
+	Method donor = class_getInstanceMethod(donorClass, replacement);
+	if (!target || !donor || !class_getInstanceMethod(target, original)) return;
+	class_addMethod(target, replacement, method_getImplementation(donor), method_getTypeEncoding(donor));
+	zpvExchange(target, original, replacement);
+}
+
+__attribute__((constructor)) static void ZPVCompatInit(void) {
+	@autoreleasepool {
+		if (!fbpClaimProcessOnce("ZPVCompatInstalled")) return;
+
+		BOOL container = zpvExchange(NSFileManager.class,
+		                             @selector(containerURLForSecurityApplicationGroupIdentifier:),
+		                             @selector(zpv_containerURLForSecurityApplicationGroupIdentifier:));
+		BOOL suite = zpvExchange(NSUserDefaults.class, @selector(_initWithSuiteName:container:),
+		                         @selector(initZPVWithSuiteName:container:));
+
+		NSDictionary *ext = NSBundle.mainBundle.infoDictionary[@"NSExtension"];
+		NSString *point = [ext isKindOfClass:NSDictionary.class] ? ext[@"NSExtensionPointIdentifier"] : nil;
+		if ([point isEqualToString:@"com.apple.usernotifications.service"]) {
+			NSString *principal = ext[@"NSExtensionPrincipalClass"];
+			Class service = principal.length ? NSClassFromString(principal) : Nil;
+			zpvGraft(service, ZPVNotificationService.class, @selector(didReceiveNotificationRequest:withContentHandler:),
+			         @selector(zpv_didReceiveNotificationRequest:withContentHandler:));
+			zpvGraft(service, ZPVNotificationService.class, @selector(serviceExtensionTimeWillExpire),
+			         @selector(zpv_serviceExtensionTimeWillExpire));
+		}
+
+		NSURL *group = getAppGroupPathIfExists();
+		ZCLog(@"loaded: original-entitlements=%d appgroup=%@ keychain=%@ container=%d suite=%d",
+		      fbpProcessHasOriginalEntitlements(), group ? @"yes" : @"NONE", fbpResolvedAccessGroup() ? @"yes" : @"?",
+		      container, suite);
+		if (!group) NSLog(@"[Zalo PV] this certificate grants no App Group: extensions cannot share Zalo's data");
+	}
+}

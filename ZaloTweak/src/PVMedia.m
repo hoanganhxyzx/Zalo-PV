@@ -58,9 +58,10 @@ static void PVDownloadFinished(UIButton *b, BOOL ok, NSString *message) {
 static UIButton *PVMakeDownloadButton(Class cls) {
     UIButton *b = [cls buttonWithType:UIButtonTypeCustom];
     b.frame = CGRectMake(0, 0, 40, 40);
-    b.backgroundColor = UIColor.clearColor;
     b.tintColor = UIColor.whiteColor;
-    [b setImage:[UIImage systemImageNamed:@"arrow.down.to.line" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
+    [b setImage:[UIImage systemImageNamed:@"arrow.down.to.line" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
+    if (NSClassFromString(@"UIGlassEffect")) PVApplyGlass(b, 20, nil);   // Liquid Glass on iOS 26
+    else b.backgroundColor = UIColor.clearColor;
     b.imageView.contentMode = UIViewContentModeScaleAspectFit;
     b.layer.shadowColor = UIColor.blackColor.CGColor;
     b.layer.shadowOpacity = 0.55; b.layer.shadowRadius = 3; b.layer.shadowOffset = CGSizeZero;

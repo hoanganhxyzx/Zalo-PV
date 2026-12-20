@@ -17,7 +17,7 @@
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
 
-NSString *PVVersion(void) { return @"2.9"; }
+NSString *PVVersion(void) { return @"3.0"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -33,6 +33,19 @@ static UIWindowScene *PVActiveScene(void) {
 
 
 #pragma mark - Detached sheets
+
+// A window that never swallows a tap itself: only what is presented in it
+// (the share sheet) takes touches, so even if it were left on screen Zalo
+// underneath keeps working.
+@interface PVPassWindow : UIWindow
+@end
+@implementation PVPassWindow
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
+    UIView *v = [super hitTest:p withEvent:e];
+    return (v == self || v == self.rootViewController.view) ? nil : v;
+}
+@end
+static NSHashTable<UIWindow *> *gDetachedWindows;
 
 @interface PVDetachedRoot : UIViewController <UIDocumentPickerDelegate>
 @property (nonatomic, strong) UIWindow *ownWindow;
@@ -60,7 +73,9 @@ void PVPresentDetached(UIViewController *vc, UIView *source) {
     PVDetachedRoot *root = [PVDetachedRoot new];
     root.view.backgroundColor = UIColor.clearColor;
     for (UIWindow *w in scene.windows) if (w.isKeyWindow) root.previousKey = w;
-    UIWindow *win = [[UIWindow alloc] initWithWindowScene:scene];
+    UIWindow *win = [[PVPassWindow alloc] initWithWindowScene:scene];
+    if (!gDetachedWindows) gDetachedWindows = [NSHashTable weakObjectsHashTable];
+    [gDetachedWindows addObject:win];
     win.windowLevel = UIWindowLevelAlert - 1;
     win.backgroundColor = UIColor.clearColor;
     win.rootViewController = root;
@@ -78,6 +93,14 @@ void PVPresentDetached(UIViewController *vc, UIView *source) {
 }
 
 void PVUnfreezeIfNeeded(void) {
+    // A share window whose sheet has gone (some share targets never report
+    // back) is taken down here.
+    for (UIWindow *w in gDetachedWindows.allObjects) {
+        if (!w.hidden && !w.rootViewController.presentedViewController) {
+            w.hidden = YES; w.rootViewController = nil;
+            PVLog(@"app: closed a leftover share window");
+        }
+    }
     for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
         if (![s isKindOfClass:UIWindowScene.class]) continue;
         for (UIWindow *w in ((UIWindowScene *)s).windows) {
@@ -608,7 +631,14 @@ static UIViewController *PVTopController(void) {
         if (!all.length) { [PVBookUI toast:@"Chưa có nhật ký"]; return; }
         // Share a fixed copy (.txt), never the live file Zalỏ keeps writing to:
         // a file that changes while another app reads it can crash the share.
-        NSData *tail = all.length > 120000 ? [all subdataWithRange:NSMakeRange(all.length - 120000, 120000)] : all;
+        NSMutableData *tail = [(all.length > 120000 ? [all subdataWithRange:NSMakeRange(all.length - 120000, 120000)] : all) mutableCopy];
+        // What Zalo's extensions (notifications, sharing) logged, kept in the
+        // shared container the compat layer maps Zalo's App Group to.
+        NSURL *grp = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:@"group.vn.com.vng.zingalo"];
+        NSData *ext = grp ? [NSData dataWithContentsOfURL:[grp.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"zalopv-compat.log"]] : nil;
+        [tail appendData:[@"\n===== Zalo extensions =====\n" dataUsingEncoding:NSUTF8StringEncoding]];
+        if (ext.length) [tail appendData:ext.length > 30000 ? [ext subdataWithRange:NSMakeRange(ext.length - 30000, 30000)] : ext];
+        else [tail appendData:[@"(no shared log: this certificate may grant no App Group)\n" dataUsingEncoding:NSUTF8StringEncoding]];
         NSURL *copy = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"Zalo-nhat-ky.txt"];
         [tail writeToURL:copy atomically:YES];
         UITableViewCell *cell = [t cellForRowAtIndexPath:ip];

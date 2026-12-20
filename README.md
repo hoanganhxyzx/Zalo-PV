@@ -49,3 +49,13 @@ Tóm tắt nghĩa vụ khi dùng lại mã:
 - Cách chống thu hồi tham khảo hướng tiếp cận của ZaloTool (BVN); không sao chép mã.
 
 **Thương hiệu:** Zalo là thương hiệu của Công ty Cổ phần VNG. Dự án này độc lập, không liên kết, không được VNG tài trợ hay xác nhận.
+
+## Thông báo và chia sẻ tệp trên bản cài lại (ZaloCompat)
+
+Tin nhắn Zalo được mã hoá đầu cuối: phần xử lý thông báo của Zalo (NotificationServiceExtension) giải mã bằng khoá lưu trong App Group và keychain dùng chung. Bản cài lại mất các nhóm này nên thông báo bị mất, phần chia sẻ tệp vào Zalo cũng lỗi. `ZaloCompat/` (ZaloPVCompat.dylib) được gắn vào Zalo **và mọi extension**, chuyển App Group, NSUserDefaults nhóm và keychain sang nhóm mà chứng chỉ ký cấp. Cần chứng chỉ có ít nhất một App Group. Đóng gói bằng `Packaging/build-ipa.sh`.
+
+Nguồn gốc: lớp tương thích lấy từ [zxPluginsInject](https://github.com/asdfzxcvbn/zxPluginsInject) (asdfzxcvbn) qua Facebook PV (GPL-3.0), iOSVN chỉnh cho Zalo.
+
+## Liquid Glass
+
+Bản đóng gói đặt `UIDesignRequiresCompatibility = false` để Zalo dùng giao diện Liquid Glass của iOS 26; nút và thông báo của Zalỏ dùng `UIGlassEffect`.

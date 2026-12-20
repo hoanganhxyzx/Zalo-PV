@@ -16,6 +16,35 @@
 
 UIColor *PVBizOrange(void) { return [UIColor colorWithRed:1.0 green:0.42 blue:0.07 alpha:1]; }
 
+void PVApplyGlass(UIView *view, CGFloat radius, UIColor *tint) {
+    if (!view) return;
+    static char kGlassKey;
+    UIVisualEffectView *fx = objc_getAssociatedObject(view, &kGlassKey);
+    if (!fx) {
+        UIVisualEffect *effect = nil;
+        Class glass = NSClassFromString(@"UIGlassEffect");   // iOS 26 Liquid Glass
+        if (glass) {
+            id g = [[glass alloc] init];
+            if (tint && [g respondsToSelector:@selector(setTintColor:)]) [g setValue:[tint colorWithAlphaComponent:0.55] forKey:@"tintColor"];
+            if ([g respondsToSelector:NSSelectorFromString(@"setInteractive:")]) [g setValue:@YES forKey:@"interactive"];
+            effect = g;
+        } else {
+            effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
+        }
+        fx = [[UIVisualEffectView alloc] initWithEffect:effect];
+        fx.userInteractionEnabled = NO;
+        fx.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        if (!glass && tint) fx.contentView.backgroundColor = [tint colorWithAlphaComponent:0.55];
+        objc_setAssociatedObject(view, &kGlassKey, fx, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [view insertSubview:fx atIndex:0];
+    }
+    fx.frame = view.bounds;
+    fx.layer.cornerRadius = radius;
+    fx.layer.cornerCurve = kCACornerCurveContinuous;
+    fx.clipsToBounds = YES;
+    view.backgroundColor = UIColor.clearColor;
+}
+
 UIViewController *PVBizTop(void) {
     UIWindowScene *scene = nil;
     for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
@@ -666,8 +695,8 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
 @implementation PVFloatButton { CGPoint _start; CGPoint _center; BOOL _dragging; CGRect _placedIn; }
 - (instancetype)init {
     self = [super initWithFrame:CGRectMake(0, 0, 40, 40)];
-    self.backgroundColor = [PVBizOrange() colorWithAlphaComponent:0.9];
     self.layer.cornerRadius = 20;
+    PVApplyGlass(self, 20, PVBizOrange());
     self.layer.shadowColor = UIColor.blackColor.CGColor;
     self.layer.shadowOpacity = 0.2; self.layer.shadowRadius = 4; self.layer.shadowOffset = CGSizeMake(0, 2);
     [self setImage:[UIImage systemImageNamed:@"briefcase.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
@@ -798,8 +827,8 @@ static char kCardKey;
     if (!card) {
         card = [[UIView alloc] initWithFrame:CGRectMake(0, 0, vc.view.bounds.size.width, 52)];
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
-        b.backgroundColor = PVBizOrange();
         b.layer.cornerRadius = 12;
+        PVApplyGlass(b, 12, PVBizOrange());
         b.translatesAutoresizingMaskIntoConstraints = NO;
         [b addTarget:PVBookUI.class action:@selector(openFromCard) forControlEvents:UIControlEventTouchUpInside];
         UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"briefcase.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold]]];
@@ -862,8 +891,9 @@ static char kQuickKey;
     if (![NSUserDefaults.standardUserDefaults boolForKey:PVBizKeyQuickButton]) { [b removeFromSuperview]; return; }
     if (!b) {
         b = [UIButton buttonWithType:UIButtonTypeCustom];
-        b.backgroundColor = [PVBizOrange() colorWithAlphaComponent:0.9];
+        b.frame = CGRectMake(0, 0, 34, 34);
         b.layer.cornerRadius = 17;
+        PVApplyGlass(b, 17, PVBizOrange());
         b.layer.shadowColor = UIColor.blackColor.CGColor; b.layer.shadowOpacity = 0.18; b.layer.shadowRadius = 3; b.layer.shadowOffset = CGSizeMake(0, 1);
         b.tintColor = UIColor.whiteColor;
         [b setImage:[UIImage systemImageNamed:@"gearshape.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
@@ -885,15 +915,17 @@ static char kQuickKey;
     l.text = text; l.numberOfLines = 0; l.textAlignment = NSTextAlignmentCenter;
     l.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
     l.textColor = UIColor.whiteColor;
-    l.backgroundColor = [UIColor colorWithWhite:0.1 alpha:0.9];
-    l.layer.cornerRadius = 14; l.clipsToBounds = YES;
     CGSize sz = [l sizeThatFits:CGSizeMake(host.bounds.size.width - 80, 200)];
-    l.frame = CGRectMake(0, 0, sz.width + 36, sz.height + 22);
-    l.center = CGPointMake(CGRectGetMidX(host.bounds), host.bounds.size.height - host.safeAreaInsets.bottom - 120);
-    l.alpha = 0;
-    [host addSubview:l];
-    [UIView animateWithDuration:0.2 animations:^{ l.alpha = 1; } completion:^(BOOL f) {
-        [UIView animateWithDuration:0.3 delay:2.2 options:0 animations:^{ l.alpha = 0; } completion:^(BOOL g) { [l removeFromSuperview]; }];
+    UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, sz.width + 36, sz.height + 22)];
+    box.userInteractionEnabled = NO;
+    PVApplyGlass(box, 18, [UIColor colorWithWhite:0.08 alpha:1]);
+    l.frame = box.bounds;
+    [box addSubview:l];
+    box.center = CGPointMake(CGRectGetMidX(host.bounds), host.bounds.size.height - host.safeAreaInsets.bottom - 120);
+    box.alpha = 0;
+    [host addSubview:box];
+    [UIView animateWithDuration:0.2 animations:^{ box.alpha = 1; } completion:^(BOOL f) {
+        [UIView animateWithDuration:0.3 delay:2.2 options:0 animations:^{ box.alpha = 0; } completion:^(BOOL g) { [box removeFromSuperview]; }];
     }];
 }
 @end
