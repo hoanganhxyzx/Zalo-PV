@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <Photos/Photos.h>
 #import "PVAlbum.h"
+#import "ClipTests.h"
 
 @interface AlbumCheck : UIResponder <UIApplicationDelegate>
 @property (strong,nonatomic) UIWindow *window;
@@ -16,6 +17,7 @@ static void state(NSString *label) {
     [line writeToURL:[dir URLByAppendingPathComponent:@"step"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
+    [NSURLProtocol registerClass:AlbumFixture.class];
     state(@"started");
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [UIViewController new];
@@ -30,9 +32,9 @@ static void state(NSString *label) {
         if (status == PHAuthorizationStatusNotDetermined) {
             [@"FAIL unconfigured simulator" writeToURL:result atomically:YES encoding:NSUTF8StringEncoding error:nil]; return;
         }
-        PVSaveLocalMovie(src,NO,^(BOOL ok,NSString *message) {
+        exerciseClip(self.window.rootViewController.view,src,denied,^(BOOL ok,NSString *message) {
             state(message);
-            BOOL correct = denied ? (!ok && status == PHAuthorizationStatusDenied) : (ok && status == PHAuthorizationStatusAuthorized);
+            BOOL correct = ok && (denied ? status == PHAuthorizationStatusDenied : status == PHAuthorizationStatusAuthorized);
             NSString *log = [NSString stringWithFormat:@"%@ denied=%d status=%ld %@",correct?@"PASS":@"FAIL",denied,(long)status,message];
             [log writeToURL:result atomically:YES encoding:NSUTF8StringEncoding error:nil];
         });

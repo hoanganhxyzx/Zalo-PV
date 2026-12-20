@@ -14,7 +14,7 @@ with open('build/AlbumCheck.app/Info.plist','wb') as f:
         CFBundlePackageType='APPL', CFBundleVersion='1',CFBundleShortVersionString='1.0',MinimumOSVersion='15.1',UILaunchScreen={},
         NSPhotoLibraryUsageDescription='Verify the synthetic test movie.',NSPhotoLibraryAddUsageDescription='Save the synthetic test movie.'),f)
 PY
-xcrun --sdk iphonesimulator clang -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios15.1-simulator" -fobjc-arc -Wno-deprecated-declarations -IZaloTweak/src AlbumTests/Simulator.m ZaloTweak/src/PVAlbum.m -framework UIKit -framework Foundation -framework AVFoundation -framework Photos -framework CoreMedia -o "$app/AlbumCheck"
+xcrun --sdk iphonesimulator clang -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios15.1-simulator" -fobjc-arc -Wno-deprecated-declarations -IZaloTweak/src AlbumTests/Simulator.m ZaloTweak/src/PVAlbum.m ZaloTweak/src/PVClip.m ZaloTweak/src/PVPreview.m ZaloTweak/src/PVMedia.m -framework QuartzCore -framework UniformTypeIdentifiers -framework AVKit -framework UIKit -framework Foundation -framework AVFoundation -framework Photos -framework CoreMedia -o "$app/AlbumCheck"
 codesign --force --sign - --timestamp=none "$app"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
@@ -45,7 +45,7 @@ for state in grant revoke; do
   after=$(count_movies)
   echo "DCIM before=$before after=$after mode=$state"
   if [ "$state" = grant ]; then
-    test "$after" -eq "$((before+1))"
+    test "$after" -eq "$((before+2))"
   else
     test "$after" -eq "$before"
   fi

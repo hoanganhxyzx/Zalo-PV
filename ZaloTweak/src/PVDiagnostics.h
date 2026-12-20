@@ -16,7 +16,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
                 [NSCharacterSet characterSetWithCharactersInString:@"0123456789."].invertedSet].location == NSNotFound)
                 event = [@"ZaloPV " stringByAppendingString:version];
         } else if ([body hasPrefix:@"album: "]) event = [body isEqualToString:@"album: saved"] ? @"album: saved" : @"album: failed";
-        else if ([@[@"clip: player", @"clip: composition", @"clip: file", @"clip: unavailable",
+        else if ([@[@"clip: preview", @"clip: selected", @"clip: empty", @"clip: player", @"clip: composition", @"clip: file", @"clip: unavailable",
                      @"clip: ambiguous", @"clip: matched", @"clip: unsupported", @"clip: cancelled"] containsObject:body]) event = body;
         else if ([body hasPrefix:@"download: "]) event = ([body containsString:@"(null)"] || [body containsString:@"unavailable"]) ? @"download: unavailable" : @"download: requested";
         else if ([body hasPrefix:@"notify: "]) {

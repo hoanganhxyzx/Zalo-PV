@@ -10,6 +10,7 @@
 #import "PVMedia.h"
 #import "PVAlbum.h"
 #import "PVClip.h"
+#import "PVPreview.h"
 #import "PVCallUI.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -93,7 +94,7 @@ static CGPoint PVDownloadSpot(UIView *host) {
 
 @implementation PVMedia {
     NSSet<Class> *_adClasses;
-    NSMutableArray<NSDictionary *> *_videos;
+    NSMutableArray<NSDictionary *> *_videos, *_clipChoices;
     BOOL _block, _save, _anon, _original, _safari;
 
 }
@@ -109,6 +110,7 @@ static CGPoint PVDownloadSpot(UIView *host) {
 - (void)start {
     [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVAdsKeyBlock: @YES, PVMediaKeySave: @YES, PVStoryKeyAnon: @YES, PVMediaKeyOriginal: @YES, PVLinkKeySafari: @YES }];
     _videos = [NSMutableArray array];
+    _clipChoices = [NSMutableArray array];
     _block = [NSUserDefaults.standardUserDefaults boolForKey:PVAdsKeyBlock];
     _save = [NSUserDefaults.standardUserDefaults boolForKey:PVMediaKeySave];
     _anon = [NSUserDefaults.standardUserDefaults boolForKey:PVStoryKeyAnon];
@@ -253,17 +255,30 @@ static NSURL *PVBestURL(NSArray<NSURL *> *urls) {
 }
 
 - (void)chooseClipFrom:(UIButton *)button {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Chọn video để lưu vào Ảnh"
-        message:@"Trình phát chưa cung cấp tệp cho clip này. Bạn có thể chọn video đã mở hoặc chọn bản gốc từ Tệp."
-        preferredStyle:UIAlertControllerStyleActionSheet];
-    if (self.recentVideos.count) {
-        [sheet addAction:[UIAlertAction actionWithTitle:@"Xem danh sách video gần đây" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            UIViewController *list = [PVMedia videosController];
-            list.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
-                target:list action:@selector(closeVideos)];
-            PVPresentDetached([[UINavigationController alloc] initWithRootViewController:list],nil);
-        }]];
+    // A preloaded source is never proof of identity. Require explicit confirmation.
+    NSMutableOrderedSet<NSURL *> *options = [NSMutableOrderedSet orderedSet];
+    @synchronized (self) {
+        for (NSDictionary *entry in _clipChoices)
+            if ([entry[@"at"] timeIntervalSinceNow] >= -300) [options addObject:entry[@"url"]];
     }
+    if (!options.count) {
+        for (NSDictionary *entry in self.recentVideos)
+            if ([entry[@"at"] timeIntervalSinceNow] >= -120) [options addObject:entry[@"url"]];
+    }
+    if (options.count) {
+        PVLog(@"clip: preview");
+        __weak UIButton *anchor = button;
+        PVPreview *preview = [[PVPreview alloc] initWithMovies:options.array onSelect:^(NSURL *chosen) {
+            PVLog(@"clip: selected");
+            [self saveVideo:chosen from:anchor];
+        } onBrowse:^{ [self pickMovie]; }];
+        PVPresentDetached([[UINavigationController alloc] initWithRootViewController:preview],button);
+        return;
+    }
+    PVLog(@"clip: empty");
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Chưa nhận được nguồn video"
+        message:@"Phát clip rồi thử lại. Nếu đã có tệp video gốc, bạn có thể chọn để lưu vào Ảnh."
+        preferredStyle:UIAlertControllerStyleActionSheet];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Chọn video từ Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         [self pickMovie];
     }]];
@@ -341,6 +356,7 @@ static NSString *PVAttr(NSString *line, NSString *name) {
 @implementation PVMedia (HLS)
 - (void)saveHLS:(NSURL *)url from:(UIButton *)button {
     PVDownloadStarted(button);
+    dispatch_async(dispatch_get_main_queue(), ^{ [PVBookUI toast:@"Đang tải các đoạn video…"]; });
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSURL *list = url;
         NSInteger code = 0;
@@ -573,23 +589,21 @@ static NSURL *PVHTTP(id v) {
     if ([@[ @"jpg", @"jpeg", @"png", @"webp", @"gif", @"json", @"js", @"css", @"html" ] containsObject:ext]) return nil;
     return u;
 }
-static NSMutableDictionary<NSString *, NSURL *> *gZchPrecache;
 - (void)noteZChannelImpl:(id)impl object:(id)obj from:(NSString *)where {
     // A previous player's event cannot identify the currently displayed cell.
 }
 
 - (void)noteZChannelPrecache:(id)url {
-    static int n;
     NSURL *u = PVHTTP(url);
     if (!PVUsableMovieURL(u)) return;
-    if (n++ < 3) PVLog(@"zch: precache available");
-    NSSet *skip = [NSSet setWithArray:@[@"playlist", @"manifest", @"download", @"streaming", @"master.m3u8", @"index.m3u8", @"playlist.m3u8"]];
     @synchronized (self) {
-        if (!gZchPrecache) gZchPrecache = [NSMutableDictionary dictionary];
-        for (NSString *part in u.pathComponents) {
-            if (part.length >= 8 && ![skip containsObject:part.lowercaseString]) gZchPrecache[part] = u;
-        }
-        if (gZchPrecache.count > 600) [gZchPrecache removeAllObjects];
+        // Replace the long-lived component lookup with a short playback list.
+        NSIndexSet *old = [_clipChoices indexesOfObjectsPassingTest:^BOOL(NSDictionary *entry, NSUInteger idx, BOOL *stop) {
+            return [entry[@"url"] isEqual:u] || [entry[@"at"] timeIntervalSinceNow] < -300;
+        }];
+        [_clipChoices removeObjectsAtIndexes:old];
+        [_clipChoices insertObject:@{@"url":u,@"at":NSDate.date} atIndex:0];
+        if (_clipChoices.count > 12) [_clipChoices removeLastObject];
     }
 }
 
@@ -605,13 +619,20 @@ static NSMutableDictionary<NSString *, NSURL *> *gZchPrecache;
         if ([raw isKindOfClass:NSString.class] && [raw length]) [keys addObject:raw];
         else if ([raw isKindOfClass:NSNumber.class]) [keys addObject:[raw stringValue]];
     }
+    NSSet *skip = [NSSet setWithArray:@[@"playlist", @"manifest", @"download", @"streaming", @"master.m3u8", @"index.m3u8", @"playlist.m3u8"]];
+    NSURL *match = nil;
     @synchronized (self) {
-        for (NSString *key in keys) {
-            NSURL *u = gZchPrecache[key];
-            if (PVUsableMovieURL(u)) return u;
+        for (NSDictionary *entry in _clipChoices) {
+            if ([entry[@"at"] timeIntervalSinceNow] < -300) continue;
+            NSURL *url = entry[@"url"];
+            for (NSString *key in keys) {
+                if (key.length < 8 || [skip containsObject:key.lowercaseString] || ![url.pathComponents containsObject:key]) continue;
+                if (match && ![match isEqual:url]) return nil;
+                match = url;
+            }
         }
     }
-    return nil;
+    return match;
 }
 
 - (void)cellDownloadTapped:(UIButton *)b {
@@ -681,7 +702,6 @@ static NSMutableDictionary<NSString *, NSURL *> *gZchPrecache;
 @end
 @implementation PVVideosController { NSArray *_items; }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
-- (void)closeVideos { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)viewDidLoad {
     [super viewDidLoad]; self.title = @"Tải video & Story"; self.view.tintColor = PVBizOrange();
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Tệp"
@@ -759,7 +779,11 @@ static NSMutableDictionary<NSString *, NSURL *> *gZchPrecache;
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
-    if (ip.section == 1 && _items.count) [PVMedia.shared saveVideo:_items[ip.row][@"url"]];
+    if (ip.section == 1 && _items.count) {
+        PVPreview *preview = [[PVPreview alloc] initWithMovies:@[_items[ip.row][@"url"]]
+            onSelect:^(NSURL *url) { [PVMedia.shared saveVideo:url]; } onBrowse:^{ [PVMedia.shared pickMovie]; }];
+        PVPresentDetached([[UINavigationController alloc] initWithRootViewController:preview],nil);
+    }
 }
 @end
 
