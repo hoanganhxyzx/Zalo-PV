@@ -20,12 +20,18 @@ xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 dir="$(xcrun simctl get_app_container "$device" "$id" data)"
 for state in grant revoke; do
-  xcrun simctl privacy "$device" "$state" photos "$id"
   xcrun simctl privacy "$device" "$state" photos-add "$id"
+  xcrun simctl privacy "$device" "$state" photos "$id"
   if [ "$state" = grant ]; then flag=-allowed; else flag=-denied; fi
-  xcrun simctl launch "$device" "$id" "$flag"
+  xcrun simctl launch --stdout="$PWD/build/stdout" --stderr="$PWD/build/stderr" "$device" "$id" "$flag"
+  dir="$(xcrun simctl get_app_container "$device" "$id" data)"
   marker="$dir/Documents/album-status"
   for i in {1..55}; do test ! -s "$marker" || break; sleep 1; done
+  cat "$dir/Documents/step" || true; echo
+  if [[ ! -s "$marker" ]]; then
+    tail -30 build/stderr || true
+    xcrun simctl spawn "$device" log show --style compact --last 120s --predicate 'process == "AlbumCheck"' | tail -18 || true
+  fi
   cat "$marker"; echo
   grep -q '^PASS' "$marker"
   mv "$marker" "build/$state.txt"
