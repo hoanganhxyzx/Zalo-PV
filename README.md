@@ -17,7 +17,7 @@ Từ bản 1.2.1, IPA có sẵn hai tiện ích (mã nguồn trong thư mục `E
 
 Ứng dụng và tiện ích dùng chung một sổ qua App Group `group.com.iosvn.zalopv.business`. Nếu công cụ ký lại bỏ App Group, tiện ích chia sẻ báo rõ là tin lưu ở đó chưa hiện trong ứng dụng.
 
-Thư mục `ZaloTweak` chứa dylib Zalo PV Business (Sổ khách, mẫu trả lời nhanh, lịch hẹn, chống thu hồi, ghi âm cuộc gọi, tự trả lời khi vắng) tiêm vào IPA Zalo gốc; xem `ZaloTweak/README.md`.
+Thư mục `ZaloTweak` chứa dylib Zalo PV Business (Sổ khách, mẫu trả lời nhanh, lịch hẹn, chống thu hồi, chặn quảng cáo, tải video, ghi âm cuộc gọi, tự trả lời khi vắng) tiêm vào IPA Zalo gốc; xem `ZaloTweak/README.md`.
 
 ## Bắt đầu
 

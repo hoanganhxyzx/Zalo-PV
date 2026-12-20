@@ -13,6 +13,8 @@
 #import "PVBook.h"
 #import "PVBookUI.h"
 #import "PVAntiRecall.h"
+#import "PVMedia.h"
+#import <AVFoundation/AVFoundation.h>
 
 static NSString *PVNameFromUpdate(CXCallUpdate *u) {
     if (u.localizedCallerName.length) return u.localizedCallerName;
@@ -60,6 +62,36 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 + (void)updateDBUndoWithChatEntity:(id)entity undoGlobalId:(long long)gid undoClientId:(long long)cid fromSrc:(long long)src completion:(id)completion {
     [PVAntiRecall.shared noteRecallOfGlobalId:gid byEntity:entity];
     %orig;
+}
+%end
+
+// Chặn quảng cáo: ad views are hidden as soon as they appear.
+%hook UIView
+- (void)didMoveToWindow {
+    %orig;
+    if (self.window && PVMedia.shared.blockAds && [PVMedia.shared isAdView:self]) { self.hidden = YES; self.alpha = 0; }
+}
+- (void)layoutSubviews {
+    %orig;
+    if (!self.hidden && PVMedia.shared.blockAds && [PVMedia.shared isAdView:self]) { self.hidden = YES; self.alpha = 0; }
+}
+- (void)setHidden:(BOOL)hidden {
+    if (!hidden && PVMedia.shared.blockAds && [PVMedia.shared isAdView:self]) hidden = YES;
+    %orig(hidden);
+}
+%end
+
+// Tải video: remember what Zalo plays.
+%hook AVPlayerItem
+- (instancetype)initWithAsset:(AVAsset *)asset automaticallyLoadedAssetKeys:(NSArray *)keys {
+    id r = %orig;
+    if ([asset isKindOfClass:AVURLAsset.class]) [PVMedia.shared noteVideoURL:((AVURLAsset *)asset).URL];
+    return r;
+}
+- (instancetype)initWithURL:(NSURL *)url {
+    id r = %orig;
+    [PVMedia.shared noteVideoURL:url];
+    return r;
 }
 %end
 
@@ -160,6 +192,7 @@ static void PVIntroduceOnce(void) {
     [PVCallUI.shared start];
     [PVAutoReply.shared start];
     [PVAntiRecall.shared start];
+    [PVMedia.shared start];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
                                                      queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
         PVIntroduceOnce();

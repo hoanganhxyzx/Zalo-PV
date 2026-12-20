@@ -4,6 +4,7 @@
 #import "PVBook.h"
 #import "PVBookUI.h"
 #import "PVAntiRecall.h"
+#import "PVMedia.h"
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -314,12 +315,12 @@ static UIViewController *PVTopController(void) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return _chat ? 3 : 2; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
-    return k == 0 ? (PVChat.isGroup ? 1 : 2) : k == 1 ? 4 : 3;
+    return k == 0 ? (PVChat.isGroup ? 1 : 2) : k == 1 ? 4 : 5;
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
     if (k == 0) return [@"Đang chat: " stringByAppendingString:PVChat.displayName ?: @""];
-    return k == 1 ? @"Bán hàng" : @"Cuộc gọi & tin nhắn";
+    return k == 1 ? @"Bán hàng" : @"Tiện ích Zalo";
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     return [self sec:s] == 2 ? @"Mở lại màn hình này bằng cách chạm 2 lần bằng 3 ngón ở bất kỳ đâu trong Zalo, hoặc bấm nút cặp cam trong khung chat." : nil;
@@ -350,6 +351,19 @@ static UIViewController *PVTopController(void) {
             [sw addTarget:self action:@selector(floatToggled:) forControlEvents:UIControlEventValueChanged];
             c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
         }
+    } else if (ip.row == 3) {
+        c.textLabel.text = @"Chặn quảng cáo";
+        c.detailTextLabel.text = @"Ẩn banner, quảng cáo Nhật ký, Khám phá, Video";
+        icon = @"nosign";
+        UISwitch *sw = [UISwitch new]; sw.onTintColor = PVOrange();
+        sw.on = PVMedia.shared.blockAds;
+        [sw addTarget:self action:@selector(adsToggled:) forControlEvents:UIControlEventValueChanged];
+        c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if (ip.row == 4) {
+        c.textLabel.text = @"Tải video";
+        NSUInteger n = PVMedia.shared.recentVideos.count;
+        c.detailTextLabel.text = n ? [NSString stringWithFormat:@"%lu video vừa xem", (unsigned long)n] : @"Mở video trong Zalo trước";
+        icon = @"arrow.down.circle.fill";
     } else if (ip.row == 2) {
         c.textLabel.text = @"Chống thu hồi tin nhắn";
         NSUInteger n = PVAntiRecall.shared.records.count;
@@ -368,6 +382,7 @@ static UIViewController *PVTopController(void) {
     c.imageView.tintColor = PVOrange();
     return c;
 }
+- (void)adsToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVAdsKeyBlock]; }
 - (void)floatToggled:(UISwitch *)sw {
     [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVBizKeyFloatButton];
     if (PVChat.current) [PVBookUI attachFloatButtonTo:PVChat.current];
@@ -378,7 +393,7 @@ static UIViewController *PVTopController(void) {
     UIViewController *vc = nil;
     if (k == 0) vc = ip.row == 0 ? [PVBookUI templatesControllerPicking:YES] : [PVBookUI controllerForCurrentChat];
     else if (k == 1) vc = ip.row == 0 ? [PVBookUI customersController] : ip.row == 1 ? [PVBookUI templatesControllerPicking:NO] : ip.row == 2 ? [PVBookUI appointmentsController] : nil;
-    else vc = ip.row == 0 ? [PVRecordsController new] : ip.row == 1 ? [PVAutoReplyController new] : [PVAntiRecall archiveController];
+    else vc = ip.row == 0 ? [PVRecordsController new] : ip.row == 1 ? [PVAutoReplyController new] : ip.row == 2 ? [PVAntiRecall archiveController] : ip.row == 4 ? [PVMedia videosController] : nil;
     if (vc) [self.navigationController pushViewController:vc animated:YES];
 }
 @end

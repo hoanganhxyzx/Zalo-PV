@@ -17,6 +17,11 @@ Mở menu: chạm 2 lần bằng 3 ngón ở bất kỳ đâu, hoặc bấm nút
 - Thu hồi của Zalo vẫn chạy bình thường; bản gốc được lưu ở `recalled.json` và hiện màu cam thay dòng
   "Tin nhắn đã được thu hồi" trong `ALChatTableItemCell` (chạm để xem đủ, chép, mở liên kết).
 
+## Chặn quảng cáo và tải video (`PVMedia`)
+- Ẩn các view quảng cáo/khuyến mãi (banner, quảng cáo Nhật ký `ZInstantFeedAdsView`, quảng cáo kênh Video `ZCH*Ads*`…)
+  khi chúng gắn vào cửa sổ, layout hoặc bị hiện lại. Bật/tắt trong menu (mặc định bật).
+- Ghi lại URL video Zalo vừa phát (`AVPlayerItem initWithAsset:…` / `initWithURL:`), tải về và lưu vào Ảnh. Không tải được video HLS (.m3u8).
+
 ## Ghi âm cuộc gọi
 - Lấy hai luồng âm thanh trong engine WebRTC của Zalo: micrô (`AudioUnitRender`, bus 1) và tiếng đầu bên kia (render callback của Voice-Processing I/O), qua fishhook.
 - Bắt đầu khi cuộc gọi kết nối (`CXCallObserver`), dừng khi cúp máy; mỗi luồng ghi AAC rồi trộn thành một M4A.
