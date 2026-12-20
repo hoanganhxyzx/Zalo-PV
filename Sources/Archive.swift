@@ -97,6 +97,8 @@ struct MessageForm: View {
     @State var date = Date()
     @State var picker:PhotosPickerItem?
     @State var image:Data?
+    var audio:Data? = nil
+    @State var permission = false
     @State var busy = false
     @State var importing = false
     var body: some View {
@@ -115,6 +117,10 @@ struct MessageForm: View {
                 } else {
                     PhotosPicker(selection:$picker,matching:.images){ Label("Thêm ảnh",systemImage:"photo") }.disabled(busy)
                 }
+                if let audio {
+                    Playback(data:audio)
+                    Toggle("Các bên đã đồng ý cho lưu bản ghi này",isOn:$permission)
+                }
                 if busy { ProgressView() }
             } header:{Text("Bản lưu riêng")} footer:{Text("Lưu trước khi tin bị xóa hoặc thu hồi. Ảnh được thu nhỏ để lưu trong sổ.")}
             Section {
@@ -122,11 +128,11 @@ struct MessageForm: View {
                 DatePicker("Nhận lúc",selection:$date,in:...Date())
             }
         }.navigationTitle("Lưu tin nhắn").navigationBarTitleDisplayMode(.inline)
-        .toolbar { FormBar(enabled:!busy && (client != nil || !name.clean.isEmpty) && (image != nil || !text.clean.isEmpty)) {
+        .toolbar { FormBar(enabled:!busy && (audio == nil || permission) && (client != nil || !name.clean.isEmpty) && (image != nil || !text.clean.isEmpty)) {
             let c = Client(name:name.clean,channel:channel)
             if s.update({ book in
                 if client == nil { book.put(c) }
-                book.add(Message(client:client ?? c.id,text:text.clean,image:image,date:date,flag:flag))
+                book.add(Message(client:client ?? c.id,text:text.clean,image:image,audio:audio,date:date,flag:flag))
             }) { dismiss() }
         }}
         .fileImporter(isPresented:$importing,allowedContentTypes:[.plainText]) { result in

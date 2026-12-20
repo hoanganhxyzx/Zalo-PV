@@ -55,8 +55,10 @@ struct BackupView:View {
             Button("Hủy",role:.cancel){pending = nil}
             Button("Thay dữ liệu",role:.destructive) {
                 if let b = pending, s.update({$0 = b}) {
+#if !PV_EXTENSION
                     UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
                     for c in b.customers where c.reminder != nil {s.schedule(c)}
+#endif
                     result = "Đã nhập sổ."
                 }
                 pending = nil

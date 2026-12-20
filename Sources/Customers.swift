@@ -37,6 +37,9 @@ struct ClientForm: View {
                 TextField("Nhãn khách hàng",text:$item.tag)
                 TextField("Nhân viên phụ trách",text:$item.owner)
                 TextField("Ghi chú",text:$item.notes,axis:.vertical).lineLimit(2...8)
+#if PV_EXTENSION
+                if item.reminder != nil { Text("Lịch chỉ hiển thị trong sổ, không phát thông báo.").font(.caption) }
+#endif
                 Toggle("Nhắc hẹn",isOn:Binding(get:{item.reminder != nil},set:{item.reminder = $0 ? Date().addingTimeInterval(3600) : nil}))
                 if item.reminder != nil {
                     DatePicker("Ngày hẹn",selection:Binding(get:{item.reminder ?? Date()},set:{item.reminder = $0}))
@@ -81,9 +84,13 @@ struct Profile: View {
                     if !c.phone.isEmpty { Text(c.phone).textSelection(.enabled) }
                     if !c.notes.isEmpty { Text(c.notes) }
                     if let d = c.reminder { Label(d.formatted(date:.abbreviated,time:.shortened),systemImage:"bell") }
+#if !PV_EXTENSION
                     Button("Mở \(c.channel == .oa ? "OA Manager" : "Zalo")") { openZalo(c.channel) }
+#endif
                     NavigationLink("Mẫu trả lời") { Replies(client:c) }
+#if !PV_EXTENSION
                     Button { s.route = .audio(c) } label: {Label("Ghi âm và nhập bản ghi",systemImage:"waveform.circle.fill")}
+#endif
                 }
                 Section("Đơn hàng") {
                     Button("Tạo đơn") { s.route = .order(Order(client:id)) }

@@ -37,6 +37,7 @@ let mint = Color(red:0.02,green:0.59,blue:0.48)
 func money(_ value: Int64) -> String {
     value.formatted(.number.locale(Locale(identifier:"vi_VN"))) + " ₫"
 }
+#if !PV_EXTENSION
 struct ZaloWebLink: View {
     var body: some View {
         Link(destination: URL(string:"https://chat.zalo.me/")!) {
@@ -55,6 +56,7 @@ func openZalo(_ channel: Channel) {
         }
     }
 }
+#endif
 @MainActor final class Store: ObservableObject {
     @Published private(set) var book = Book()
     @Published var error = ""
@@ -64,9 +66,12 @@ func openZalo(_ channel: Channel) {
     @Published var readOnly = false
     private let url = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("PV/store.json")
     init() {
+#if !PV_EXTENSION
         // Only temporary copies created by this app live here.
         try? FileManager.default.removeItem(at: OriginalFile.folder)
+#endif
         load()
+#if !PV_EXTENSION
         // store.json uses complete file protection: a launch before the iPhone
         // is unlocked cannot read it. Retry as soon as protected data returns.
         NotificationCenter.default.addObserver(forName:UIApplication.protectedDataDidBecomeAvailableNotification,
@@ -77,6 +82,7 @@ func openZalo(_ channel: Channel) {
                 if !self.readOnly { self.error = "" }
             }
         }
+#endif
         #if targetEnvironment(simulator)
         if CommandLine.arguments.contains("-preview") {
             let c = Client(name:"Minh An",channel:.oa,stage:.vip,owner:"Uyên",tag:"Sỉ",reminder:Date().addingTimeInterval(3600))
@@ -115,6 +121,7 @@ func openZalo(_ channel: Channel) {
         } catch { self.error = error.localizedDescription; return false }
     }
     func schedule(_ c: Client) {
+#if !PV_EXTENSION
         let center = UNUserNotificationCenter.current()
         let key = c.id.uuidString
         center.removePendingNotificationRequests(withIdentifiers:[key])
@@ -133,6 +140,7 @@ func openZalo(_ channel: Channel) {
                 try await center.add(UNNotificationRequest(identifier:key,content:n,trigger:trigger))
             } catch { self.error = error.localizedDescription }
         }
+#endif
     }
     func authenticate(_ onSuccess: @escaping () -> Void) {
         let context = LAContext()
@@ -162,6 +170,7 @@ struct Alerts: ViewModifier {
         } message:{ Text(s.error) }
     }
 }
+#if !PV_EXTENSION
 @main struct ZaloPVApp: App {
     @StateObject var s = Store()
     @Environment(\.scenePhase) var phase
@@ -220,6 +229,7 @@ struct Dashboard: View {
         #endif
     }
 }
+#endif
 struct Person: View {
     let c: Client
     var body: some View {
@@ -237,6 +247,7 @@ struct Person: View {
         }.padding(.vertical,3)
     }
 }
+#if !PV_EXTENSION
 struct Home: View {
     @EnvironmentObject var s: Store
     @Binding var tab:Int
@@ -330,3 +341,4 @@ struct Home: View {
         }
     }
 }
+#endif

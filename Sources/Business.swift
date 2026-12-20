@@ -113,7 +113,9 @@ struct Replies: View {
                     }
                 }.buttonStyle(.borderless).padding(.vertical,6)
             }
+#if !PV_EXTENSION
             if let c = client { Button("Mở kênh của khách"){openZalo(c.channel)} }
+#endif
         }.navigationTitle("Mẫu trả lời").toolbar { Button { s.route = .reply(Reply(title:"",text:"")) } label:{Image(systemName:"plus")} }
     }
 }
@@ -134,6 +136,7 @@ struct ReplyForm: View {
         }
     }
 }
+#if !PV_EXTENSION
 struct ToolsView: View {
     @EnvironmentObject var s:Store
     @AppStorage("protect") var protect = false
@@ -165,3 +168,4 @@ struct ToolsView: View {
         }.navigationTitle("Tiện ích")
     }
 }
+#endif

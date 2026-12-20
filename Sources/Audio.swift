@@ -16,6 +16,7 @@ enum AudioProblem:LocalizedError {
         }
     }
 }
+#if !PV_EXTENSION
 @MainActor final class VoiceNotice:NSObject,AVSpeechSynthesizerDelegate {
     static let shared = VoiceNotice()
     let voice = AVSpeechSynthesizer()
@@ -226,6 +227,7 @@ struct AudioForm:View {
         }
     }
 }
+#endif
 struct Playback:View {
     let data:Data
     @Environment(\.scenePhase) var phase

@@ -14,10 +14,27 @@ on:
 permissions:
   contents: write
 concurrency:
-  group: zalo-pv-release
+  group: zalo-pv-release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  extension:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/share-workspace'
+    runs-on: macos-15
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash Scripts/extensions.sh
+      - run: bash Scripts/build.sh
+      - run: bash Scripts/sim-share.sh
+      - name: Stage own extensions only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "extensions-$GITHUB_RUN_ID" build/PVExtensions.zip build/checksums.txt build/PVShare.png --draft --target "$GITHUB_SHA" --title "PV Share • $GITHUB_RUN_ID" --notes "PV share and Safari extensions only."
   ios:
+    if: github.ref == 'refs/heads/main'
     runs-on: macos-15
     timeout-minutes: 25
     steps:

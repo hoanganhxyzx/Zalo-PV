@@ -70,7 +70,9 @@ struct MediaView:View {
             if !status.isEmpty { Text(status).font(.footnote) }
             Section("Ảnh, video và Story") {
                 Text("Với nội dung được phép tải trên Zalo, hãy lưu vào Ảnh hoặc Tệp trước. Zalo PV giữ nguyên dữ liệu đã nhận, kể cả khi nguồn đã bị nén. Tệp dưới 2 GB.").font(.subheadline)
+#if !PV_EXTENSION
                 Button("Mở Zalo"){openZalo(.personal)}
+#endif
             }
         }.navigationTitle("Gửi tệp gốc").navigationBarTitleDisplayMode(.inline)
         .sheet(item:$sharing){ item in SendSheet(file:item.url) }
