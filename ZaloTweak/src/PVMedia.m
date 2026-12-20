@@ -85,19 +85,47 @@ NSString *const PVStoryKeyAnon = @"pvstory.anon";
     }
 }
 
-- (void)noteVideoItem:(id)item {
+static NSInteger PVQualityScore(NSURL *u) {
+    NSString *s = u.absoluteString.lowercaseString;
+    NSInteger q = 0;
+    if (u.isFileURL) q += 6;
+    if ([s containsString:@"2160"] || [s containsString:@"4k"]) q += 8;
+    if ([s containsString:@"1440"]) q += 7;
+    if ([s containsString:@"1080"] || [s containsString:@"fhd"]) q += 6;
+    if ([s containsString:@"720"]) q += 3;
+    if ([s containsString:@"hd"]) q += 2;
+    if ([s containsString:@"480"]) q -= 1;
+    if ([s containsString:@"360"] || [s containsString:@"240"]) q -= 3;
+    if ([s containsString:@".m3u8"]) q -= 20;
+    return q;
+}
+
+static NSArray<NSURL *> *PVURLsOfItem(id item) {
+    NSMutableArray *out = [NSMutableArray array];
     id urls = nil;
     @try { urls = [item valueForKey:@"mediaURLs"]; } @catch (NSException *e) {}
-    if (![urls isKindOfClass:NSArray.class]) return;
-    for (id u in [(NSArray *)urls reverseObjectEnumerator]) {
+    if (![urls isKindOfClass:NSArray.class]) return out;
+    for (id u in (NSArray *)urls) {
         id v = u;
         if (![v isKindOfClass:NSURL.class] && ![v isKindOfClass:NSString.class])
             for (NSString *k in @[ @"url", @"URL", @"mediaURL", @"urlString", @"link" ]) {
                 @try { id x = [u valueForKey:k]; if (x) { v = x; break; } } @catch (NSException *e) {}
             }
         NSURL *url = [v isKindOfClass:NSURL.class] ? v : ([v isKindOfClass:NSString.class] ? ([v hasPrefix:@"/"] ? [NSURL fileURLWithPath:v] : [NSURL URLWithString:v]) : nil);
-        if (url) [self noteVideoURL:url];
+        if (url) [out addObject:url];
     }
+    return out;
+}
+
+static NSURL *PVBestURL(NSArray<NSURL *> *urls) {
+    NSURL *best = nil; NSInteger score = NSIntegerMin;
+    for (NSURL *u in urls) { NSInteger s = PVQualityScore(u); if (s > score) { score = s; best = u; } }
+    return best;
+}
+
+- (void)noteVideoItem:(id)item {
+    NSURL *best = PVBestURL(PVURLsOfItem(item));
+    if (best) [self noteVideoURL:best];
 }
 
 - (NSArray *)recentVideos { @synchronized (self) { return [_videos copy]; } }
@@ -181,10 +209,10 @@ static NSDictionary *PVMediaOf(UIView *page) {
     for (NSString *k in @[ @"pageObject", @"currentPageObject", @"pageController.currentPageObject", @"controller.currentPageObject", @"videoController.playbackItem", @"object" ]) {
         id o = PVKVm(page, k); if (o) [objects addObject:o];
     }
-    NSArray *videoKeys = @[ @"localHDPlaybackURL", @"localPlaybackURL", @"MP4PlaybackURL",
+    NSArray *videoKeys = @[ @"localHDPlaybackURL", @"videoItem.localHDPlaybackURL", @"localPlaybackURL", @"MP4PlaybackURL", @"mediaItemSrcVideo",
                             @"story.videoItem.localHDPlaybackURL", @"story.videoItem.localPlaybackURL", @"story.videoItem.MP4PlaybackURL",
                             @"videoItem.localPlaybackURL", @"videoItem.MP4PlaybackURL", @"HLSPlaybackURL", @"story.videoItem.HLSPlaybackURL" ];
-    NSArray *photoKeys = @[ @"localFullImageURL", @"story.photoUrl", @"imageURL", @"photoUrl", @"object.imageURL" ];
+    NSArray *photoKeys = @[ @"localHDImageURL", @"remoteHDImageURL", @"assetHDImageURL", @"localFullImageURL", @"story.photoUrl", @"imageURL", @"photoUrl", @"object.imageURL" ];
     for (id o in objects) for (NSString *k in videoKeys) { NSURL *u = PVURLFrom(PVKVm(o, k)); if (u) return @{ @"video": u }; }
     for (id o in objects) for (NSString *k in photoKeys) { NSURL *u = PVURLFrom(PVKVm(o, k)); if (u) return @{ @"photo": u }; }
     return nil;
@@ -250,6 +278,57 @@ static char kDLKey;
     NSURL *recent = self.recentVideos.firstObject[@"url"];
     if (recent && [self.recentVideos.firstObject[@"at"] timeIntervalSinceNow] > -120) { [self saveVideo:recent]; return; }
     [PVBookUI toast:@"Chưa lấy được ảnh/video này, đợi tải xong rồi bấm lại"];
+}
+
+static char kItemKey2, kCellDLKey;
+
+- (void)notePlayer:(id)player item:(id)item {
+    id view = nil;
+    @try { view = [player valueForKey:@"view"]; } @catch (NSException *e) {}
+    if ([view isKindOfClass:UIView.class]) objc_setAssociatedObject(view, &kItemKey2, item, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static id PVFindItemIn(UIView *v, int depth) {
+    id item = objc_getAssociatedObject(v, &kItemKey2);
+    if (item) return item;
+    if (depth > 8) return nil;
+    for (UIView *s in v.subviews) { id i = PVFindItemIn(s, depth + 1); if (i) return i; }
+    return nil;
+}
+
+- (void)attachDownloadButtonToCell:(UIView *)cell {
+    if (!self.allowSave || !cell.window) { [objc_getAssociatedObject(cell, &kCellDLKey) removeFromSuperview]; return; }
+    UIButton *b = objc_getAssociatedObject(cell, &kCellDLKey);
+    if (!b) {
+        b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.frame = CGRectMake(0, 0, 40, 40);
+        b.layer.cornerRadius = 20;
+        b.backgroundColor = [PVBizOrange() colorWithAlphaComponent:0.9];
+        b.tintColor = UIColor.whiteColor;
+        [b setImage:[UIImage systemImageNamed:@"arrow.down.to.line" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
+        b.accessibilityLabel = @"Tải video";
+        [b addTarget:self action:@selector(cellDownloadTapped:) forControlEvents:UIControlEventTouchUpInside];
+        objc_setAssociatedObject(cell, &kCellDLKey, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    UIView *host = [cell respondsToSelector:@selector(contentView)] ? [(UICollectionViewCell *)cell contentView] : cell;
+    if (b.superview != host) [host addSubview:b];
+    UIEdgeInsets s = cell.window.safeAreaInsets;
+    // top right, clear of the like/comment column on the right edge
+    b.center = CGPointMake(host.bounds.size.width - 32, MAX(s.top, 20) + 76);
+    if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
+}
+
+- (void)cellDownloadTapped:(UIButton *)b {
+    UIView *cell = b.superview;
+    while (cell && ![cell isKindOfClass:UICollectionViewCell.class] && ![cell isKindOfClass:UITableViewCell.class]) cell = cell.superview;
+    id item = PVFindItemIn(cell ?: b.superview, 0);
+    NSURL *u = item ? PVBestURL(PVURLsOfItem(item)) : nil;
+    PVLog(@"download: Zalo Video cell item=%@ url=%@", item ? NSStringFromClass([item class]) : @"-", u);
+    if (!u) {
+        NSDictionary *recent = self.recentVideos.firstObject;
+        if (recent && [recent[@"at"] timeIntervalSinceNow] > -120) u = recent[@"url"];
+    }
+    if (u) [self saveVideo:u]; else [PVBookUI toast:@"Chưa lấy được video, cho video chạy vài giây rồi bấm lại"];
 }
 
 - (void)savePhoto:(NSURL *)url {

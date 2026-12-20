@@ -248,6 +248,15 @@ static void PVAttachTabPress(UIView *v) {
 - (void)setContentVideo:(id)item {
     %orig;
     [PVMedia.shared noteVideoItem:item];
+    [PVMedia.shared notePlayer:self item:item];
+}
+%end
+
+// Zalo Video (kênh Video): nút tải trên từng video toàn màn hình.
+%hook _TtC8ZChannel13ZCHPlayerCell
+- (void)layoutSubviews {
+    %orig;
+    [PVMedia.shared attachDownloadButtonToCell:(UIView *)self];
 }
 %end
 

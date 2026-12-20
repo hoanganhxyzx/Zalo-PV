@@ -36,4 +36,7 @@ extern NSString *const PVStoryKeyAnon;   // BOOL, default YES: view Stories with
 @interface PVMedia (Viewer)
 /// Round "Tải về" button on Zalo's full-screen viewers (Story, Nhật ký, chat).
 - (void)attachDownloadButtonTo:(UIViewController *)viewer;
+/// Download button on a full-screen Zalo Video (ZChannel) cell.
+- (void)attachDownloadButtonToCell:(UIView *)cell;
+- (void)notePlayer:(id)player item:(id)item;
 @end
