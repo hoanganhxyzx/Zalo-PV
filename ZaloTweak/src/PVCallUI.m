@@ -16,7 +16,7 @@
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
 
-NSString *PVVersion(void) { return @"2.4"; }
+NSString *PVVersion(void) { return @"2.5"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -403,10 +403,10 @@ static UIViewController *PVTopController(void) {
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Zalo PV";
+    self.title = @"Zalỏ Business";
     self.navigationItem.prompt = nil;
     UILabel *h = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
-    h.text = [NSString stringWithFormat:@"Zalo PV %@ · Bản quyền © 2026 iOSVN", PVVersion()];
+    h.text = [NSString stringWithFormat:@"Zalỏ Business %@ · Bản quyền © 2026 iOSVN", PVVersion()];
     h.textAlignment = NSTextAlignmentCenter;
     h.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
     h.textColor = PVOrange();
@@ -433,7 +433,7 @@ static UIViewController *PVTopController(void) {
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
     if (k == 2) return @"Mở lại màn hình này: giữ lâu thanh tab, chạm 2 lần bằng 3 ngón, hoặc nút bánh răng ở tab Cá nhân.";
-    if (k == 3) return [NSString stringWithFormat:@"Zalo PV %@ · Bản quyền © 2026 iOSVN (iosvn.com.vn). Phần mềm tự do theo giấy phép GNU GPL v3. Zalo là thương hiệu của VNG; Zalo PV không liên kết với VNG.", PVVersion()];
+    if (k == 3) return [NSString stringWithFormat:@"Zalỏ Business %@ · Bản quyền © 2026 iOSVN (iosvn.com.vn). Phần mềm tự do theo giấy phép GNU GPL v3. Zalo là thương hiệu của VNG; Zalỏ Business không liên kết với VNG.", PVVersion()];
     return nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -454,7 +454,7 @@ static UIViewController *PVTopController(void) {
         else if (ip.row == 1) { c.textLabel.text = @"Mẫu trả lời nhanh"; c.detailTextLabel.text = [NSString stringWithFormat:@"%lu mẫu", (unsigned long)PVBook.shared.templates.count]; icon = @"text.bubble.fill"; }
         else if (ip.row == 2) { NSUInteger n = PVBook.shared.upcomingAppointments.count; c.textLabel.text = @"Lịch hẹn sắp tới"; c.detailTextLabel.text = n ? [NSString stringWithFormat:@"%lu lịch", (unsigned long)n] : @"Chưa có"; icon = @"calendar"; }
         else if (ip.row == 4) {
-            c.textLabel.text = @"Nút Zalo PV ở tab Cá nhân";
+            c.textLabel.text = @"Nút Zalỏ Business ở tab Cá nhân";
             c.detailTextLabel.text = @"Cả thẻ cam trong Cài đặt. Tắt thì mở bằng giữ lâu thanh tab";
             icon = @"gearshape.fill";
             UISwitch *sw = [UISwitch new]; sw.onTintColor = PVOrange();
@@ -472,7 +472,7 @@ static UIViewController *PVTopController(void) {
             c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
         }
     } else if (k == 3) {
-        NSArray *titles = @[ @"Zalo PV · Bản quyền iOSVN", @"Nhóm Telegram iOSVN", @"Mã nguồn (GPL v3)" ];
+        NSArray *titles = @[ @"Zalỏ Business · Bản quyền iOSVN", @"Nhóm Telegram iOSVN", @"Mã nguồn (GPL v3)" ];
         NSArray *subs = @[ [NSString stringWithFormat:@"Phiên bản %@ · © 2026 iOSVN · iosvn.com.vn", PVVersion()], @"t.me/ioscrackvn · hỏi đáp, báo lỗi, bản mới", @"github.com/iOSVNNews/Zalo-PV" ];
         NSArray *icons = @[ @"checkmark.seal.fill", @"paperplane.fill", @"chevron.left.forwardslash.chevron.right" ];
         c.textLabel.text = titles[ip.row]; c.detailTextLabel.text = subs[ip.row]; icon = icons[ip.row];

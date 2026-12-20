@@ -190,7 +190,7 @@ static NSMutableArray *PVDeepMutable(id a) {
     if (scoped) [url stopAccessingSecurityScopedResource];
     NSDictionary *root = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
     if (![root isKindOfClass:NSDictionary.class] || ![root[@"customers"] isKindOfClass:NSArray.class])
-        return @"Tệp này không phải bản sao lưu Sổ khách của Zalo PV.";
+        return @"Tệp này không phải bản sao lưu Sổ khách của Zalỏ Business.";
     NSMutableArray *incoming = PVDeepMutable(root[@"customers"]);
     NSMutableSet *have = [NSMutableSet set];
     for (NSDictionary *c in _customers) if (c[@"id"]) [have addObject:c[@"id"]];

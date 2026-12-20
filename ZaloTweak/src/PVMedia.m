@@ -435,7 +435,7 @@ static NSURL *PVURLFromPlayerLayers(CALayer *layer, int depth) {
         NSDictionary *recent = self.recentVideos.firstObject;
         if (recent && [recent[@"at"] timeIntervalSinceNow] > -120) u = recent[@"url"];
     }
-    if (u) [self saveVideo:u from:b]; else PVDownloadFinished(b, NO, @"Chưa lấy được video này. Bấm Gửi nhật ký lỗi trong menu Zalo PV để báo lại");
+    if (u) [self saveVideo:u from:b]; else PVDownloadFinished(b, NO, @"Chưa lấy được video này. Bấm Gửi nhật ký lỗi trong menu Zalỏ Business để báo lại");
 }
 
 - (void)savePhoto:(NSURL *)url { [self savePhoto:url from:nil]; }

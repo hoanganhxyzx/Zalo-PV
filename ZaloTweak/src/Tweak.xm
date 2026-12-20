@@ -569,8 +569,8 @@ static void PVIntroduceOnce(void) {
         while (top.presentedViewController) top = top.presentedViewController;
         if (!top || top.isBeingPresented || top.isBeingDismissed || top.transitionCoordinator ||
             [top isKindOfClass:UIAlertController.class] || [top isKindOfClass:UIActivityViewController.class]) { tried = NO; return; }
-        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Zalo PV · Bản quyền iOSVN"
-            message:@"Mở Zalo PV: nút bánh răng nhỏ ở tab Cá nhân, thẻ cam trong Cài đặt, giữ lâu thanh tab, hoặc chạm 2 lần bằng 3 ngón.\n\nBản quyền © 2026 iOSVN (iosvn.com.vn) · GNU GPL v3."
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Zalỏ Business · Bản quyền iOSVN"
+            message:@"Mở Zalỏ Business: nút bánh răng nhỏ ở tab Cá nhân, thẻ cam trong Cài đặt, giữ lâu thanh tab, hoặc chạm 2 lần bằng 3 ngón.\n\nBản quyền © 2026 iOSVN (iosvn.com.vn) · GNU GPL v3."
             preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"Mở ngay" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [PVCallUI openList]; }]];
         [a addAction:[UIAlertAction actionWithTitle:@"Để sau" style:UIAlertActionStyleCancel handler:nil]];

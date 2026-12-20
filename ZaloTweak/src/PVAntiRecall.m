@@ -473,7 +473,7 @@ static id PVCellEntity(UIView *cell) {
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 1 : MAX(1, (NSInteger)_shown.count); }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 1 ? [NSString stringWithFormat:@"Tin đã bị thu hồi (%lu)", (unsigned long)_shown.count] : nil; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    return s == 0 ? @"Zalo PV giữ bản sao tin nhận được trong 48 giờ. Khi người gửi thu hồi, nội dung gốc hiện màu cam ngay trong khung chat (chạm để xem đủ) và được lưu ở danh sách dưới. Tin bạn tự thu hồi không lưu. Tin đến lúc Zalo đang tắt hẳn có thể không giữ được." : nil;
+    return s == 0 ? @"Zalỏ Business giữ bản sao tin nhận được trong 48 giờ. Khi người gửi thu hồi, nội dung gốc hiện màu cam ngay trong khung chat (chạm để xem đủ) và được lưu ở danh sách dưới. Tin bạn tự thu hồi không lưu. Tin đến lúc Zalo đang tắt hẳn có thể không giữ được." : nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
