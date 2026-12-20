@@ -88,6 +88,7 @@ static NSString *PVFold(NSString *s) {
     [nc addObserver:self selector:@selector(becameActive) name:UIApplicationDidBecomeActiveNotification object:nil];
     [PVAutoReply readSigning];
     [PVAutoReply checkPermission];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [PVAutoReply logEntitlements]; });
     @try {
         [PVAutoReply wrapNotificationDelegate:UNUserNotificationCenter.currentNotificationCenter.delegate];
     } @catch (NSException *e) {}
@@ -131,6 +132,77 @@ static BOOL gTokenOK, gAuthOK = YES;
     NSDictionary *p = [NSPropertyListSerialization propertyListWithData:[d subdataWithRange:NSMakeRange(a.location, NSMaxRange(b) - a.location)] options:0 format:NULL error:nil];
     id env = p[@"Entitlements"][@"aps-environment"];
     gApsEnv = [env isKindOfClass:NSString.class] ? env : @"không có";
+}
+
+typedef struct __SecTask *PVSecTaskRef;
+extern PVSecTaskRef SecTaskCreateFromSelf(CFAllocatorRef allocator);
+extern CFTypeRef SecTaskCopyValueForEntitlement(PVSecTaskRef task, CFStringRef entitlement, CFErrorRef *error);
+
+/// What the signer really granted this install, as flags and counts only
+/// (no team id, no group names): tells at once whether signing cut the
+/// push entitlement, the App Groups or the notification extension.
++ (void)logEntitlements {
+    PVSecTaskRef task = SecTaskCreateFromSelf(NULL);
+    id (^ent)(NSString *) = ^id(NSString *key) {
+        if (!task) return nil;
+        CFTypeRef v = SecTaskCopyValueForEntitlement(task, (__bridge CFStringRef)key, NULL);
+        return v ? CFBridgingRelease(v) : nil;
+    };
+    id aps = ent(@"aps-environment");
+    NSArray *groups = ent(@"com.apple.security.application-groups");
+    NSArray *chains = ent(@"keychain-access-groups");
+    if (task) CFRelease(task);
+    NSArray *modes = NSBundle.mainBundle.infoDictionary[@"UIBackgroundModes"];
+    NSString *plugins = NSBundle.mainBundle.builtInPlugInsPath;
+    NSString *nse = [plugins stringByAppendingPathComponent:@"NotificationServiceExtension.appex/NotificationServiceExtension"];
+    BOOL nsePresent = [NSFileManager.defaultManager fileExistsAtPath:nse];
+    BOOL nseCompat = NO;
+    if (nsePresent) {
+        NSData *head = [[NSFileHandle fileHandleForReadingAtPath:nse] readDataOfLength:65536];
+        nseCompat = head && [head rangeOfData:[@"ZaloPVCompat.dylib" dataUsingEncoding:NSUTF8StringEncoding] options:0 range:NSMakeRange(0, head.length)].location != NSNotFound;
+    }
+    PVLog(@"push: entitlements aps=%@ groups=%lu keychain=%lu bgAudio=%d bgVoip=%d nse=%d nseCompat=%d",
+          [aps isKindOfClass:NSString.class] ? aps : @"none",
+          (unsigned long)([groups isKindOfClass:NSArray.class] ? groups.count : 0),
+          (unsigned long)([chains isKindOfClass:NSArray.class] ? chains.count : 0),
+          [modes containsObject:@"audio"], [modes containsObject:@"voip"], nsePresent, nseCompat);
+}
+
+/// Native and our own banners for the same chat must not pile up: a native
+/// notification with real text wins; an empty or generic one ("stub") goes.
+static BOOL PVIsStub(UNNotificationContent *c) {
+    NSString *body = c.body ?: @"";
+    if (!c.title.length && !body.length) return YES;
+    NSString *b = body.lowercaseString;
+    return body.length < 48 && ([b containsString:@"tin nhắn mới"] || [b containsString:@"new message"] || [b containsString:@"bạn có"]);
+}
+static BOOL PVSameChat(UNNotification *n, NSString *thread) {
+    if (!thread.length) return NO;
+    UNNotificationContent *c = n.request.content;
+    if ([c.threadIdentifier isEqualToString:thread] || [c.threadIdentifier hasSuffix:thread]) return YES;
+    return [c.userInfo.description containsString:thread];
+}
++ (void)collapseFor:(NSString *)thread {
+    if (!thread.length) return;
+    UNUserNotificationCenter *nc = UNUserNotificationCenter.currentNotificationCenter;
+    [nc getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *list) {
+        NSMutableArray *stubs = [NSMutableArray array], *ours = [NSMutableArray array];
+        BOOL nativeWithText = NO;
+        for (UNNotification *n in list) {
+            if (!PVSameChat(n, thread)) continue;
+            NSString *ident = n.request.identifier ?: @"";
+            if ([ident hasPrefix:@"pv.msg."]) { [ours addObject:ident]; continue; }
+            if ([ident hasPrefix:@"pv"]) continue;
+            if (PVIsStub(n.request.content)) [stubs addObject:ident];
+            else nativeWithText = YES;
+        }
+        NSMutableArray *drop = [stubs mutableCopy];
+        if (nativeWithText) [drop addObjectsFromArray:ours];   // Zalo's own text is the one to keep
+        if (drop.count) {
+            [nc removeDeliveredNotificationsWithIdentifiers:drop];
+            PVLog(@"notify: collapsed %lu stub(s), %lu duplicate(s)", (unsigned long)stubs.count, (unsigned long)(nativeWithText ? ours.count : 0));
+        }
+    }];
 }
 
 + (void)notePushToken:(BOOL)ok error:(NSError *)error {
@@ -238,6 +310,8 @@ static void PVWrappedWillPresent(id self, SEL _cmd, UNUserNotificationCenter *ce
     NSString *ident = ((UNNotificationRequest *)request).identifier ?: @"";
     if (!ident.length || [ident hasPrefix:@"pv."] || [ident hasPrefix:@"pvbook."]) return;
     PVLog(@"push: native request");
+    NSString *thread = ((UNNotificationRequest *)request).content.threadIdentifier;
+    if (thread.length) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [PVAutoReply collapseFor:thread]; });
 }
 
 /// Modeled on Facebook PV's test notification: verifies local permission,
@@ -429,6 +503,7 @@ static void PVWrappedWillPresent(id self, SEL _cmd, UNUserNotificationCenter *ce
         [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:r withCompletionHandler:^(NSError *e) {
             if (e) PVLog(@"notify: error %ld", (long)e.code);
             else PVLog(@"notify: scheduled");
+            if (!e) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [PVAutoReply collapseFor:thread]; });
         }];
     });
 }
