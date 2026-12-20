@@ -130,6 +130,17 @@ static NSArray<NSURL *> *PVLocalCopies(NSArray<NSURL *> *urls) {
 }
 %end
 
+%hook AppDelegate
+- (void)application:(UIApplication *)app didRegisterForRemoteNotificationsWithDeviceToken:(NSData *)token {
+    [PVAutoReply notePushToken:YES error:nil];
+    %orig;
+}
+- (void)application:(UIApplication *)app didFailToRegisterForRemoteNotificationsWithError:(NSError *)error {
+    [PVAutoReply notePushToken:NO error:error];
+    %orig;
+}
+%end
+
 %hook InsertDataChatProcessor
 - (void)preInsertChatWithIncomingChatData:(id)data chatEntity:(id)chat receiveMessage:(id)receive {
     [PVAntiRecall.shared noteIncoming:chat];
@@ -342,6 +353,27 @@ static void PVAttachTabPress(UIView *v) {
 %end
 
 // Zalo Video (kênh Video): nút tải trên từng video toàn màn hình.
+
+// Zalo Video's own player (ZCHPlayerZAPlayerImpl) tells us when a video is
+// ready / shows its first frame; that is when its URL can be read.
+%hook _TtC8ZChannel21ZCHPlayerZAPlayerImpl
+- (void)onPlayerPreparedToPlayWithNotification:(NSNotification *)n {
+    %orig;
+    [PVMedia.shared noteZChannelImpl:self object:n from:@"prepared"];
+}
+- (void)onPlayerDidRenderFirstFrameWithNotification:(NSNotification *)n {
+    %orig;
+    [PVMedia.shared noteZChannelImpl:self object:n from:@"first-frame"];
+}
+%end
+
+%hook _TtCC8ZChannel21ZCHPlayerZAPlayerImpl19PrecacheV3Mechanism
+- (void)onPreloadStart:(id)a url:(id)url {
+    %orig;
+    [PVMedia.shared noteZChannelPrecache:url];
+}
+%end
+
 %hook _TtC8ZChannel13ZCHPlayerCell
 - (void)layoutSubviews {
     %orig;

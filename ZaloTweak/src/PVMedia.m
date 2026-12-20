@@ -8,6 +8,7 @@
 // version. See the LICENSE file at the root of this repository.
 
 #import "PVMedia.h"
+#include <malloc/malloc.h>
 #import "PVBookUI.h"
 #import "PVLog.h"
 #import <Photos/Photos.h>
@@ -70,6 +71,7 @@ static CGPoint PVDownloadSpot(UIView *host) {
     NSSet<Class> *_adClasses;
     NSMutableArray<NSDictionary *> *_videos;
     BOOL _block, _save, _anon, _original, _safari;
+    NSURL *_zchURL; NSDate *_zchAt;   // what Zalo Video is playing now
 }
 
 + (UIViewController *)videosController { return [NSClassFromString(@"PVVideosController") new]; }
@@ -424,12 +426,118 @@ static NSURL *PVURLFromPlayerLayers(CALayer *layer, int depth) {
     return nil;
 }
 
+
+#pragma mark - Zalo Video (ZChannel)
+
+// Zalo Video plays through its own Swift player, not AVPlayer, so its URL never
+// passes our AVFoundation hooks. When the player reports "ready"/"first frame",
+// look through the objects it hands us for the media URL.
+static uintptr_t *gClassPtrs; static unsigned gClassCount;
+static int PVCmpPtr(const void *a, const void *b) { uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b; return x < y ? -1 : x > y; }
+static BOOL PVIsObjCObject(void *p) {
+    if (!p || ((uintptr_t)p & 7) || (intptr_t)p < 0 || malloc_size(p) < 16) return NO;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class *list = objc_copyClassList(&gClassCount);
+        gClassPtrs = malloc(sizeof(uintptr_t) * (gClassCount + 1));
+        for (unsigned i = 0; i < gClassCount; i++) gClassPtrs[i] = (uintptr_t)(__bridge void *)list[i];
+        free(list);
+        qsort(gClassPtrs, gClassCount, sizeof(uintptr_t), PVCmpPtr);
+    });
+    uintptr_t c = (uintptr_t)(__bridge void *)object_getClass((__bridge id)p);
+    return c && bsearch(&c, gClassPtrs, gClassCount, sizeof(uintptr_t), PVCmpPtr) != NULL;
+}
+static NSURL *PVHTTP(id v) {
+    NSURL *u = nil;
+    if ([v isKindOfClass:NSURL.class]) u = v;
+    else if ([v isKindOfClass:NSString.class] && [(NSString *)v hasPrefix:@"http"]) u = [NSURL URLWithString:v];
+    if (![u.scheme hasPrefix:@"http"]) return nil;
+    NSString *ext = u.pathExtension.lowercaseString;
+    if ([@[ @"jpg", @"jpeg", @"png", @"webp", @"gif", @"json", @"js", @"css", @"html" ] containsObject:ext]) return nil;
+    return u;
+}
+static NSURL *PVScanForURL(id o, int depth, NSMutableSet *seen) {
+    if (!o || depth > 3) return nil;
+    NSValue *key = [NSValue valueWithPointer:(__bridge void *)o];
+    if ([seen containsObject:key]) return nil;
+    [seen addObject:key];
+    NSURL *u = PVHTTP(o); if (u) return u;
+    if ([o isKindOfClass:NSString.class] || [o isKindOfClass:NSNumber.class] || [o isKindOfClass:NSData.class] ||
+        [o isKindOfClass:UIView.class] || [o isKindOfClass:UIViewController.class] || [o isKindOfClass:UIImage.class] || [o isKindOfClass:CALayer.class]) return nil;
+    if ([o isKindOfClass:NSNotification.class]) {
+        NSNotification *n = o;
+        return PVScanForURL(n.object, depth + 1, seen) ?: PVScanForURL(n.userInfo, depth + 1, seen);
+    }
+    if ([o isKindOfClass:NSArray.class] || [o isKindOfClass:NSSet.class]) {
+        int i = 0;
+        for (id x in o) { if (i++ > 12) break; u = PVScanForURL(x, depth + 1, seen); if (u) return u; }
+        return nil;
+    }
+    if ([o isKindOfClass:NSDictionary.class]) {
+        int i = 0;
+        for (id k in o) { if (i++ > 40) break; u = PVScanForURL([(NSDictionary *)o objectForKey:k], depth + 1, seen); if (u) return u; }
+        return nil;
+    }
+    if ([o isKindOfClass:AVPlayer.class]) o = ((AVPlayer *)o).currentItem;
+    if ([o isKindOfClass:AVPlayerItem.class]) o = ((AVPlayerItem *)o).asset;
+    if ([o isKindOfClass:AVURLAsset.class]) return PVHTTP(((AVURLAsset *)o).URL);
+    for (NSString *k in @[ @"contentURL", @"url", @"URL", @"assetURL", @"currentURL", @"playURL", @"playingURL", @"mediaURL", @"sourceURL", @"dataSource", @"source", @"currentItem", @"playerItem", @"item", @"asset" ]) {
+        SEL s = NSSelectorFromString(k);
+        if (![o respondsToSelector:s]) continue;
+        Method mt = class_getInstanceMethod(object_getClass(o), s);
+        char rt[8] = {0}; if (mt) method_getReturnType(mt, rt, sizeof rt);
+        if (rt[0] != '@') continue;
+        id v = ((id (*)(id, SEL))objc_msgSend)(o, s);
+        u = PVScanForURL(v, depth + 1, seen); if (u) return u;
+    }
+    for (Class c = object_getClass(o); c && c != NSObject.class; c = class_getSuperclass(c)) {
+        const char *cn = class_getName(c);
+        if (!strncmp(cn, "NS", 2) || !strncmp(cn, "UI", 2) || !strncmp(cn, "CA", 2) || !strncmp(cn, "_NS", 3)) break;
+        unsigned n = 0; Ivar *iv = class_copyIvarList(c, &n);
+        for (unsigned i = 0; i < n && !u; i++) {
+            const char *t = ivar_getTypeEncoding(iv[i]);
+            void *p = NULL;
+            if (t && t[0] == '@') p = (__bridge void *)object_getIvar(o, iv[i]);
+            else if (!t || !t[0]) {   // Swift stored property: a class reference keeps the object pointer in its first word
+                p = *(void **)((uint8_t *)(__bridge void *)o + ivar_getOffset(iv[i]));
+                if (!PVIsObjCObject(p)) p = NULL;
+            }
+            if (p) u = PVScanForURL((__bridge id)p, depth + 1, seen);
+        }
+        free(iv);
+        if (u) return u;
+    }
+    return nil;
+}
+
+- (void)noteZChannelImpl:(id)impl object:(id)obj from:(NSString *)where {
+    static NSMutableSet *logged; if (!logged) logged = [NSMutableSet set];
+    NSString *cls = obj ? NSStringFromClass([obj class]) : @"-";
+    NSURL *u = nil;
+    @try {
+        NSMutableSet *seen = [NSMutableSet set];
+        u = PVScanForURL(obj, 0, seen) ?: PVScanForURL(impl, 0, seen);
+    } @catch (NSException *e) { PVLog(@"zch: scan error %@", e.reason); }
+    NSString *tag = [NSString stringWithFormat:@"%@|%@|%d", where, cls, u != nil];
+    if (![logged containsObject:tag]) { [logged addObject:tag]; PVLog(@"zch: %@ object=%@ url=%@", where, cls, u ? [NSString stringWithFormat:@"%@://%@%@", u.scheme, u.host, u.path] : @"(none)"); }
+    if (!u) return;
+    @synchronized (self) { _zchURL = u; _zchAt = NSDate.date; }
+    [self noteVideoURL:u];
+}
+
+- (void)noteZChannelPrecache:(id)url {
+    static int n;
+    NSURL *u = PVHTTP(url);
+    if (u && n++ < 3) PVLog(@"zch: precache %@://%@%@", u.scheme, u.host, u.path);
+}
+
 - (void)cellDownloadTapped:(UIButton *)b {
     UIView *cell = b.superview;
     while (cell && ![cell isKindOfClass:UICollectionViewCell.class] && ![cell isKindOfClass:UITableViewCell.class]) cell = cell.superview;
     id item = PVFindItemIn(cell ?: b.superview, 0);
     NSURL *u = [item isKindOfClass:NSURL.class] ? item : (item ? PVBestURL(PVURLsOfItem(item)) : nil);
     if (!u) u = PVURLFromPlayerLayers((cell ?: b.superview).layer, 0);
+    if (!u) @synchronized (self) { if (_zchURL && [_zchAt timeIntervalSinceNow] > -900) u = _zchURL; }
     PVLog(@"download: Zalo Video cell item=%@ url=%@", item ? NSStringFromClass([item class]) : @"-", u);
     if (!u) {
         NSDictionary *recent = self.recentVideos.firstObject;

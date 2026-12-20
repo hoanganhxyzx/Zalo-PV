@@ -17,7 +17,7 @@
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
 
-NSString *PVVersion(void) { return @"2.6"; }
+NSString *PVVersion(void) { return @"2.7"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -487,7 +487,8 @@ static UIViewController *PVTopController(void) {
         c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (ip.row == 6) {
         c.textLabel.text = @"Thông báo khi chạy nền";
-        c.detailTextLabel.text = @"Hiện tin nhắn mới khi Zalo ở nền (không cần mở app)";
+        c.detailTextLabel.text = [@"Hiện tin mới khi Zalo ở nền. " stringByAppendingString:PVAutoReply.pushSummary];
+        c.detailTextLabel.numberOfLines = 0;
         icon = @"bell.badge.fill";
         UISwitch *sw = [UISwitch new]; sw.onTintColor = PVOrange();
         sw.on = [d boolForKey:PVNotifyKeyBackground];

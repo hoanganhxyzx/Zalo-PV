@@ -85,6 +85,8 @@ static NSString *PVFold(NSString *s) {
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserver:self selector:@selector(enteredBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [nc addObserver:self selector:@selector(becameActive) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [PVAutoReply readSigning];
+    [PVAutoReply checkPermission];
     [nc addObserver:self selector:@selector(interrupted:) name:AVAudioSessionInterruptionNotification object:nil];
 }
 
@@ -101,6 +103,52 @@ static NSString *PVFold(NSString *s) {
         [self->_log insertObject:[NSString stringWithFormat:@"%@  %@", [NSDateFormatter localizedStringFromDate:[NSDate date] dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle], line] atIndex:0];
         if (self->_log.count > 50) [self->_log removeLastObject];
     });
+}
+
+
+#pragma mark - Push diagnostics
+
+static NSString *gApsEnv;          // aps-environment of the signing profile, nil if none
+static BOOL gHasProfile;
+static NSString *gAuth = @"?";
+static NSString *gToken = @"chưa đăng ký";
+
++ (void)readSigning {
+    NSString *path = [NSBundle.mainBundle pathForResource:@"embedded" ofType:@"mobileprovision"];
+    NSData *d = path ? [NSData dataWithContentsOfFile:path] : nil;
+    gHasProfile = d != nil;
+    if (!d) return;
+    NSData *open = [@"<?xml" dataUsingEncoding:NSUTF8StringEncoding], *close = [@"</plist>" dataUsingEncoding:NSUTF8StringEncoding];
+    NSRange a = [d rangeOfData:open options:0 range:NSMakeRange(0, d.length)];
+    NSRange b = a.location == NSNotFound ? a : [d rangeOfData:close options:0 range:NSMakeRange(a.location, d.length - a.location)];
+    if (a.location == NSNotFound || b.location == NSNotFound) return;
+    NSDictionary *p = [NSPropertyListSerialization propertyListWithData:[d subdataWithRange:NSMakeRange(a.location, NSMaxRange(b) - a.location)] options:0 format:NULL error:nil];
+    id env = p[@"Entitlements"][@"aps-environment"];
+    gApsEnv = [env isKindOfClass:NSString.class] ? env : @"không có";
+}
+
++ (void)notePushToken:(BOOL)ok error:(NSError *)error {
+    gToken = ok ? @"đã đăng ký" : [NSString stringWithFormat:@"lỗi: %@", error.localizedDescription ?: @"?"];
+    PVLog(@"push: token %@", gToken);
+}
+
++ (NSString *)pushSummary {
+    NSString *sign = !gHasProfile ? @"không có hồ sơ ký (TrollStore?)" :
+        [gApsEnv isEqualToString:@"production"] ? @"chứng chỉ có thông báo đẩy" :
+        [gApsEnv isEqualToString:@"development"] ? @"chứng chỉ development (không nhận đẩy của Zalo)" : @"chứng chỉ không có thông báo đẩy";
+    return [NSString stringWithFormat:@"Quyền thông báo: %@ · %@ · token %@", gAuth, sign, gToken];
+}
+
++ (void)checkPermission {
+    [UNUserNotificationCenter.currentNotificationCenter getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *s) {
+        switch (s.authorizationStatus) {
+            case UNAuthorizationStatusAuthorized: gAuth = @"bật"; break;
+            case UNAuthorizationStatusDenied: gAuth = @"TẮT"; break;
+            case UNAuthorizationStatusNotDetermined: gAuth = @"chưa hỏi"; break;
+            default: gAuth = @"tạm thời"; break;
+        }
+        PVLog(@"push: permission=%@ alert=%ld lock=%ld aps=%@ profile=%d", gAuth, (long)s.alertSetting, (long)s.lockScreenSetting, gApsEnv ?: @"-", gHasProfile);
+    }];
 }
 
 #pragma mark - Staying awake in the background
@@ -132,6 +180,7 @@ static NSString *PVFold(NSString *s) {
 - (BOOL)keepsSocket { return self.keepAlive; }
 - (void)becameActive {
     [self stopSilence];
+    [PVAutoReply checkPermission];
     // Our banners are only a stand-in while Zalo was away; clear them once it is open.
     UNUserNotificationCenter *nc = UNUserNotificationCenter.currentNotificationCenter;
     [nc getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *list) {

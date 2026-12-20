@@ -27,6 +27,9 @@ extern NSString *const PVReplyKeyAlways;   // BOOL, reply even while Zalo is ope
 /// Text the rules would send for a message (for the in-app tester).
 - (NSString *)replyForText:(NSString *)text;
 - (void)note:(NSString *)line;
+/// One line on whether this install can get Zalo's push notifications (shown in the menu).
++ (NSString *)pushSummary;
++ (void)notePushToken:(BOOL)ok error:(NSError *)error;
 @property (nonatomic, readonly) NSArray<NSString *> *recentLog;
 /// Sends a text into a thread through Zalo's own send path.
 - (BOOL)sendText:(NSString *)text toThread:(NSString *)thread group:(BOOL)group;

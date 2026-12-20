@@ -46,4 +46,7 @@ extern NSString *const PVStoryKeyAnon;   // BOOL, default YES: view Stories with
 - (void)attachDownloadButtonToCell:(UIView *)cell;
 - (void)notePlayer:(id)player item:(id)item;
 - (void)notePlayback:(id)player;
+/// Zalo Video (ZChannel) player events: find the URL of what is playing now.
+- (void)noteZChannelImpl:(id)impl object:(id)obj from:(NSString *)where;
+- (void)noteZChannelPrecache:(id)url;
 @end
