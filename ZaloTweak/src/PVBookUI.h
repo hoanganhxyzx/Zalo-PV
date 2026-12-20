@@ -14,6 +14,8 @@
 + (void)toast:(NSString *)text;
 /// Orange "Zalo PV Business" card on top of Zalo's settings screen.
 + (void)addSettingsCardTo:(UIViewController *)vc;
+/// Orange "Zalo PV" button pinned on the Cá nhân tab.
++ (void)addQuickButtonTo:(UIViewController *)vc;
 @end
 
 UIColor *PVBizOrange(void);

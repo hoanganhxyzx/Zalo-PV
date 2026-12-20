@@ -16,6 +16,8 @@ extern NSString *const PVStoryKeyAnon;   // BOOL, default YES: view Stories with
 - (BOOL)isAdView:(UIView *)v;
 /// A video Zalo is about to play.
 - (void)noteVideoURL:(NSURL *)url;
+/// A ZVideoItem Zalo's own player is about to play.
+- (void)noteVideoItem:(id)item;
 /// {url, at} of videos played lately, newest first.
 - (NSArray<NSDictionary *> *)recentVideos;
 - (void)saveVideo:(NSURL *)url;

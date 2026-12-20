@@ -834,6 +834,34 @@ static char kCardKey;
 }
 + (void)openFromCard { [PVCallUI openList]; }
 
+static char kQuickKey;
++ (void)addQuickButtonTo:(UIViewController *)vc {
+    UIView *host = vc.viewIfLoaded;
+    if (!host.window) return;
+    UIButton *b = objc_getAssociatedObject(vc, &kQuickKey);
+    if (!b) {
+        b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.backgroundColor = PVBizOrange();
+        b.layer.cornerRadius = 24;
+        b.layer.shadowColor = UIColor.blackColor.CGColor; b.layer.shadowOpacity = 0.25; b.layer.shadowRadius = 6; b.layer.shadowOffset = CGSizeMake(0, 3);
+        b.tintColor = UIColor.whiteColor;
+        [b setImage:[UIImage systemImageNamed:@"briefcase.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightBold]] forState:UIControlStateNormal];
+        [b setTitle:@"  Zalo PV" forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightBold];
+        [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        b.contentEdgeInsets = UIEdgeInsetsMake(0, 18, 0, 20);
+        b.accessibilityLabel = @"Mở cài đặt Zalo PV";
+        [b addTarget:PVBookUI.class action:@selector(openFromCard) forControlEvents:UIControlEventTouchUpInside];
+        objc_setAssociatedObject(vc, &kQuickKey, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (b.superview != host) [host addSubview:b];
+    [b sizeToFit];
+    CGFloat w = MAX(b.bounds.size.width, 150), h = 48;
+    UIEdgeInsets s = host.safeAreaInsets;
+    b.frame = CGRectMake(host.bounds.size.width - s.right - w - 16, host.bounds.size.height - s.bottom - h - 16, w, h);
+    if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
+}
+
 + (void)toast:(NSString *)text {
     UIViewController *top = PVBizTop();
     UIView *host = top.view.window ?: top.view;

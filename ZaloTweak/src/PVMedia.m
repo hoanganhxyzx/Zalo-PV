@@ -76,6 +76,21 @@ NSString *const PVStoryKeyAnon = @"pvstory.anon";
     }
 }
 
+- (void)noteVideoItem:(id)item {
+    id urls = nil;
+    @try { urls = [item valueForKey:@"mediaURLs"]; } @catch (NSException *e) {}
+    if (![urls isKindOfClass:NSArray.class]) return;
+    for (id u in [(NSArray *)urls reverseObjectEnumerator]) {
+        id v = u;
+        if (![v isKindOfClass:NSURL.class] && ![v isKindOfClass:NSString.class])
+            for (NSString *k in @[ @"url", @"URL", @"mediaURL", @"urlString", @"link" ]) {
+                @try { id x = [u valueForKey:k]; if (x) { v = x; break; } } @catch (NSException *e) {}
+            }
+        NSURL *url = [v isKindOfClass:NSURL.class] ? v : ([v isKindOfClass:NSString.class] ? ([v hasPrefix:@"/"] ? [NSURL fileURLWithPath:v] : [NSURL URLWithString:v]) : nil);
+        if (url) [self noteVideoURL:url];
+    }
+}
+
 - (NSArray *)recentVideos { @synchronized (self) { return [_videos copy]; } }
 
 - (void)saveVideo:(NSURL *)url {
@@ -176,6 +191,7 @@ static char kDLKey;
 
 @implementation PVMedia (Viewer)
 - (void)attachDownloadButtonTo:(UIViewController *)viewer {
+    if (!viewer.viewIfLoaded.window) return;
     PVDownloadButton *b = objc_getAssociatedObject(viewer, &kDLKey);
     if (!b) {
         b = [PVDownloadButton buttonWithType:UIButtonTypeCustom];
@@ -202,6 +218,18 @@ static char kDLKey;
     UIView *page = PVCurrentPage(viewer);
     NSDictionary *media = PVMediaOf(page);
     PVLog(@"download: viewer=%@ page=%@ media=%@", NSStringFromClass(viewer.class), NSStringFromClass(page.class), media);
+    // Nhật ký video viewer: Zalo's own downloader.
+    if ([viewer respondsToSelector:NSSelectorFromString(@"saveVideo")]) {
+        ((void (*)(id, SEL))objc_msgSend)(viewer, NSSelectorFromString(@"saveVideo"));
+        [PVBookUI toast:@"Đang tải video vào Ảnh…"];
+        return;
+    }
+    if (!media) {
+        id urls = PVKVm(viewer, @"playerView.player.contentVideo");
+        if (urls) [self noteVideoItem:urls];
+        NSURL *u = PVURLFrom(PVKVm(viewer, @"fullView.videoURL")) ?: PVURLFrom(PVKVm(viewer, @"_containerView.videoURL"));
+        if (u) media = @{ @"video": u };
+    }
     // A Story: Zalo's own save keeps the best copy (Zalo PV turns it on for everyone).
     if ([page respondsToSelector:NSSelectorFromString(@"saveStoryToCameraRoll")] && !media[@"video"]) {
         ((void (*)(id, SEL))objc_msgSend)(page, NSSelectorFromString(@"saveStoryToCameraRoll"));

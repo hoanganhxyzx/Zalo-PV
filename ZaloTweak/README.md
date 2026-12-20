@@ -1,7 +1,7 @@
 # Zalo PV Business (dylib tiêm vào IPA Zalo gốc)
 
 Tiêm vào IPA Zalo gốc đã giải mã (261202.1). Tên hiển thị "Zalo PV Biz", mã gói `com.iosvn.zalopv`, biểu tượng Z kèm cặp hồ sơ.
-Mở menu: thẻ cam "Zalo PV Business" đầu màn Cài đặt của Zalo (`SettingUI40TableViewController`), giữ lâu thanh tab (`UITabBar`), chạm 2 lần bằng 3 ngón, hoặc nút tròn cam trong khung chat.
+Mở menu: nút cam "Zalo PV" ở tab Cá nhân (`ZSTabMeViewController`), giữ lâu thanh tab (`ZaloTabBarViewController.tabBar`), thẻ cam "Zalo PV Business" đầu màn Cài đặt của Zalo (`SettingUI40TableViewController`), giữ lâu thanh tab (`UITabBar`), chạm 2 lần bằng 3 ngón, hoặc nút tròn cam trong khung chat.
 
 ## Bán hàng
 - **Sổ khách** (`PVBook`, `PVBookUI`): khách gồm tên, SĐT, nhãn, ghi chú, đơn hàng (số tiền, trạng thái), lịch hẹn có thông báo nhắc.
@@ -25,8 +25,9 @@ Mở menu: thẻ cam "Zalo PV Business" đầu màn Cài đặt của Zalo (`Set
 - Ẩn các view quảng cáo/khuyến mãi (banner, quảng cáo Nhật ký `ZInstantFeedAdsView`, quảng cáo kênh Video `ZCH*Ads*`…)
   khi chúng gắn vào cửa sổ, layout hoặc bị hiện lại. Bật/tắt trong menu (mặc định bật).
 - Bật nút Lưu sẵn có của Zalo cho Story và ảnh/video Nhật ký của người khác (`-[UXStoryMediaObject isAllowDownloadCurrentStory]`, `-[UXSocialMediaViewControllerContext isAllowSave]`).
-- Nút tròn ⬇︎ trên mọi trình xem toàn màn hình (`UXMediaViewerViewController`): Story dùng `-[UXStoryMediaPage saveStoryToCameraRoll]`; Nhật ký/chat lấy `localHDPlaybackURL` / `localPlaybackURL` / `MP4PlaybackURL` (`ZLVideoPlaybackItem`) hoặc ảnh `localFullImageURL` / `imageURL` của trang đang xem.
+- Nút tròn ⬇︎ trên mọi trình xem toàn màn hình (`ZAbstractMediaViewerController`, gồm `UXMediaViewerViewController` và `SocialVideoViewfullViewController`). Video Nhật ký gọi `-[SocialVideoViewfullViewController saveVideo]` của Zalo; Story dùng `-[UXStoryMediaPage saveStoryToCameraRoll]`; Nhật ký/chat lấy `localHDPlaybackURL` / `localPlaybackURL` / `MP4PlaybackURL` (`ZLVideoPlaybackItem`) hoặc ảnh `localFullImageURL` / `imageURL` của trang đang xem.
 - Xem Story ẩn danh: `-[StorySeenManager didSeenStory:ofUser:fromSrc:]` trả NO, `-[RetryRequestManager sendRequestIncreaseStoryView:ofUser:fromSrc:]` không gửi.
+- Ghi lại video trình phát riêng của Zalo nhận (`-[ZMoviePlayerController setContentVideo:]`, `ZVideoItem.mediaURLs`).
 - Ghi lại URL video Zalo vừa phát (`AVPlayerItem initWithAsset:…` / `initWithURL:`), tải về và lưu vào Ảnh. Không tải được video HLS (.m3u8).
 
 ## Ghi âm cuộc gọi

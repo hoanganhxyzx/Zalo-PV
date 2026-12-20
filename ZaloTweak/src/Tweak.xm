@@ -173,7 +173,7 @@ static NSString *const kPVParserEntity = @"pv.parserEntity";
 %end
 
 // Nút tải trên trình xem toàn màn hình (Story, Nhật ký, chat).
-%hook UXMediaViewerViewController
+%hook ZAbstractMediaViewerController
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     if (PVMedia.shared.allowSave) [PVMedia.shared attachDownloadButtonTo:(UIViewController *)self];
@@ -217,16 +217,51 @@ static NSString *const kPVParserEntity = @"pv.parserEntity";
 }
 @end
 
-%hook UITabBar
-- (void)didMoveToWindow {
-    %orig;
-    static char kPress;
-    if (!self.window || objc_getAssociatedObject(self, &kPress)) return;
+static char kPVPress;
+static void PVAttachTabPress(UIView *v) {
+    if (!v || objc_getAssociatedObject(v, &kPVPress)) return;
     UILongPressGestureRecognizer *g = [[UILongPressGestureRecognizer alloc] initWithTarget:PVTabPress.class action:@selector(pressed:)];
     g.minimumPressDuration = 0.6;
     g.cancelsTouchesInView = NO;
-    [self addGestureRecognizer:g];
-    objc_setAssociatedObject(self, &kPress, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [v addGestureRecognizer:g];
+    objc_setAssociatedObject(v, &kPVPress, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+%hook UITabBar
+- (void)didMoveToWindow {
+    %orig;
+    if (self.window) PVAttachTabPress(self);
+}
+%end
+
+// Zalo's own player (ZMoviePlayerController) is handed a ZVideoItem.
+%hook ZMoviePlayerController
+- (void)setContentVideo:(id)item {
+    %orig;
+    [PVMedia.shared noteVideoItem:item];
+}
+%end
+
+// Nút Zalo PV ở tab Cá nhân (như dòng Facebook PV trong Menu) và giữ lâu thanh tab.
+%hook ZSTabMeViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    [PVBookUI addQuickButtonTo:(UIViewController *)self];
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    [PVBookUI addQuickButtonTo:(UIViewController *)self];
+}
+%end
+
+%hook ZaloTabBarViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    UIView *bar = nil;
+    @try { bar = [(NSObject *)self valueForKey:@"tabBar"]; } @catch (NSException *e) {}
+    if ([bar isKindOfClass:UIView.class]) PVAttachTabPress(bar);
+    for (UIView *v in ((UIViewController *)self).view.subviews)
+        if ([NSStringFromClass(v.class) rangeOfString:@"tab" options:NSCaseInsensitiveSearch].location != NSNotFound) PVAttachTabPress(v);
 }
 %end
 
