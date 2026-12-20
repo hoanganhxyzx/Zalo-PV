@@ -38,9 +38,20 @@ for state in grant revoke; do
   marker="$dir/Documents/album-status"
   for i in {1..85}; do test ! -s "$marker" || break; sleep 1; done
   if [[ -f "$dir/Documents/listen.png" ]]; then cp "$dir/Documents/listen.png" "build/listen.png"; fi
+  tail -15 build/stderr || true
   cat "$dir/Documents/step" || true; echo
   if [[ ! -s "$marker" ]]; then
-    tail -30 build/stderr || true
+    tail -40 build/stderr || true
+    python3 - <<'PY'
+from pathlib import Path
+import json
+for report in sorted((Path.home()/'Library/Logs/DiagnosticReports').glob('AlbumCheck*.ips'))[-2:]:
+    obj=json.loads(report.read_text().split('\n',1)[1])
+    print(obj.get('exception'),obj.get('termination'))
+    for thread in obj.get('threads',[]):
+        if thread.get('triggered'):
+            print([frame.get('symbol') for frame in thread.get('frames',[])[:12]])
+PY
     xcrun simctl spawn "$device" log show --style compact --last 120s --predicate 'process == "AlbumCheck"' | tail -18 || true
   fi
   if ! grep -q '^PASS' "$marker"; then tail -25 build/stderr || true; fi

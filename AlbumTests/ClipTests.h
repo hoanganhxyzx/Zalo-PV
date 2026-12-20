@@ -10,11 +10,17 @@ static void (^albumEvent)(BOOL);
 void PVPresentDetached(UIViewController *vc, UIView *source) { presented = vc; }
 UIColor *PVBizOrange(void) { return UIColor.systemOrangeColor; }
 void PVLog(NSString *fmt, ...) {
+    if ([fmt hasPrefix:@"clip: "]) NSLog(@"event %@",fmt);
     if (![fmt isEqual:@"album: %@"]) return;
     va_list args; va_start(args,fmt);
     NSString *message = va_arg(args,NSString *);
     va_end(args);
-    dispatch_async(dispatch_get_main_queue(),^{ if (albumEvent) albumEvent([message isEqual:@"saved"]); });
+    dispatch_async(dispatch_get_main_queue(),^{
+        // Finishing a test releases the global callback. Keep it alive until return.
+        void (^callback)(BOOL) = [albumEvent copy];
+        NSLog(@"fixture saved=%d callback=%d",[message isEqual:@"saved"],callback != nil);
+        if (callback) callback([message isEqual:@"saved"]);
+    });
 }
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wincomplete-implementation"
@@ -59,6 +65,7 @@ static void selectPreview(PVPreview *preview, NSUInteger tries, void (^finish)(B
             for (UIView *entry in ((UIStackView *)stack).arrangedSubviews)
                 if ([entry isKindOfClass:UIButton.class]) confirm = (UIButton *)entry;
     if (confirm.enabled && [confirm.currentTitle isEqual:@"Lưu clip này vào Ảnh"] && confirm.window && CGRectGetHeight(confirm.bounds) > 0) {
+        NSLog(@"fixture confirming visible movie");
         [confirm sendActionsForControlEvents:UIControlEventTouchUpInside];
         return;
     }
@@ -147,9 +154,9 @@ static void exerciseClip(UIView *root, NSURL *src, BOOL denied, void (^finish)(B
                 }];
             });
         } else {
-            albumEvent = nil;
             if (root.window.rootViewController.presentedViewController) { finish(NO,@"preview still on screen"); return; }
             finish(YES,@"direct + playlist + merge + TS fallback + ambiguous + log filter + AVKit confirmation and dismissal");
+            albumEvent = nil;
         }
     };
     tap();
