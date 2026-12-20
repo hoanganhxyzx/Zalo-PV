@@ -696,6 +696,11 @@ static void PVIntroduceOnce(void) {
     });
 }
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+static int PVIgnoringTouches(void) { return UIApplication.sharedApplication.isIgnoringInteractionEvents ? 1 : 0; }
+#pragma clang diagnostic pop
+
 %ctor {
     PVLog(@"ZaloPV %@ loaded", PVVersion()); PVLog(@"ZaloPV loaded in %@ %@", NSBundle.mainBundle.bundleIdentifier, [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
     [PVRecorder.shared start];
@@ -711,7 +716,24 @@ static void PVIntroduceOnce(void) {
             UIViewController *top = UIApplication.sharedApplication.keyWindow.rootViewController;
             while (top.presentedViewController) top = top.presentedViewController;
             if ([top isKindOfClass:UINavigationController.class]) top = ((UINavigationController *)top).topViewController;
-            PVLog(@"app: active again, top=%@", top ? NSStringFromClass(top.class) : @"-");
+            // What sits in front of the user: class names and counts only.
+            NSMutableArray *front = [NSMutableArray array];
+            NSUInteger visible = 0;
+            UIWindow *key = nil;
+            for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
+                if (![sc isKindOfClass:UIWindowScene.class]) continue;
+                for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+                    if (w.isKeyWindow) key = w;
+                    if (w.hidden || w.alpha < 0.01) continue;
+                    visible++;
+                    UIView *last = w.subviews.lastObject;
+                    if (last && last != w.rootViewController.viewIfLoaded && CGRectContainsRect(last.frame, w.bounds) && last.userInteractionEnabled && !last.hidden)
+                        [front addObject:NSStringFromClass(last.class)];
+                }
+            }
+            PVLog(@"app: active again, top=%@ windows=%lu key=%@ cover=%@ ignoring=%d", top ? NSStringFromClass(top.class) : @"-",
+                  (unsigned long)visible, key ? NSStringFromClass(key.class) : @"-", front.count ? [front componentsJoinedByString:@","] : @"-",
+                  PVIgnoringTouches());
             PVUnfreezeIfNeeded();
         });
     }];

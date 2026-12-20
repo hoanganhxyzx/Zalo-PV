@@ -48,7 +48,18 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
         }
         else if ([body hasPrefix:@"push: permission="]) event = [body hasPrefix:@"push: permission=bật "] ? @"push: allowed" : @"push: check settings";
         else if ([body hasPrefix:@"push: token "]) event = [body containsString:@"đã đăng ký"] ? @"push: registered" : @"push: registration error";
+        else if ([body hasPrefix:@"app: active again, top="]) {
+            // Class names and counts only, in this exact shape.
+            static NSRegularExpression *ui;
+            static dispatch_once_t once;
+            dispatch_once(&once, ^{ ui = [NSRegularExpression regularExpressionWithPattern:
+                @"^app: active again, top=[A-Za-z0-9_.-]{1,60} windows=[0-9]{1,2} key=[A-Za-z0-9_.-]{1,60} cover=[A-Za-z0-9_.,-]{1,200} ignoring=[01]$" options:0 error:nil]; });
+            event = body.length < 400 && [ui firstMatchInString:body options:0 range:NSMakeRange(0, body.length)]
+                ? [@"ui: " stringByAppendingString:[body substringFromIndex:19]] : @"app: active";
+        }
         else if ([body hasPrefix:@"app: active"]) event = @"app: active";
+        else if ([@[@"share: presented", @"share: left app", @"share: finished", @"share: back", @"share: closed by Zalỏ",
+                     @"share: already gone", @"share: gave up", @"share: busy"] containsObject:body]) event = body;
         // Compat layer (Zalo's extensions): only these exact shapes, counts and flags.
         else if (PVCompatLineOK(body)) event = body;
         else if ([body hasPrefix:@"zch: "]) event = [body containsString:@"(none)"] ? @"video: no source" : @"video: event";

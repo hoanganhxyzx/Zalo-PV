@@ -2,6 +2,7 @@
 #import "PVShare.h"
 #import "PVBookUI.h"
 #import <objc/runtime.h>
+#import "PVLog.h"
 
 static char PVExportKey;
 @interface PVExportSession : NSObject <UIAdaptivePresentationControllerDelegate, UIDocumentPickerDelegate>
@@ -27,12 +28,13 @@ static char PVExportKey;
     if (message.length) [PVBookUI toast:message];
 }
 - (void)left:(NSNotification *)note {
-    if (self.sheet && !self.picker) self.leftApp = YES;
+    if (self.sheet && !self.picker && !self.leftApp) { self.leftApp = YES; PVLog(@"share: left app"); }
 #if TARGET_OS_SIMULATOR
     NSLog(@"PVShare background %@",note.name);
 #endif
 }
 - (void)active:(NSNotification *)note {
+    if (self.leftApp) PVLog(@"share: back");
     if (self.leftApp || self.finished) [self settle:24];
 }
 - (void)settle:(NSInteger)tries {
@@ -46,7 +48,7 @@ static char PVExportKey;
         UIViewController *host = self.host;
         UIViewController *sheet = self.sheet;
         UIViewController *presenter = sheet.presentingViewController ?: host;
-        if (!sheet || presenter.presentedViewController != sheet) { [self releaseSession]; return; }
+        if (!sheet || presenter.presentedViewController != sheet) { PVLog(@"share: already gone"); [self releaseSession]; return; }
         BOOL active = self.scene ? self.scene.activationState == UISceneActivationStateForegroundActive :
             UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
 #if TARGET_OS_SIMULATOR
@@ -55,16 +57,19 @@ static char PVExportKey;
 #endif
         if (!active || sheet.isBeingDismissed || sheet.isBeingPresented || (sheet.transitionCoordinator && tries > 0)) {
             if (tries > 0) [self settle:tries-1];
+            else PVLog(@"share: gave up");
             return;
         }
         // UIKit can give the activity sheet its own child controller. Dismissing
         // from the exact presenter closes the entire owned sheet in one step.
-        if (presenter.presentedViewController != sheet || [presenter isBeingDismissed]) return;
+        if (presenter.presentedViewController != sheet || [presenter isBeingDismissed]) { PVLog(@"share: busy"); return; }
         self.closing = YES;
+        PVLog(@"share: closed by Zalỏ");
         [presenter dismissViewControllerAnimated:NO completion:^{ [self releaseSession]; }];
     });
 }
 - (void)complete {
+    if (!self.finished) PVLog(@"share: finished");
     self.finished = YES;
     [self settle:24];
 }
@@ -133,6 +138,7 @@ static char PVExportKey;
     [center addObserver:self selector:@selector(active:) name:UIApplicationDidBecomeActiveNotification object:nil];
     [host presentViewController:sheet animated:!UIAccessibilityIsReduceMotionEnabled() completion:^{
         if (!sheet.presentationController.delegate) sheet.presentationController.delegate = self;
+        PVLog(@"share: presented");
 #if TARGET_OS_SIMULATOR
         NSLog(@"PVShare presented attached=%d",host.presentedViewController == sheet);
 #endif
