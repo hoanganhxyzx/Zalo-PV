@@ -19,6 +19,7 @@ jobs:
             build/macosx/include
           key: pv-local-macos-7.1.6-1
       - run: bash AlbumTests/media.sh macosx
+      - run: bash AlbumTests/sim.sh
   iphone:
     runs-on: macos-15
     timeout-minutes: 15

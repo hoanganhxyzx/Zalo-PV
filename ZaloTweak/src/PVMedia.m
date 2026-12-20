@@ -293,15 +293,6 @@ static NSString *PVAttr(NSString *line, NSString *name) {
     NSRange r = [m rangeAtIndex:2].location != NSNotFound ? [m rangeAtIndex:2] : [m rangeAtIndex:3];
     return [line substringWithRange:r];
 }
-static NSData *PVAESDecrypt(NSData *d, NSData *key, NSData *iv) {
-    NSMutableData *out = [NSMutableData dataWithLength:d.length + kCCBlockSizeAES128];
-    size_t moved = 0;
-    CCCryptorStatus st = CCCrypt(kCCDecrypt, kCCAlgorithmAES, kCCOptionPKCS7Padding, key.bytes, key.length, iv.bytes, d.bytes, d.length, out.mutableBytes, out.length, &moved);
-    if (st != kCCSuccess) return nil;
-    out.length = moved;
-    return out;
-}
-
 @implementation PVMedia (HLS)
 - (void)saveHLS:(NSURL *)url from:(UIButton *)button {
     PVDownloadStarted(button);
