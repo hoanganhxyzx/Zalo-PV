@@ -10,7 +10,7 @@ static char PVExportKey;
 @property(nonatomic,weak) UIViewController *sheet;
 @property(nonatomic,weak) UIWindowScene *scene;
 @property(nonatomic,strong) NSURL *url;
-@property(nonatomic) BOOL picker, leftApp, finished, closing;
+@property(nonatomic) BOOL picker, leftApp, finished, closing, waiting;
 @end
 
 @implementation PVExportSession
@@ -28,37 +28,48 @@ static char PVExportKey;
 }
 - (void)left:(NSNotification *)note {
     if (self.sheet && !self.picker) self.leftApp = YES;
+#if TARGET_OS_SIMULATOR
+    NSLog(@"PVShare background %@",note.name);
+#endif
 }
 - (void)active:(NSNotification *)note {
-    if (self.leftApp || self.finished) [self settle:12];
+    if (self.leftApp || self.finished) [self settle:24];
 }
 - (void)settle:(NSInteger)tries {
-    if (![self current] || self.closing) return;
-    UIViewController *sheet = self.sheet;
-    UIViewController *host = self.host;
-    if (!sheet || !sheet.presentingViewController || host.presentedViewController != sheet) {
-        [self releaseSession]; return;
-    }
-    if (self.scene.activationState != UISceneActivationStateForegroundActive) return;
-    // Give the system its own dismissal first. Never dismiss the parent or an
-    // unrelated controller, or remove UIKit transition views/windows.
-    if (sheet.isBeingDismissed || sheet.isBeingPresented || sheet.transitionCoordinator ||
-        sheet.presentedViewController || tries == 12) {
-        if (tries > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-            [self settle:tries-1];
-        });
-        return;
-    }
+    if (![self current] || self.closing || self.waiting) return;
     if (!self.finished && !self.leftApp) return;
-    self.closing = YES;
-    [sheet dismissViewControllerAnimated:NO completion:^{ [self releaseSession]; }];
+    // Wait a run-loop turn for activation and UIKit's own completion.
+    self.waiting = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        self.waiting = NO;
+        if (![self current] || self.closing) return;
+        UIViewController *host = self.host;
+        UIViewController *sheet = self.sheet;
+        UIViewController *presenter = sheet.presentingViewController ?: host;
+        if (!sheet || presenter.presentedViewController != sheet) { [self releaseSession]; return; }
+        BOOL active = self.scene ? self.scene.activationState == UISceneActivationStateForegroundActive :
+            UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+#if TARGET_OS_SIMULATOR
+        if (tries == 24 || !tries) NSLog(@"PVShare return active=%d finished=%d nested=%d transition=%d",active,self.finished,
+            sheet.presentedViewController != nil,sheet.transitionCoordinator != nil);
+#endif
+        if (!active || sheet.isBeingDismissed || sheet.isBeingPresented || (sheet.transitionCoordinator && tries > 0)) {
+            if (tries > 0) [self settle:tries-1];
+            return;
+        }
+        // UIKit can give the activity sheet its own child controller. Dismissing
+        // from the exact presenter closes the entire owned sheet in one step.
+        if (presenter.presentedViewController != sheet || [presenter isBeingDismissed]) return;
+        self.closing = YES;
+        [presenter dismissViewControllerAnimated:NO completion:^{ [self releaseSession]; }];
+    });
 }
 - (void)complete {
     self.finished = YES;
-    [self settle:12];
+    [self settle:24];
 }
 - (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
-    if (presentationController.presentedViewController == self.sheet) [self releaseSession];
+    if (presentationController.presentedViewController == self.sheet) [self complete];
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { [self complete]; }
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
@@ -115,13 +126,17 @@ static char PVExportKey;
     if (self.scene) {
         [center addObserver:self selector:@selector(left:) name:UISceneDidEnterBackgroundNotification object:self.scene];
         [center addObserver:self selector:@selector(active:) name:UISceneDidActivateNotification object:self.scene];
-    } else {
-        [center addObserver:self selector:@selector(left:) name:UIApplicationDidEnterBackgroundNotification object:nil];
-        [center addObserver:self selector:@selector(active:) name:UIApplicationDidBecomeActiveNotification object:nil];
     }
-    [host presentViewController:sheet animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
-    if (!sheet.presentationController.delegate) sheet.presentationController.delegate = self;
-    if (host.presentedViewController != sheet) [self releaseSession];
+    // A legacy UIApplicationDelegate can have a windowScene but receive
+    // only application lifecycle notifications. Coalesce both channels.
+    [center addObserver:self selector:@selector(left:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [center addObserver:self selector:@selector(active:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [host presentViewController:sheet animated:!UIAccessibilityIsReduceMotionEnabled() completion:^{
+        if (!sheet.presentationController.delegate) sheet.presentationController.delegate = self;
+#if TARGET_OS_SIMULATOR
+        NSLog(@"PVShare presented attached=%d",host.presentedViewController == sheet);
+#endif
+    }];
 }
 @end
 
