@@ -39,6 +39,32 @@ struct Reply: Identifiable, Codable, Equatable {
     var id = UUID()
     var title: String
     var text: String
+    var keywords:String? = nil
+    static var starter:[Reply] { [
+        Reply(title:"Giá sản phẩm",text:"Chào {tên}, bạn gửi giúp mình ảnh hoặc mã sản phẩm để mình kiểm tra giá nhé.",keywords:"giá, bao nhiêu tiền, bao nhiêu, nhiêu tiền, bn tiền, giá bn"),
+        Reply(title:"Phí vận chuyển",text:"Bạn cho mình xin phường hoặc xã và tỉnh thành nhận hàng để mình kiểm tra phí giao nhé.",keywords:"phí ship, phí giao, tiền ship, vận chuyển, ship, giao hàng"),
+        Reply(title:"Tồn kho",text:"Bạn cho mình xin mẫu, màu và số lượng cần mua để mình kiểm tra hàng nhé.",keywords:"còn hàng, còn màu, còn size, còn không, hết hàng, có sẵn"),
+        Reply(title:"Tra đơn",text:"Bạn gửi giúp mình mã đơn để mình kiểm tra tình trạng giao hàng nhé.",keywords:"tra đơn, đơn tới đâu, mã vận đơn, chưa nhận được, bao giờ giao, khi nào giao"),
+        Reply(title:"Đổi trả",text:"Mình đã nhận được yêu cầu của bạn. Bạn gửi giúp mình mã đơn và tình trạng sản phẩm để mình kiểm tra nhé.",keywords:"đổi trả, đổi hàng, trả hàng, hoàn tiền, bị lỗi, bảo hành"),
+        Reply(title:"Chào hỏi",text:"Chào {tên}, bạn đang quan tâm sản phẩm nào để mình tư vấn ạ?",keywords:"xin chào, alo, hello, shop ơi, tư vấn")
+    ] }
+    private static func normalize(_ value:String) -> String {
+        let raw = value.folding(options:[.diacriticInsensitive,.caseInsensitive,.widthInsensitive],locale:Locale(identifier:"vi_VN"))
+            .lowercased().replacingOccurrences(of:"đ",with:"d")
+        return raw.split(whereSeparator:{!$0.isLetter && !$0.isNumber}).joined(separator:" ")
+    }
+    static func suggestions(_ text:String, in list:[Reply]) -> [Reply] {
+        let message = " " + normalize(String(text.prefix(4096))) + " "
+        var ranked:[(Int,Int,Reply)] = []
+        for (i,reply) in list.enumerated() {
+            guard let keys = reply.keywords else {continue}
+            let phrases = keys.components(separatedBy:CharacterSet(charactersIn:",;\n")).map(normalize)
+            let matches = phrases.filter { !$0.isEmpty && message.contains(" "+$0+" ") }
+            if let score = matches.map({$0.count}).max() { ranked.append((score,i,reply)) }
+        }
+        ranked.sort { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 > $1.0 }
+        return ranked.map { $0.2 }
+    }
     func render(for c: Client?) -> String { text.replacingOccurrences(of:"{tên}",with:c?.name ?? "anh/chị") }
 }
 extension String {
@@ -64,7 +90,7 @@ struct Book: Codable, Equatable {
     var customers: [Client] = []
     var messages: [Message] = []
     var orders: [Order] = []
-    var replies = [
+    var replies = Reply.starter + [
         Reply(title:"Chào khách",text:"Chào {tên}, mình có thể hỗ trợ gì cho bạn hôm nay?"),
         Reply(title:"Xác nhận đơn",text:"Cảm ơn {tên} đã đặt hàng. Bạn kiểm tra giúp mình thông tin nhận hàng nhé."),
         Reply(title:"Chăm sóc sau bán",text:"Chào {tên}, bạn đã nhận được hàng chưa? Nếu cần hỗ trợ, bạn nhắn mình nhé.")

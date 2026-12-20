@@ -190,6 +190,14 @@ struct Workspace:View {
                 }.buttonStyle(.borderedProminent).controlSize(.large).disabled(inbox.busy || s.readOnly)
             } header:{ Text("Nội dung vừa chia sẻ") }
               footer:{ Text("Chỉ lưu khi bạn xác nhận. Kho tin giữ những bản bạn đã lưu trước khi bị thu hồi.") }
+            Section("Trả lời khách") {
+                if !inbox.busy, inbox.file == nil, let reply = Reply.suggestions(inbox.draft.text,in:s.book.replies).first {
+                    AnswerCard(reply:reply)
+                }
+                NavigationLink { QuickReply(text:inbox.file == nil ? inbox.draft.text : "") } label:{
+                    Label("Tự soạn trả lời",systemImage:"text.bubble.fill")
+                }
+            }
             Section("Sổ khách trên iPhone") {
                 NavigationLink { Replies(client:nil) } label: { Label("Mẫu trả lời",systemImage:"text.bubble") }
                 Button { s.route = .backup } label: { Label("Sao lưu và bàn giao",systemImage:"lock.doc") }

@@ -5,7 +5,7 @@ for share in (True,False):
     name = 'PVShare' if share else 'PVBlocker'
     base = Path('build/PlugIns')/(name+'.appex')
     base.mkdir(parents=True, exist_ok=True)
-    extension = dict(NSExtensionPointIdentifier='com.apple.share-services' if share else 'com.apple.Safari.content-blocker',
+    extension = dict(NSExtensionPointIdentifier='com.apple.ui-services' if share else 'com.apple.Safari.content-blocker',
                      NSExtensionPrincipalClass='PVShareController' if share else 'PVBlocker')
     if share:
         rules = {'NSExtensionActivationSupportsText':True}

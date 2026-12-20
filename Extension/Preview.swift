@@ -18,6 +18,18 @@ import WebKit
                         _ = try await WKContentRuleListStore.default().compileContentRuleList(forIdentifier:"PV",encodedContentRuleList:rules)
                         for _ in 0..<100 where inbox.busy { try await Task.sleep(nanoseconds:50000000) }
                         guard inbox.draft.text.contains("màu xanh") else { fatalError("Share text failed") }
+                        guard Reply.suggestions(inbox.draft.text,in:store.book.replies).first?.title == "Tồn kho" else { fatalError("Personal draft failed") }
+                        let asset = Bundle.main.url(forResource:"PVMark",withExtension:"png")!
+                        let media = Incoming()
+                        let photo = NSExtensionItem()
+                        photo.attachments = [NSItemProvider(contentsOf:asset)!]
+                        media.read([photo])
+                        for _ in 0..<100 where media.busy { try await Task.sleep(nanoseconds:50000000) }
+                        guard let saved = media.file, media.draft.image != nil,
+                              try Data(contentsOf:saved.file) == Data(contentsOf:asset)
+                        else { fatalError("Share image failed") }
+                        media.clear()
+                        precondition(!FileManager.default.fileExists(atPath:saved.file.path))
                         try Data("PASS".utf8).write(to:FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("verified"))
                     } catch { fatalError(error.localizedDescription) }
                 }

@@ -107,6 +107,9 @@ struct Replies: View {
                         Button("Sửa"){s.route = .reply(r)}
                     }
                     Text(r.render(for:client)).font(.subheadline)
+                    if let keys = r.keywords, !keys.clean.isEmpty {
+                        Text(keys).font(.caption).foregroundStyle(.secondary)
+                    }
                     Button(copied == r.id ? "Đã sao chép" : "Sao chép lời nhắn") {
                         UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier:r.render(for:client)]], options:[.localOnly:true,.expirationDate:Date().addingTimeInterval(180)])
                         copied = r.id
@@ -128,6 +131,9 @@ struct ReplyForm: View {
         Form {
             Section { TextField("Tên mẫu",text:$reply.title); TextField("Nội dung",text:$reply.text,axis:.vertical).lineLimit(4...12) }
             footer: {Text("Viết {tên} ở vị trí muốn chèn tên khách.")}
+            Section {
+                TextField("Ví dụ giá, bao nhiêu, báo giá",text:Binding(get:{reply.keywords ?? ""},set:{reply.keywords = $0}),axis:.vertical)
+            } header:{Text("Từ khóa gợi ý")} footer:{Text("Ngăn cách các cụm bằng dấu phẩy. Bỏ trống để chỉ dùng thủ công.")}
             if s.book.replies.contains(where:{$0.id == reply.id}) {Button("Xóa mẫu",role:.destructive) {confirm = true}}
         }.navigationTitle("Soạn mẫu").toolbar {FormBar(enabled:!reply.title.clean.isEmpty && !reply.text.clean.isEmpty) {
             if s.update({ b in b.replies.removeAll{$0.id == reply.id}; b.replies.insert(reply,at:0) }) {dismiss()}
@@ -143,6 +149,7 @@ struct ToolsView: View {
     var body: some View {
         List {
             Section("Công cụ") {
+                NavigationLink { QuickReply() } label:{ Label("Tự soạn trả lời",systemImage:"text.bubble.fill") }
                 NavigationLink { MediaView() } label:{ Label("Gửi tệp gốc",systemImage:"paperplane.fill") }
                 NavigationLink { Replies() } label:{Label("Mẫu trả lời",systemImage:"text.bubble")}
                 Button {s.route = .backup} label:{ Label("Sao lưu và bàn giao",systemImage:"lock.doc") }
