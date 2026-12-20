@@ -23,9 +23,7 @@
 #import "PVBookUI.h"
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
-extern "C" {
 #import "PVLog.h"
-}
 #import <AVFoundation/AVFoundation.h>
 
 static NSString *PVNameFromUpdate(CXCallUpdate *u) {
