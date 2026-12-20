@@ -48,9 +48,10 @@ jobs:
           path: build/theos
       - name: Build app component
         run: |
-          make -C ZaloTweak -j3 THEOS="$PWD/build/theos" FINALPACKAGE=1
+          make -C ZaloTweak -j3 THEOS="$PWD/build/theos" FINALPACKAGE=1 TARGET_CODESIGN=/usr/bin/codesign TARGET_CODESIGN_FLAGS="--force --sign - --timestamp=none"
           cp ZaloTweak/.theos/obj/ZaloPV.dylib build/
           cd build
+          codesign --verify --strict ZaloPV.dylib
           lipo -verify_arch arm64 ZaloPV.dylib
           otool -L ZaloPV.dylib
           shasum -a 256 ZaloPV.dylib > component.sha256
