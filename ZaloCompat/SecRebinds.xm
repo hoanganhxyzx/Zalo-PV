@@ -71,7 +71,7 @@ static void primeKeychainRebindPref() {
 // The probe item is deliberately AfterFirstUnlock: SecItemAdd defaults to
 // WhenUnlocked, and push delivery routinely happens with the device locked,
 // where such an item is unreadable. ".afu" keeps an older item out of the way.
-static NSString *const kProbeAccount = @"com.iosvn.facebookpv.accessGroupProbe.afu";
+static NSString *const kProbeAccount = @"com.iosvn.zalopv.accessGroupProbe.afu";
 
 // Ask the keychain where an item with no explicit access group lands: ground
 // truth, whatever the entitlements say. Calls the ORIGINAL SecItem* functions,

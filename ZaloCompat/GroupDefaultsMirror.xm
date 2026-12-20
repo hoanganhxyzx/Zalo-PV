@@ -24,6 +24,7 @@
 
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
+#import <CommonCrypto/CommonDigest.h>
 #import <objc/runtime.h>
 
 #import "Header.h"
@@ -32,7 +33,8 @@
 - (NSString *)_identifier;
 @end
 
-static NSString *const kMirrorService = @"com.iosvn.facebookpv.groupmirror";
+// Zalỏ's own name, so a Facebook PV signed by the same team never shares these items.
+static NSString *const kMirrorService = @"com.iosvn.zalopv.groupmirror";
 static NSString *const kMirrorPrefix  = @"fkey:";
 
 // A preference is a preference, not a payload. Anything past this is a cache or
@@ -46,7 +48,7 @@ static dispatch_queue_t fbpMirrorQueue(void) {
 	static dispatch_queue_t queue;
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{
-		queue = dispatch_queue_create("com.iosvn.facebookpv.groupmirror",
+		queue = dispatch_queue_create("com.iosvn.zalopv.groupmirror",
 		                              DISPATCH_QUEUE_SERIAL);
 	});
 	return queue;
@@ -85,14 +87,19 @@ static NSMutableDictionary<NSString *, NSString *> *fbpMirrorQuery(NSString *acc
 /// same defaults constantly, and a keychain round trip for an unchanged value
 /// is pure cost.
 static BOOL fbpMirrorChanged(NSString *account, NSData *value) {
-	static NSMutableDictionary<NSString *, NSNumber *> *seen;
+	static NSMutableDictionary<NSString *, NSData *> *seen;
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{ seen = [NSMutableDictionary dictionary]; });
 
-	NSNumber *hash = @(value ? value.hash : 0);
+	// SHA-256 of the whole value, not NSData.hash (which looks at a few bytes).
+	uint8_t digest[CC_SHA256_DIGEST_LENGTH] = {0};
+	if (value) CC_SHA256(value.bytes, (CC_LONG)value.length, digest);
+	NSMutableData *mark = [NSMutableData dataWithBytes:digest length:sizeof digest];
+	uint8_t present = value != nil;
+	[mark appendBytes:&present length:1];
 	@synchronized (seen) {
-		if ([seen[account] isEqualToNumber:hash]) return NO;
-		seen[account] = hash;
+		if ([seen[account] isEqualToData:mark]) return NO;
+		seen[account] = mark;
 	}
 	return YES;
 }

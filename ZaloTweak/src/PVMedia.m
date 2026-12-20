@@ -783,10 +783,16 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
 - (void)savePhoto:(NSURL *)url { [self savePhoto:url from:nil]; }
 
 - (void)savePhoto:(NSURL *)url from:(UIButton *)button {
+    NSString *scheme = url.scheme.lowercaseString;
+    if (!url || !(url.isFileURL || [scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) {
+        PVLog(@"album: photo failed (unusable address)");
+        PVDownloadFinished(button, NO, @"Không tải được ảnh này");
+        return;
+    }
     PVDownloadStarted(button);
     void (^save)(NSData *) = ^(NSData *data) {
-        UIImage *img = data ? [UIImage imageWithData:data] : nil;
-        if (!img) { PVDownloadFinished(button, NO, @"Không tải được ảnh này"); return; }
+        UIImage *img = data.length ? [UIImage imageWithData:data] : nil;
+        if (!img) { PVLog(@"album: photo failed (not an image, %lu bytes)", (unsigned long)data.length); PVDownloadFinished(button, NO, @"Không tải được ảnh này"); return; }
         if (![NSBundle.mainBundle.infoDictionary[@"NSPhotoLibraryAddUsageDescription"] length]) {
             PVDownloadFinished(button,NO,@"Bản cài thiếu mô tả quyền thêm ảnh."); return;
         }
@@ -799,6 +805,8 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
                 PHAssetCreationRequest *r = [PHAssetCreationRequest creationRequestForAsset];
                 [r addResourceWithType:PHAssetResourceTypePhoto data:data options:nil];
             } completionHandler:^(BOOL ok, NSError *e) {
+                if (ok) PVLog(@"album: saved");
+                else PVLog(@"album: photo failed (%@ %ld)", e.domain, (long)e.code);
                 PVDownloadFinished(button, ok, ok ? @"Đã lưu ảnh vào Ảnh" : @"Không lưu được ảnh");
             }];
         }];
@@ -807,7 +815,16 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{ save([NSData dataWithContentsOfURL:url]); });
         return;
     }
-    [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) { save(d); }] resume];
+    [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        NSInteger status = [r isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)r).statusCode : 200;
+        NSString *mime = r.MIMEType.lowercaseString ?: @"";
+        if (e || status < 200 || status >= 300 || (mime.length && ![mime hasPrefix:@"image/"] && ![mime isEqualToString:@"application/octet-stream"])) {
+            PVLog(@"album: photo failed (http %ld, %@)", (long)status, e ? [NSString stringWithFormat:@"%@ %ld", e.domain, (long)e.code] : mime);
+            PVDownloadFinished(button, NO, @"Không tải được ảnh này");
+            return;
+        }
+        save(d);
+    }] resume];
 }
 @end
 
