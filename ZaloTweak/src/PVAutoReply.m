@@ -171,16 +171,34 @@ extern CFTypeRef SecTaskCopyValueForEntitlement(PVSecTaskRef task, CFStringRef e
 /// Native and our own banners for the same chat must not pile up: a native
 /// notification with real text wins; an empty or generic one ("stub") goes.
 static BOOL PVIsStub(UNNotificationContent *c) {
-    NSString *body = c.body ?: @"";
+    NSString *body = [c.body ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!c.title.length && !body.length) return YES;
-    NSString *b = body.lowercaseString;
-    return body.length < 48 && ([b containsString:@"tin nhắn mới"] || [b containsString:@"new message"] || [b containsString:@"bạn có"]);
+    // Only Zalo's generic placeholders, matched whole: a real short message
+    // such as "Bạn có rảnh không?" must never be taken for one.
+    static NSRegularExpression *generic;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        generic = [NSRegularExpression regularExpressionWithPattern:
+            @"^(bạn có (\\d+ )?tin nhắn mới|bạn nhận được (\\d+ )?tin nhắn mới|tin nhắn mới|you have (\\d+ )?new messages?|new message)[.!…]?$"
+            options:NSRegularExpressionCaseInsensitive error:nil];
+    });
+    return [generic firstMatchInString:body options:0 range:NSMakeRange(0, body.length)] != nil;
 }
+static BOOL PVHasExactString(id v, NSString *s, int depth) {
+    if (depth > 3 || !v) return NO;
+    if ([v isKindOfClass:NSString.class]) return [v isEqualToString:s];
+    if ([v isKindOfClass:NSNumber.class]) return [[v stringValue] isEqualToString:s];
+    if ([v isKindOfClass:NSDictionary.class]) { for (id x in [v allValues]) if (PVHasExactString(x, s, depth + 1)) return YES; }
+    if ([v isKindOfClass:NSArray.class]) { for (id x in v) if (PVHasExactString(x, s, depth + 1)) return YES; }
+    return NO;
+}
+// Same chat only on an exact id: the thread identifier, or a payload value
+// equal to the thread id (never a substring of another chat's id).
 static BOOL PVSameChat(UNNotification *n, NSString *thread) {
-    if (!thread.length) return NO;
+    if (thread.length < 4) return NO;
     UNNotificationContent *c = n.request.content;
-    if ([c.threadIdentifier isEqualToString:thread] || [c.threadIdentifier hasSuffix:thread]) return YES;
-    return [c.userInfo.description containsString:thread];
+    if ([c.threadIdentifier isEqualToString:thread]) return YES;
+    return PVHasExactString(c.userInfo, thread, 0);
 }
 + (void)collapseFor:(NSString *)thread {
     if (!thread.length) return;

@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import <Foundation/Foundation.h>
 
+static BOOL PVCompatLineOK(NSString *body) {
+    static NSRegularExpression *re;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        re = [NSRegularExpression regularExpressionWithPattern:
+            @"^\\[[a-z]{2,40}\\] (loaded: original-entitlements=[01] appgroup=(yes|NONE) keychain=(yes|\\?) container=[01] suite=[01]"
+            @"|push in: title=[0-9]{1,4} body=[0-9]{1,5} keys=[0-9]{1,3}"
+            @"|push out after [0-9]{1,3}\\.[0-9]s: (EMPTY -> keeping Apple's text|empty \\(silent push\\)|decrypted / rewritten by Zalo|unchanged)"
+            @"|push: Zalo's extension ran out of time)$" options:0 error:nil];
+    });
+    return body.length < 160 && [re firstMatchInString:body options:0 range:NSMakeRange(0, body.length)] != nil;
+}
+
 // The exported snapshot is an allowlist, never an excerpt of the live log.
 static NSString *PVPublicDiagnostics(NSString *raw) {
     NSMutableString *safe = [NSMutableString string];
@@ -35,10 +48,8 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
         else if ([body hasPrefix:@"push: permission="]) event = [body hasPrefix:@"push: permission=bật "] ? @"push: allowed" : @"push: check settings";
         else if ([body hasPrefix:@"push: token "]) event = [body containsString:@"đã đăng ký"] ? @"push: registered" : @"push: registration error";
         else if ([body hasPrefix:@"app: active"]) event = @"app: active";
-        // Compat layer (Zalo's extensions): counts and flags only, never text.
-        else if ([body hasPrefix:@"["] && body.length < 220 &&
-                 ([body containsString:@"] loaded: "] || [body containsString:@"] push in: "] ||
-                  [body containsString:@"] push out "] || [body containsString:@"] push: "])) event = body;
+        // Compat layer (Zalo's extensions): only these exact shapes, counts and flags.
+        else if (PVCompatLineOK(body)) event = body;
         else if ([body hasPrefix:@"zch: "]) event = [body containsString:@"(none)"] ? @"video: no source" : @"video: event";
         if (event.length) [safe appendFormat:@"%@ %@\n",[line substringToIndex:25],event];
     }];
