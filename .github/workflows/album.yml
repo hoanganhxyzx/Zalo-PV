@@ -52,7 +52,7 @@ jobs:
           cp ZaloTweak/.theos/obj/ZaloPV.dylib build/
           cd build
           codesign --verify --strict ZaloPV.dylib
-          lipo -verify_arch arm64 ZaloPV.dylib
+          lipo ZaloPV.dylib -verify_arch arm64
           otool -L ZaloPV.dylib
           shasum -a 256 ZaloPV.dylib > component.sha256
       - name: Upload to existing QA draft
