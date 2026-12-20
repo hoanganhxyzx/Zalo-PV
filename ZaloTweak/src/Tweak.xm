@@ -91,6 +91,24 @@ static NSArray<NSURL *> *PVLocalCopies(NSArray<NSURL *> *urls) {
     return out;
 }
 
+// The real cause seen on device: with a re-signed Zalo, tapping "Mở" in the
+// file picker does nothing, because "open in place" needs VNG's iCloud
+// entitlements. Ask the picker for a copy instead (iOS hands Zalo a file in
+// its own sandbox), which works with any signature.
+%hook UIDocumentPickerViewController
+- (instancetype)initWithDocumentTypes:(NSArray *)types inMode:(UIDocumentPickerMode)mode {
+    if (mode == UIDocumentPickerModeOpen) { PVLog(@"file: picker open -> import"); mode = UIDocumentPickerModeImport; }
+    return %orig(types, mode);
+}
+- (instancetype)initForOpeningContentTypes:(NSArray *)types {
+    PVLog(@"file: picker opening -> copy");
+    return [self initForOpeningContentTypes:types asCopy:YES];
+}
+- (instancetype)initForOpeningContentTypes:(NSArray *)types asCopy:(BOOL)copy {
+    return %orig(types, YES);
+}
+%end
+
 %hook ZaloTableViewController
 - (void)didPickDocumentAtURLs:(NSArray *)urls {
     if (![urls isKindOfClass:NSArray.class] || !urls.count) { %orig; return; }
