@@ -1,0 +1,25 @@
+# Zalo PV 1.0
+
+Sổ khách độc lập cho iPhone chạy iOS 16 trở lên. Dùng chung với Zalo cá nhân và OA Manager. Ứng dụng không liên kết với nhà cung cấp Zalo, không yêu cầu tài khoản Zalo và không tự đọc cuộc trò chuyện, thiết bị khác hoặc thông báo.
+
+## Bắt đầu
+
+1. Ký lại tệp IPA bằng chứng chỉ dùng cho iPhone của bạn và cài đặt. Giữ cùng mã ứng dụng khi nâng cấp. Xuất bản sao trước khi đổi máy, gỡ hoặc cài lại.
+2. Trong Zalo hoặc OA, sao chép nội dung bạn được phép lưu. Trong **Kho tin** chọn **+**, chọn khách hoặc thêm khách mới. Chọn **Cá nhân** hoặc **Zalo OA**. Dán nội dung, nhập tệp TXT UTF-8 tối đa 1 MB hoặc chọn một ảnh. Ảnh được thu nhỏ tối đa 1600 px.
+3. Chọn **Lưu**. Mỗi bản ghi thuộc hồ sơ một khách. Nếu khách thu hồi hoặc nhân viên xóa tin gốc, bản bạn đã lưu vẫn ở trên máy. Mở **•••** trên bản ghi, đánh dấu **Thu hồi** hoặc **Đã xóa** rồi dùng **Hiện lại bản đã lưu**. Đây là thao tác thủ công. Không thể lấy lại tin chưa lưu trước đó.
+4. Nếu xóa bản ghi trong sổ, vào **Kho tin → Thùng rác** rồi chọn khôi phục. Kéo thanh lọc sang ngang để thấy các mục còn lại. Xóa vĩnh viễn hoặc xóa toàn bộ hồ sơ khách sẽ bỏ dữ liệu liên quan, kể cả đơn hàng của khách đó.
+5. Vào **Khách hàng** để thêm nhãn, nhân viên phụ trách, ghi chú và lịch hẹn. Cho phép thông báo nếu muốn được nhắc. Trượt lịch hẹn sang trái để hoàn tất. Tên nhân viên là thông tin phân công trên máy, không phải tài khoản đăng nhập.
+6. Trong hồ sơ khách, mở **Mẫu trả lời** và sao chép nội dung. Mẫu có {tên} sẽ điền tên khách. Bạn tự chọn người nhận và gửi trong Zalo. Nút mở Zalo dùng ứng dụng đăng ký liên kết Zalo trên máy. Nếu có nhiều bản cài, hãy kiểm tra đúng tài khoản trước khi gửi.
+7. Tạo đơn bằng tiền đồng. Đổi trạng thái thành **Đã thu tiền** khi thanh toán. Báo cáo chỉ cộng các đơn đã thu, theo ngày tạo. Có thể lọc tháng này hoặc tất cả và tìm theo nhân viên.
+
+## Bảo vệ và bàn giao
+
+- Trong **Tiện ích**, bật **Khóa khi rời ứng dụng** để yêu cầu Face ID, Touch ID hoặc mật mã thiết bị khi quay lại.
+- Sổ lưu trong vùng dữ liệu của ứng dụng trên iPhone, giới hạn 64 MB tính cả ảnh đã mã hóa dạng văn bản. Không sao lưu tự động lên máy chủ. Chỉ lưu dữ liệu có quyền sử dụng. Xóa các bản ghi khi không cần nữa.
+- Chọn **Tiện ích → Sao lưu và bàn giao**, nhập hai lần mật khẩu từ 10 ký tự và xuất tệp .zpv vào Tệp. Gửi tệp và mật khẩu qua hai kênh riêng. Tệp chứa cả ảnh và thùng rác. Không thể khôi phục mật khẩu đã mất.
+- Máy nhận nhập mật khẩu ô đầu tiên, chọn **Nhập bản sao từ Tệp**, mở tệp bàn giao và kiểm tra số bản ghi. Nhập sẽ thay toàn bộ sổ hiện tại sau khi xác nhận. Hãy xuất sổ cũ trước khi nhập.
+- Bản sao dùng AES-GCM và khóa 256 bit dẫn xuất qua PBKDF2-HMAC-SHA256 với 600.000 vòng và salt ngẫu nhiên. Không gửi mật khẩu lên GitHub.
+
+## Phát triển
+
+Trên macOS có Xcode, chạy `bash Scripts/build.sh` để kiểm tra mô hình dữ liệu, mã hóa và tạo IPA ký ad hoc. Chạy `bash Scripts/sim.sh` để kiểm tra mở màn hình tổng quan và kho tin trên trình mô phỏng. Mẫu thử chỉ được biên dịch cho trình mô phỏng.

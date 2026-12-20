@@ -12,8 +12,13 @@ struct ProtectedFile:FileDocument {
 struct BackupView:View {
     @EnvironmentObject var s:Store
     @Environment(\.dismiss) var dismiss
-    @State var pass = "", check = "", result = ""
-    @State var busy = false, exporting = false, importing = false, confirm = false
+    @State var pass = ""
+    @State var check = ""
+    @State var result = ""
+    @State var busy = false
+    @State var exporting = false
+    @State var importing = false
+    @State var confirm = false
     @State var pending: Book?
     @State var output:ProtectedFile?
     var body:some View {

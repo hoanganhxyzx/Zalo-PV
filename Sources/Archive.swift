@@ -89,7 +89,8 @@ struct MessageForm: View {
     @EnvironmentObject var s:Store
     @Environment(\.dismiss) var dismiss
     @State var client:UUID?
-    @State var name = "", text = ""
+    @State var name = ""
+    @State var text = ""
     @State var channel = Channel.personal
     @State var flag = Flag.saved
     @State var date = Date()

@@ -59,7 +59,8 @@ struct OrderForm: View {
     @Environment(\.dismiss) var dismiss
     @State var order:Order
     @State var client:UUID?
-    @State var name = "", sum = ""
+    @State var name = ""
+    @State var sum = ""
     @State var channel = Channel.personal
     @State var confirm = false
     var body: some View {
