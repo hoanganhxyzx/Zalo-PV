@@ -262,10 +262,6 @@ static NSString *const kPVParserEntity = @"pv.parserEntity";
     %orig;
     if (self.window && PVMedia.shared.blockAds && [PVMedia.shared isAdView:self]) { self.hidden = YES; self.alpha = 0; }
 }
-- (void)layoutSubviews {
-    %orig;
-    if (!self.hidden && PVMedia.shared.blockAds && [PVMedia.shared isAdView:self]) { self.hidden = YES; self.alpha = 0; }
-}
 - (void)setHidden:(BOOL)hidden {
     if (!hidden && PVMedia.shared.blockAds && [PVMedia.shared isAdView:self]) hidden = YES;
     %orig(hidden);

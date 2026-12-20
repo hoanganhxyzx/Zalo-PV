@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#import "PVShare.h"
+#import "PVBookUI.h"
+#import <objc/runtime.h>
+
+static char PVExportKey;
+@interface PVExportSession : NSObject <UIAdaptivePresentationControllerDelegate, UIDocumentPickerDelegate>
+@property(nonatomic,weak) UIViewController *owner;
+@property(nonatomic,weak) UIViewController *host;
+@property(nonatomic,weak) UIViewController *sheet;
+@property(nonatomic,weak) UIWindowScene *scene;
+@property(nonatomic,strong) NSURL *url;
+@property(nonatomic) BOOL picker, leftApp, finished, closing;
+@end
+
+@implementation PVExportSession
+- (BOOL)current {
+    return self.host && objc_getAssociatedObject(self.host,&PVExportKey) == self;
+}
+- (void)releaseSession {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    if ([self current]) objc_setAssociatedObject(self.host,&PVExportKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (void)fail:(NSString *)message {
+    if (![self current]) return;
+    [self releaseSession];
+    if (message.length) [PVBookUI toast:message];
+}
+- (void)left:(NSNotification *)note {
+    if (self.sheet && !self.picker) self.leftApp = YES;
+}
+- (void)active:(NSNotification *)note {
+    if (self.leftApp || self.finished) [self settle:12];
+}
+- (void)settle:(NSInteger)tries {
+    if (![self current] || self.closing) return;
+    UIViewController *sheet = self.sheet;
+    UIViewController *host = self.host;
+    if (!sheet || !sheet.presentingViewController || host.presentedViewController != sheet) {
+        [self releaseSession]; return;
+    }
+    if (self.scene.activationState != UISceneActivationStateForegroundActive) return;
+    // Give the system its own dismissal first. Never dismiss the parent or an
+    // unrelated controller, or remove UIKit transition views/windows.
+    if (sheet.isBeingDismissed || sheet.isBeingPresented || sheet.transitionCoordinator ||
+        sheet.presentedViewController || tries == 12) {
+        if (tries > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW,100*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            [self settle:tries-1];
+        });
+        return;
+    }
+    if (!self.finished && !self.leftApp) return;
+    self.closing = YES;
+    [sheet dismissViewControllerAnimated:NO completion:^{ [self releaseSession]; }];
+}
+- (void)complete {
+    self.finished = YES;
+    [self settle:12];
+}
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+    if (presentationController.presentedViewController == self.sheet) [self releaseSession];
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { [self complete]; }
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    [self complete];
+}
+- (void)show:(NSInteger)remaining {
+    if (![self current]) return;
+    UIViewController *host = self.host;
+    UIViewController *owner = self.owner;
+    if (!owner || !owner.viewIfLoaded.window || owner.view.window.windowScene != self.scene ||
+        self.scene.activationState != UISceneActivationStateForegroundActive ||
+        (owner.navigationController && owner.navigationController.topViewController != owner)) {
+        [self releaseSession]; return;
+    }
+    UIViewController *other = host.presentedViewController;
+    if (other || host.transitionCoordinator || host.isBeingDismissed || host.isBeingPresented) {
+        if (other && ![other isKindOfClass:UIAlertController.class] && !other.isBeingDismissed) {
+            [self releaseSession]; return;
+        }
+        if (remaining <= 0) { [self fail:@"Hãy đợi màn hình đóng rồi thử lại."]; return; }
+        id<UIViewControllerTransitionCoordinator> transition = other.transitionCoordinator ?: host.transitionCoordinator;
+        if ([transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+            dispatch_async(dispatch_get_main_queue(),^{ [self show:remaining-1]; });
+        }]) return;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,50*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            [self show:remaining-1];
+        });
+        return;
+    }
+    UIViewController *sheet;
+    if (self.picker) {
+        UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[self.url] asCopy:YES];
+        picker.delegate = self;
+        sheet = picker;
+    } else {
+        UIActivityViewController *activity = [[UIActivityViewController alloc] initWithActivityItems:@[self.url] applicationActivities:nil];
+        __weak PVExportSession *weak = self;
+        activity.completionWithItemsHandler = ^(UIActivityType type, BOOL sent, NSArray *items, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(),^{
+                [weak complete];
+                if (error && !sent) [PVBookUI toast:@"Chưa gửi được tệp. Hãy thử lại hoặc lưu vào Tệp."];
+            });
+        };
+        sheet = activity;
+    }
+    self.sheet = sheet;
+    UIPopoverPresentationController *pop = sheet.popoverPresentationController;
+    if (pop) {
+        pop.sourceView = owner.view;
+        pop.sourceRect = CGRectMake(CGRectGetMidX(owner.view.bounds),CGRectGetMidY(owner.view.bounds),1,1);
+        pop.permittedArrowDirections = 0;
+    }
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    if (self.scene) {
+        [center addObserver:self selector:@selector(left:) name:UISceneDidEnterBackgroundNotification object:self.scene];
+        [center addObserver:self selector:@selector(active:) name:UISceneDidActivateNotification object:self.scene];
+    } else {
+        [center addObserver:self selector:@selector(left:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+        [center addObserver:self selector:@selector(active:) name:UIApplicationDidBecomeActiveNotification object:nil];
+    }
+    [host presentViewController:sheet animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
+    if (!sheet.presentationController.delegate) sheet.presentationController.delegate = self;
+    if (host.presentedViewController != sheet) [self releaseSession];
+}
+@end
+
+static void PVExport(UIViewController *owner, NSURL *file, NSString *text, BOOL picker) {
+    UIViewController *host = owner.navigationController ?: owner;
+    if (!owner.viewIfLoaded.window) return;
+    PVExportSession *previous = objc_getAssociatedObject(host,&PVExportKey);
+    if (previous) {
+        if (!previous.url || (previous.sheet && host.presentedViewController == previous.sheet)) return;
+        [previous releaseSession];
+    }
+    PVExportSession *session = [PVExportSession new];
+    session.owner = owner;
+    session.host = host;
+    session.scene = owner.view.window.windowScene;
+    session.picker = picker;
+    objc_setAssociatedObject(host,&PVExportKey,session,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        @autoreleasepool {
+            NSURL *url = file;
+            NSFileManager *fm = NSFileManager.defaultManager;
+            if (text.length) {
+                NSURL *folder = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"PVLogExports" isDirectory:YES];
+                [fm createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil];
+                // Some receivers read after completion. Expire only our own old snapshots.
+                for (NSURL *u in [fm contentsOfDirectoryAtURL:folder includingPropertiesForKeys:@[NSURLContentModificationDateKey] options:0 error:nil]) {
+                    NSDate *date = nil;
+                    if ([u.lastPathComponent hasPrefix:@"PV-"] && [u.pathExtension isEqual:@"txt"] &&
+                        [u getResourceValue:&date forKey:NSURLContentModificationDateKey error:nil] &&
+                        date.timeIntervalSinceNow < -86400) [fm removeItemAtURL:u error:nil];
+                }
+                url = [folder URLByAppendingPathComponent:[NSString stringWithFormat:@"PV-%@.txt",NSUUID.UUID.UUIDString]];
+                if (![[text dataUsingEncoding:NSUTF8StringEncoding] writeToURL:url
+                    options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil]) url = nil;
+            }
+            BOOL valid = url.isFileURL && [fm isReadableFileAtPath:url.path] &&
+                [[fm attributesOfItemAtPath:url.path error:nil] fileSize] > 0;
+            dispatch_async(dispatch_get_main_queue(),^{
+                if (!valid) { [session fail:@"Không đọc được tệp để chia sẻ."]; return; }
+                session.url = url;
+                [session show:30];
+            });
+        }
+    });
+}
+void PVShareFile(UIViewController *owner, NSURL *file) { PVExport(owner,file,nil,NO); }
+void PVExportLog(UIViewController *owner, NSString *filtered, BOOL saveToFiles) { PVExport(owner,nil,filtered,saveToFiles); }

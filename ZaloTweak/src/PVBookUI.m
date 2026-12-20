@@ -11,6 +11,7 @@
 #import "PVBook.h"
 #import "PVAutoReply.h"
 #import "PVCallUI.h"
+#import "PVShare.h"
 #import <objc/runtime.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -626,7 +627,7 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
 - (void)more:(UIBarButtonItem *)b {
     UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Sao lưu Sổ khách" message:@"Tệp JSON gồm khách, đơn hàng, lịch hẹn và mẫu trả lời." preferredStyle:UIAlertControllerStyleActionSheet];
     [s addAction:[UIAlertAction actionWithTitle:@"Xuất bản sao lưu" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-        PVPresentDetached([[UIActivityViewController alloc] initWithActivityItems:@[ PVBook.shared.exportFile ] applicationActivities:nil], nil);
+        PVShareFile(self,PVBook.shared.exportFile);
     }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Nhập từ tệp (gộp thêm)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeJSON, UTTypeData ]];
@@ -679,6 +680,7 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
     self = [super initWithFrame:CGRectMake(0, 0, 40, 40)];
     self.layer.cornerRadius = 20;
     PVApplyGlass(self, 20, PVBizOrange());
+    self.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:self.bounds].CGPath;
     self.layer.shadowColor = UIColor.blackColor.CGColor;
     self.layer.shadowOpacity = 0.2; self.layer.shadowRadius = 4; self.layer.shadowOffset = CGSizeMake(0, 2);
     [self setImage:[UIImage systemImageNamed:@"briefcase.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
@@ -715,7 +717,10 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
         double fy = MIN(1, MAX(0, (self.center.y - CGRectGetMinY(safe) - 28) / MAX(1, CGRectGetHeight(safe) - 56)));
         [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(CGPointMake(fx, fy)) forKey:@"pvbiz.floatpos"];
         _dragging = NO;
-        [UIView animateWithDuration:0.25 animations:^{ [self place]; }];
+        if (UIAccessibilityIsReduceMotionEnabled()) { [self place]; return; }
+        [UIView animateWithDuration:0.28 delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0
+            options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
+            animations:^{ [self place]; } completion:nil];
     }
 }
 - (void)tapped {
@@ -876,6 +881,7 @@ static char kQuickKey;
         b.frame = CGRectMake(0, 0, 34, 34);
         b.layer.cornerRadius = 17;
         PVApplyGlass(b, 17, PVBizOrange());
+        b.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:b.bounds].CGPath;
         b.layer.shadowColor = UIColor.blackColor.CGColor; b.layer.shadowOpacity = 0.18; b.layer.shadowRadius = 3; b.layer.shadowOffset = CGSizeMake(0, 1);
         b.tintColor = UIColor.whiteColor;
         [b setImage:[UIImage systemImageNamed:@"gearshape.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
@@ -885,14 +891,18 @@ static char kQuickKey;
     }
     if (b.superview != host) [host addSubview:b];
     UIEdgeInsets s = host.safeAreaInsets;
-    b.frame = CGRectMake(host.bounds.size.width - s.right - 34 - 12, host.bounds.size.height - s.bottom - 34 - 12, 34, 34);
+    CGRect target = CGRectMake(host.bounds.size.width - s.right - 46, host.bounds.size.height - s.bottom - 46,34,34);
+    if (!CGRectEqualToRect(b.frame,target)) b.frame = target;
     if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
 }
 
 + (void)toast:(NSString *)text {
+    if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(),^{ [self toast:text]; }); return; }
     UIViewController *top = PVBizTop();
     UIView *host = top.view.window ?: top.view;
     if (!host) return;
+    static __weak UIView *lastToast;
+    [lastToast removeFromSuperview];
     UILabel *l = [UILabel new];
     l.text = text; l.numberOfLines = 0; l.textAlignment = NSTextAlignmentCenter;
     l.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
@@ -904,10 +914,16 @@ static char kQuickKey;
     l.frame = box.bounds;
     [box addSubview:l];
     box.center = CGPointMake(CGRectGetMidX(host.bounds), host.bounds.size.height - host.safeAreaInsets.bottom - 120);
+    lastToast = box;
     box.alpha = 0;
+    if (!UIAccessibilityIsReduceMotionEnabled()) box.transform = CGAffineTransformMakeTranslation(0,6);
     [host addSubview:box];
-    [UIView animateWithDuration:0.2 animations:^{ box.alpha = 1; } completion:^(BOOL f) {
-        [UIView animateWithDuration:0.3 delay:2.2 options:0 animations:^{ box.alpha = 0; } completion:^(BOOL g) { [box removeFromSuperview]; }];
+    UIViewAnimationOptions opts = UIViewAnimationOptionAllowUserInteraction|UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionCurveEaseOut;
+    [UIView animateWithDuration:0.18 delay:0 options:opts animations:^{
+        box.alpha = 1; box.transform = CGAffineTransformIdentity;
+    } completion:^(BOOL f) {
+        if (f && box.superview) [UIView animateWithDuration:0.22 delay:2.2 options:opts animations:^{ box.alpha = 0; }
+            completion:^(BOOL g) { [box removeFromSuperview]; }];
     }];
 }
 @end

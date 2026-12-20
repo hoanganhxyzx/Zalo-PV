@@ -2,24 +2,65 @@
 #import "PVListen.h"
 #import <AVFoundation/AVFoundation.h>
 #import <math.h>
+#import <QuartzCore/QuartzCore.h>
 
 enum { PVBars = 112 };
 @interface PVWaveform : UIView
 @property (nonatomic,copy) NSData *peaks;
 @property (nonatomic) CGFloat fraction;
 @end
-@implementation PVWaveform
-- (void)drawRect:(CGRect)rect {
-    if (self.peaks.length != PVBars*sizeof(float)) return;
-    const float *peaks = self.peaks.bytes;
-    CGFloat h = CGRectGetHeight(self.bounds), step = CGRectGetWidth(self.bounds)/PVBars;
-    for (int i=0; i<PVBars; i++) {
-        CGFloat bar = MAX(2.5,(h-4)*sqrt(peaks[i]));
-        UIColor *color = (i+0.5)/PVBars < self.fraction ? self.tintColor : UIColor.systemGray3Color;
-        [color setFill];
-        [[UIBezierPath bezierPathWithRoundedRect:CGRectMake((i+0.16)*step,(h-bar)/2,step*0.68,bar)
-                                    cornerRadius:step*0.34] fill];
+@implementation PVWaveform {
+    CAShapeLayer *_track, *_played;
+    CALayer *_clip;
+    CGSize _geometry;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        _track = [CAShapeLayer layer];
+        _played = [CAShapeLayer layer];
+        _clip = [CALayer layer];
+        _clip.masksToBounds = YES;
+        [self.layer addSublayer:_track];
+        [self.layer addSublayer:_clip];
+        [_clip addSublayer:_played];
     }
+    return self;
+}
+- (void)setPeaks:(NSData *)peaks {
+    _peaks = [peaks copy]; _geometry = CGSizeZero;
+    [self setNeedsLayout];
+}
+- (void)setFraction:(CGFloat)value {
+    _fraction = MIN(1,MAX(0,value));
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    _clip.frame = CGRectMake(0,0,self.bounds.size.width*_fraction,self.bounds.size.height);
+    [CATransaction commit];
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)old {
+    [super traitCollectionDidChange:old]; [self setNeedsLayout];
+}
+- (void)tintColorDidChange { [super tintColorDidChange]; [self setNeedsLayout]; }
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (self.peaks.length != PVBars*sizeof(float) || CGRectIsEmpty(self.bounds)) return;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    _track.fillColor = UIColor.systemGray3Color.CGColor;
+    _played.fillColor = self.tintColor.CGColor;
+    if (!CGSizeEqualToSize(self.bounds.size,_geometry)) {
+        _geometry = self.bounds.size;
+        CGFloat h = _geometry.height, step = _geometry.width/PVBars;
+        const float *peaks = self.peaks.bytes;
+        UIBezierPath *path = [UIBezierPath bezierPath];
+        for (int i=0;i<PVBars;i++) {
+            CGFloat bar = MAX(2.5,(h-4)*sqrt(peaks[i]));
+            [path appendPath:[UIBezierPath bezierPathWithRoundedRect:CGRectMake((i+0.16)*step,(h-bar)/2,step*0.68,bar)
+                                                           cornerRadius:step*0.34]];
+        }
+        _track.frame = _played.frame = self.bounds;
+        _track.path = _played.path = path.CGPath;
+        self.fraction = _fraction;
+    }
+    [CATransaction commit];
 }
 @end
 
@@ -62,7 +103,8 @@ static NSString *PVClock(NSTimeInterval t) {
     UISlider *_slider;
     UILabel *_elapsed, *_remaining, *_detail;
     UIButton *_play, *_back, *_ahead;
-    NSTimer *_timer;
+    CADisplayLink *_display;
+    NSInteger _shownSecond, _leftSecond;
     BOOL _dragging, _resume, _ended, _visible, _hasSession;
     AVAudioSessionCategory _previousCategory;
     AVAudioSessionMode _previousMode;
@@ -122,6 +164,7 @@ static NSString *PVClock(NSTimeInterval t) {
     [_slider addTarget:self action:@selector(changeTime) forControlEvents:UIControlEventValueChanged];
     [_slider addTarget:self action:@selector(endDrag) forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
     _elapsed = [self clockLabel]; _remaining = [self clockLabel];
+    _shownSecond = _leftSecond = -1;
     _elapsed.text = @"00:00"; _remaining.text = @"−00:00";
     UIStackView *time = [[UIStackView alloc] initWithArrangedSubviews:@[_elapsed,_remaining]];
     time.distribution = UIStackViewDistributionEqualSpacing;
@@ -179,17 +222,28 @@ static NSString *PVClock(NSTimeInterval t) {
         NSData *peaks = player ? PVPeaks(url) : nil;
         dispatch_async(dispatch_get_main_queue(),^{
             PVListen *owner = weak;
-            if (owner) { owner->_wave.peaks = peaks; [owner->_wave setNeedsDisplay]; }
+            if (owner) { owner->_wave.peaks = peaks; }
         });
     });
 }
 - (void)showTime:(double)t {
-    _elapsed.text = PVClock(t);
-    _remaining.text = [@"−" stringByAppendingString:PVClock(ceil(_player.duration-t))];
+    NSInteger elapsed = (NSInteger)t;
+    NSInteger left = (NSInteger)ceil(MAX(0,_player.duration-t));
+    if (elapsed != _shownSecond) {
+        _shownSecond = elapsed;
+        _elapsed.text = PVClock(t);
+        _slider.accessibilityValue = _elapsed.text;
+    }
+    if (left != _leftSecond) {
+        _leftSecond = left;
+        _remaining.text = [@"−" stringByAppendingString:PVClock(left)];
+    }
     _wave.fraction = t / MAX(0.001,_player.duration);
-    [_wave setNeedsDisplay];
-    _slider.accessibilityValue = _elapsed.text;
     if (!_dragging) _slider.value = t;
+}
+- (void)frameTick:(CADisplayLink *)display {
+    if (!_visible || !_allowed()) { [self pause]; return; }
+    if (!_dragging) [self showTime:_player.currentTime];
 }
 - (void)refresh {
     BOOL playing = _player.isPlaying;
@@ -209,17 +263,13 @@ static NSString *PVClock(NSTimeInterval t) {
     if (_ended) { _player.currentTime = 0; _ended = NO; }
     if (![_player play]) { _detail.text = @"Không phát được bản ghi."; return; }
     _detail.text = _dateText;
-    [_timer invalidate];
-    __weak PVListen *weak = self;
-    _timer = [NSTimer scheduledTimerWithTimeInterval:0.15 repeats:YES block:^(NSTimer *timer) {
-        PVListen *owner = weak;
-        if (!owner) { [timer invalidate]; return; }
-        if (!owner->_allowed()) { [owner pause]; return; }
-        if (!owner->_dragging) [owner showTime:owner->_player.currentTime];
-    }];
+    [_display invalidate];
+    _display = [CADisplayLink displayLinkWithTarget:self selector:@selector(frameTick:)];
+    _display.preferredFrameRateRange = CAFrameRateRangeMake(24,60,60);
+    [_display addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     [self refresh];
 }
-- (void)pause { [_timer invalidate]; _timer = nil; [_player pause]; [self refresh]; }
+- (void)pause { [_display invalidate]; _display = nil; [_player pause]; [self refresh]; }
 - (void)toggle { if (_player.isPlaying) [self pause]; else [self start]; }
 - (void)seek:(double)t {
     t = MIN(MAX(0,t),_player.duration);
@@ -272,5 +322,5 @@ static NSString *PVClock(NSTimeInterval t) {
     }
     _hasSession = NO;
 }
-- (void)dealloc { [_timer invalidate]; [_player stop]; }
+- (void)dealloc { [_display invalidate]; [_player stop]; }
 @end

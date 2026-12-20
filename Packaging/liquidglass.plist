@@ -3,4 +3,5 @@
 <plist version="1.0"><dict>
 <key>UIDesignRequiresCompatibility</key><false/>
 <key>NSPhotoLibraryAddUsageDescription</key><string>Zalỏ lưu ảnh và video bạn tải về vào thư viện Ảnh.</string>
+<key>CADisableMinimumFrameDurationOnPhone</key><true/>
 </dict></plist>

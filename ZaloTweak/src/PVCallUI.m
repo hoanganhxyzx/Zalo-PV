@@ -8,6 +8,7 @@
 // version. See the LICENSE file at the root of this repository.
 
 #import "PVCallUI.h"
+#import "PVShare.h"
 #import <UserNotifications/UserNotifications.h>
 #import "PVLog.h"
 #import "PVDiagnostics.h"
@@ -19,7 +20,7 @@
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
 
-NSString *PVVersion(void) { return @"3.3"; }
+NSString *PVVersion(void) { return @"3.3.1"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -42,7 +43,10 @@ static void PVShowSheet(UIViewController *sheet, UIView *anchor, unsigned attemp
     if (!top.viewIfLoaded.window || top.transitionCoordinator || top.isBeingPresented || top.isBeingDismissed ||
         [top isKindOfClass:UIAlertController.class]) {
         if (attempts > 0) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+            if ([top.transitionCoordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+                dispatch_async(dispatch_get_main_queue(),^{ PVShowSheet(sheet,anchor,attempts-1); });
+            }]) return;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC),dispatch_get_main_queue(),^{
                 PVShowSheet(sheet,anchor,attempts-1);
             });
         } else [PVBookUI toast:@"Chờ màn hình đóng rồi thử lại."];
@@ -83,6 +87,8 @@ static UIViewController *PVTopController(void) {
 
 @implementation PVRecordsController {
     NSArray<PVRecording *> *_items;
+    NSDateFormatter *_recordDate;
+    BOOL _readingRecords, _reloadAgain;
 }
 
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
@@ -90,6 +96,8 @@ static UIViewController *PVTopController(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"Ghi âm cuộc gọi";
+    _recordDate = [NSDateFormatter new];
+    _recordDate.dateFormat = @"dd/MM/yyyy HH:mm";
     self.view.tintColor = PVOrange();
     self.tableView.allowsMultipleSelectionDuringEditing = YES;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:PVRecorderDidChange object:nil];
@@ -169,10 +177,20 @@ static UIViewController *PVTopController(void) {
 - (void)tableView:(UITableView *)t didDeselectRowAtIndexPath:(NSIndexPath *)ip { if (self.editing) [self updateBar]; }
 - (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)reload {
-    _items = [PVRecorder.shared recordings];
-    if (!_items.count && self.editing) [self setEditing:NO animated:NO];
-    [self.tableView reloadData];
-    [self updateBar];
+    if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(),^{ [self reload]; }); return; }
+    if (_readingRecords) { _reloadAgain = YES; return; }
+    _readingRecords = YES;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        NSArray *records = [PVRecorder.shared recordings];
+        dispatch_async(dispatch_get_main_queue(),^{
+            self->_readingRecords = NO;
+            if (self->_reloadAgain) { self->_reloadAgain = NO; [self reload]; return; }
+            self->_items = records;
+            if (!records.count && self.editing) [self setEditing:NO animated:NO];
+            [self.tableView reloadData];
+            [self updateBar];
+        });
+    });
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
@@ -225,14 +243,13 @@ static UIViewController *PVTopController(void) {
         return c;
     }
     if (_items.count == 0) {
-        c.textLabel.text = @"Chưa có bản ghi";
+        c.textLabel.text = _readingRecords ? @"Đang tải bản ghi…" : @"Chưa có bản ghi";
         c.detailTextLabel.text = @"Bật công tắc ở trên rồi nghe một cuộc gọi Zalo";
         c.selectionStyle = UITableViewCellSelectionStyleNone;
         return c;
     }
     PVRecording *r = _items[ip.row];
-    NSDateFormatter *f = [NSDateFormatter new];
-    f.dateFormat = @"dd/MM/yyyy HH:mm";
+    NSDateFormatter *f = _recordDate;
     int secs = (int)round(r.duration);
     c.textLabel.text = r.name;
     c.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@ · %d:%02d",
@@ -283,7 +300,7 @@ static UIViewController *PVTopController(void) {
         PVPresentDetached([[UIDocumentPickerViewController alloc] initForExportingURLs:@[ r.file ] asCopy:YES], nil);
     }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Chia sẻ" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-        PVPresentDetached([[UIActivityViewController alloc] initWithActivityItems:@[ r.file ] applicationActivities:nil], nil);
+        PVShareFile(self,r.file);
     }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Xoá" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
         [PVRecorder.shared deleteRecording:r];
@@ -578,7 +595,7 @@ static UIViewController *PVTopController(void) {
         c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (ip.row == 5) {
         c.textLabel.text = @"Xuất nhật ký lỗi";
-        c.detailTextLabel.text = @"Chép nhật ký hoặc lưu bản đã lọc vào Tệp";
+        c.detailTextLabel.text = @"Chia sẻ, chép hoặc lưu nhật ký đã lọc";
         icon = @"doc.text.magnifyingglass";
     } else if (ip.row == 4) {
         c.textLabel.text = @"Ảnh, video, Story, link Safari";
@@ -651,20 +668,18 @@ static UIViewController *PVTopController(void) {
                         UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
                     if (!safe.length) { [PVBookUI toast:@"Chưa có sự kiện để xuất"]; return; }
                     UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Xuất nhật ký lỗi"
-                        message:@"Chép rồi dán vào tin nhắn. Muốn gửi tệp, hãy lưu trước rồi mở ứng dụng Tệp để gửi."
+                        message:@"Chọn ứng dụng nhận bản nhật ký đã lọc hoặc lưu bản sao vào Tệp."
                         preferredStyle:UIAlertControllerStyleActionSheet];
+                    [s addAction:[UIAlertAction actionWithTitle:@"Chia sẻ tệp…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+                        PVExportLog(self,safe,NO);
+                    }]];
                     [s addAction:[UIAlertAction actionWithTitle:@"Chép nhật ký" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
                         [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":safe}]
                             options:@{UIPasteboardOptionLocalOnly:@YES,UIPasteboardOptionExpirationDate:[NSDate dateWithTimeIntervalSinceNow:180]}];
                         [PVBookUI toast:@"Đã chép. Dán trong vòng 3 phút."];
                     }]];
                     [s addAction:[UIAlertAction actionWithTitle:@"Lưu vào Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-                        NSURL *copy = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:
-                            [NSString stringWithFormat:@"PV-%@.txt",NSUUID.UUID.UUIDString]];
-                        if (![safe writeToURL:copy atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
-                            [PVBookUI toast:@"Không ghi được bản nhật ký"]; return;
-                        }
-                        PVPresentDetached([[UIDocumentPickerViewController alloc] initForExportingURLs:@[copy] asCopy:YES],nil);
+                        PVExportLog(self,safe,YES);
                     }]];
                     [s addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
                     PVPresentDetached(s,[t cellForRowAtIndexPath:ip]);
@@ -714,7 +729,9 @@ static UIViewController *PVTopController(void) {
     if (!top || ([top isKindOfClass:UINavigationController.class] &&
         [((UINavigationController *)top).viewControllers.firstObject isKindOfClass:PVRootController.class])) return;
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[PVRootController new]];
-    [top presentViewController:nav animated:YES completion:nil];
+    if (top.transitionCoordinator || top.isBeingDismissed || [top isKindOfClass:UIActivityViewController.class] ||
+        [top isKindOfClass:UIAlertController.class] || [top isKindOfClass:UIDocumentPickerViewController.class]) return;
+    [top presentViewController:nav animated:!UIAccessibilityIsReduceMotionEnabled() completion:nil];
 }
 
 - (void)refresh {

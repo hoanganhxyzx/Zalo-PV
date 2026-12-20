@@ -15,13 +15,33 @@ with wave.open('build/AlbumCheck.app/audio.wav','wb') as f:
 with open('build/AlbumCheck.app/Info.plist','wb') as f:
     plistlib.dump(dict(CFBundleIdentifier='com.iosvn.testing.album', CFBundleName='AlbumCheck',CFBundleExecutable='AlbumCheck',
         CFBundlePackageType='APPL', CFBundleVersion='1',CFBundleShortVersionString='1.0',MinimumOSVersion='15.1',UILaunchScreen={},
-        NSPhotoLibraryUsageDescription='Verify the synthetic test movie.',NSPhotoLibraryAddUsageDescription='Save the synthetic test movie.'),f)
+        CADisableMinimumFrameDurationOnPhone=True, NSPhotoLibraryUsageDescription='Verify the synthetic test movie.',NSPhotoLibraryAddUsageDescription='Save the synthetic test movie.'),f)
 PY
-xcrun --sdk iphonesimulator clang -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios15.1-simulator" -fobjc-arc -Wno-deprecated-declarations -IZaloTweak/src AlbumTests/Simulator.m ZaloTweak/src/PVListen.m ZaloTweak/src/PVAlbum.m ZaloTweak/src/PVClip.m ZaloTweak/src/PVPreview.m ZaloTweak/src/PVMedia.m -framework CoreGraphics -framework QuartzCore -framework UniformTypeIdentifiers -framework AVKit -framework UIKit -framework Foundation -framework AVFoundation -framework Photos -framework CoreMedia -o "$app/AlbumCheck"
+xcrun --sdk iphonesimulator clang -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios15.1-simulator" -fobjc-arc -Wno-deprecated-declarations -IZaloTweak/src AlbumTests/Simulator.m ZaloTweak/src/PVShare.m ZaloTweak/src/PVListen.m ZaloTweak/src/PVAlbum.m ZaloTweak/src/PVClip.m ZaloTweak/src/PVPreview.m ZaloTweak/src/PVMedia.m -framework CoreGraphics -framework QuartzCore -framework UniformTypeIdentifiers -framework AVKit -framework UIKit -framework Foundation -framework AVFoundation -framework Photos -framework CoreMedia -o "$app/AlbumCheck"
 codesign --force --sign - --timestamp=none "$app"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
 dir="$(xcrun simctl get_app_container "$device" "$id" data)"
+share_status="$dir/Documents/share-status"
+await_share() {
+  for _ in {1..50}; do
+    if [[ -s "$share_status" ]]; then
+      if grep -q "^$1" "$share_status"; then cat "$share_status"; echo; return 0; fi
+      if grep -q '^FAIL' "$share_status"; then break; fi
+    fi
+    sleep 1
+  done
+  cat "$share_status" || true
+  tail -35 build/share-err || true
+  return 1
+}
+xcrun simctl launch --stderr="$PWD/build/share-err" "$device" "$id" -shareTest
+await_share READY
+xcrun simctl launch "$device" com.apple.Preferences
+await_share AWAY
+xcrun simctl launch "$device" "$id"
+await_share PASS
+xcrun simctl terminate "$device" "$id"
 # The ephemeral test device contains only the generated test movie.
 count_movies() {
   python3 - "$HOME/Library/Developer/CoreSimulator/Devices/$device/data/Media/DCIM" <<'PY'

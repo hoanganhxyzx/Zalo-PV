@@ -95,6 +95,7 @@ static CGPoint PVDownloadSpot(UIView *host) {
 
 @implementation PVMedia {
     NSSet<Class> *_adClasses;
+    NSCache *_viewClasses;
     NSMutableArray<NSDictionary *> *_videos, *_clipChoices;
     BOOL _block, _save, _anon, _original, _safari;
 
@@ -138,6 +139,7 @@ static CGPoint PVDownloadSpot(UIView *host) {
     NSMutableSet *set = [NSMutableSet set];
     for (NSString *n in names) { Class c = NSClassFromString(n); if (c) [set addObject:c]; }
     _adClasses = set;
+    _viewClasses = [NSCache new]; _viewClasses.countLimit = 2048;
     PVLog(@"ads: %lu of %lu ad view classes found", (unsigned long)set.count, (unsigned long)names.count);
 }
 
@@ -169,9 +171,15 @@ static BOOL PVIsZaloHost(NSString *host) {
 
 - (BOOL)isAdView:(UIView *)v {
     if (!_adClasses.count) return NO;
-    for (Class c = object_getClass(v); c && c != UIView.class; c = class_getSuperclass(c))
-        if ([_adClasses containsObject:c]) return YES;
-    return NO;
+    Class cls = object_getClass(v);
+    if (!cls) return NO;
+    NSNumber *cached = [_viewClasses objectForKey:cls];
+    if (cached) return cached.boolValue;
+    BOOL matches = NO;
+    for (Class c = cls; c && c != UIView.class; c = class_getSuperclass(c))
+        if ([_adClasses containsObject:c]) { matches = YES; break; }
+    [_viewClasses setObject:@(matches) forKey:cls];
+    return matches;
 }
 
 #pragma mark - Videos
@@ -501,7 +509,8 @@ static char kDLKey;
     }
     UIView *host = viewer.view;
     if (b.superview != host) [host addSubview:b];
-    b.center = PVDownloadSpot(host);
+    CGPoint target = PVDownloadSpot(host);
+    if (!CGPointEqualToPoint(target,b.center)) b.center = target;
     if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
 }
 
@@ -575,7 +584,8 @@ static id PVFindItemIn(UIView *v, int depth) {
     }
     UIView *host = [cell respondsToSelector:@selector(contentView)] ? [(UICollectionViewCell *)cell contentView] : cell;
     if (b.superview != host) [host addSubview:b];
-    b.center = PVDownloadSpot(host);
+    CGPoint target = PVDownloadSpot(host);
+    if (!CGPointEqualToPoint(target,b.center)) b.center = target;
     if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
 }
 

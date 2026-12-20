@@ -186,9 +186,11 @@ static NSMutableArray *PVDeepMutable(id a) {
     NSDateFormatter *f = [NSDateFormatter new];
     f.dateFormat = @"yyyy-MM-dd";
     NSURL *u = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:
-                [NSString stringWithFormat:@"SoKhach-ZaloPV-%@.json", [f stringFromDate:NSDate.date]]];
+                [NSString stringWithFormat:@"SoKhach-ZaloPV-%@-%@.json", [f stringFromDate:NSDate.date],NSUUID.UUID.UUIDString]];
     NSDictionary *root = @{ @"version": @1, @"customers": _customers, @"templates": _templates };
-    [[NSJSONSerialization dataWithJSONObject:root options:NSJSONWritingPrettyPrinted error:nil] writeToURL:u atomically:YES];
+    if (_loadFailed) return nil;
+    NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
+    if (![data writeToURL:u options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil]) return nil;
     return u;
 }
 

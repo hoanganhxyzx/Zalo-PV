@@ -4,6 +4,7 @@
 #import "PVAlbum.h"
 #import "ClipTests.h"
 #import "ListenTests.h"
+#import "ShareTests.h"
 
 @interface AlbumCheck : UIResponder <UIApplicationDelegate>
 @property (strong,nonatomic) UIWindow *window;
@@ -21,6 +22,11 @@ static void state(NSString *label) {
     [NSURLProtocol registerClass:AlbumFixture.class];
     state(@"started");
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"-shareTest"]) {
+        self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:[ShareFixture new]];
+        [self.window makeKeyAndVisible];
+        return YES;
+    }
     self.window.rootViewController = [UIViewController new];
     [self.window makeKeyAndVisible];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
