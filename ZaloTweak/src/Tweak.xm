@@ -24,7 +24,6 @@
 #import "PVBookUI.h"
 #import "PVAntiRecall.h"
 #import "PVBizPlus.h"
-#import "PVProfileStyle.h"
 #import "PVMedia.h"
 #import "PVLog.h"
 #import <AVFoundation/AVFoundation.h>
@@ -393,18 +392,6 @@ static void PVAttachTabPress(UIView *v) {
 %end
 
 // Nút Zalo PV ở tab Cá nhân (như dòng Facebook PV trong Menu) và giữ lâu thanh tab.
-// Own profile page, TikTok-style look (switch in Zalỏ Business → Tiện ích Zalo).
-%hook _TtC9ProfileUI23ProfileViewControllerV3
-- (void)viewDidLayoutSubviews { %orig; PVProfileStyleApply((UIViewController *)self); }
-- (void)viewDidAppear:(BOOL)animated {
-    %orig;
-    __weak UIViewController *vc = (UIViewController *)self;
-    PVProfileStyleApply(vc);
-    for (NSNumber *ms in @[ @400, @1200, @3000 ])   // the cover photo can arrive after the page shows
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms.longLongValue * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ if (vc) PVProfileStyleApply(vc); });
-}
-%end
-
 %hook ZSTabMeViewController
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
