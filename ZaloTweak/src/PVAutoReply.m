@@ -482,6 +482,29 @@ static void PVWrappedWillPresent(id self, SEL _cmd, UNUserNotificationCenter *ce
 }
 
 // Push notifications are tied to VNG's signing, so a re-signed Zalo gets none.
+/// Zalo's own mute ("Tắt thông báo" for a chat or group, with its exceptions
+/// such as @mentions): a muted chat gets no banner from Zalỏ either.
+static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
+    Class cls = NSClassFromString(@"MuteDataManager");
+    if (!cls || ![cls respondsToSelector:@selector(sharedMuteDataManager)]) return NO;
+    id mgr = ((id (*)(id, SEL))objc_msgSend)(cls, @selector(sharedMuteDataManager));
+    SEL mkId = NSSelectorFromString(@"createMuteIdWithTheadId:isGroup:"), isMuting = NSSelectorFromString(@"isMutingWithMuteId:");
+    if (![mgr respondsToSelector:mkId] || ![mgr respondsToSelector:isMuting]) return NO;
+    BOOL muted = NO;
+    @try {
+        NSMutableArray *ids = [NSMutableArray arrayWithObject:thread];
+        if (group && [thread hasPrefix:@"g"]) [ids addObject:[thread substringFromIndex:1]];
+        for (NSString *t in ids) {
+            id muteId = ((id (*)(id, SEL, id, BOOL))objc_msgSend)(mgr, mkId, t, group);
+            if (muteId && ((BOOL (*)(id, SEL, id))objc_msgSend)(mgr, isMuting, muteId)) { muted = YES; break; }
+        }
+        SEL exc = NSSelectorFromString(@"canNotifyWhileMutedWithChatEntity:");
+        Class chatCls = NSClassFromString(@"ChatEntity");
+        if (muted && chatCls && [chat isKindOfClass:chatCls] && [mgr respondsToSelector:exc] && ((BOOL (*)(id, SEL, id))objc_msgSend)(mgr, exc, chat)) muted = NO;
+    } @catch (NSException *e) { muted = NO; }
+    return muted;
+}
+
 // While the app is kept alive in the background its chat connection still
 // delivers messages; show each new one as a local banner instead.
 - (void)bannerFor:(id)chat {
@@ -496,6 +519,7 @@ static void PVWrappedWillPresent(id self, SEL _cmd, UNUserNotificationCenter *ce
     double ts = [PVGet(chat, @"ts") doubleValue];
     double secs = ts > 1e12 ? ts / 1000.0 : ts;
     if (secs > 0 && NSDate.date.timeIntervalSince1970 - secs > 180) return;   // backlog
+    if (PVZaloMuted(thread, group, chat)) { PVLog(@"notify: muted chat"); return; }   // respect "Tắt thông báo"
     NSString *mkey = [NSString stringWithFormat:@"%@|%lld|%lld", thread, [PVGet(chat, @"globalId") longLongValue], [PVGet(chat, @"clientId") longLongValue]];
     @synchronized (self) {
         if ([_notified containsObject:mkey]) return;
