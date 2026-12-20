@@ -17,32 +17,14 @@
 UIColor *PVBizOrange(void) { return [UIColor colorWithRed:1.0 green:0.42 blue:0.07 alpha:1]; }
 
 void PVApplyGlass(UIView *view, CGFloat radius, UIColor *tint) {
+    // A solid, rounded fill. In 3.0-3.1 this put a UIGlassEffect view behind
+    // the control; inside Zalo it showed as a black disc that covered the
+    // orange colour and the icon of every button using it. A plain background
+    // always shows the colour and leaves the icon on top.
     if (!view) return;
-    static char kGlassKey;
-    UIVisualEffectView *fx = objc_getAssociatedObject(view, &kGlassKey);
-    if (!fx) {
-        UIVisualEffect *effect = nil;
-        Class glass = NSClassFromString(@"UIGlassEffect");   // iOS 26 Liquid Glass
-        if (glass) {
-            id g = [[glass alloc] init];
-            if (tint && [g respondsToSelector:@selector(setTintColor:)]) [g setValue:[tint colorWithAlphaComponent:0.55] forKey:@"tintColor"];
-            if ([g respondsToSelector:NSSelectorFromString(@"setInteractive:")]) [g setValue:@YES forKey:@"interactive"];
-            effect = g;
-        } else {
-            effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark];
-        }
-        fx = [[UIVisualEffectView alloc] initWithEffect:effect];
-        fx.userInteractionEnabled = NO;
-        fx.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        if (!glass && tint) fx.contentView.backgroundColor = [tint colorWithAlphaComponent:0.55];
-        objc_setAssociatedObject(view, &kGlassKey, fx, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [view insertSubview:fx atIndex:0];
-    }
-    fx.frame = view.bounds;
-    fx.layer.cornerRadius = radius;
-    fx.layer.cornerCurve = kCACornerCurveContinuous;
-    fx.clipsToBounds = YES;
-    view.backgroundColor = UIColor.clearColor;
+    view.backgroundColor = tint ? [tint colorWithAlphaComponent:0.9] : UIColor.clearColor;
+    view.layer.cornerRadius = radius;
+    view.layer.cornerCurve = kCACornerCurveContinuous;
 }
 
 UIViewController *PVBizTop(void) {

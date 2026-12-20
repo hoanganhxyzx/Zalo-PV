@@ -28,7 +28,7 @@
 @end
 
 UIColor *PVBizOrange(void);
-/// Liquid Glass (iOS 26 UIGlassEffect) behind a control, or a blur on older iOS.
-/// `tint` colours the glass; the view's own background is cleared.
+/// Rounded, tinted background for Zalỏ's own buttons (solid, so the colour and icon always show).
+/// `tint` nil leaves the background clear.
 FOUNDATION_EXPORT void PVApplyGlass(UIView *view, CGFloat radius, UIColor *tint);
 UIViewController *PVBizTop(void);
