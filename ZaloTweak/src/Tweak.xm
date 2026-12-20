@@ -172,6 +172,32 @@ static NSString *const kPVParserEntity = @"pv.parserEntity";
 - (BOOL)isAllowSave { return PVMedia.shared.allowSave ? YES : %orig; }
 %end
 
+// Nút tải trên trình xem toàn màn hình (Story, Nhật ký, chat).
+%hook UXMediaViewerViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    if (PVMedia.shared.allowSave) [PVMedia.shared attachDownloadButtonTo:(UIViewController *)self];
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    if (PVMedia.shared.allowSave && ((UIViewController *)self).viewIfLoaded.window) [PVMedia.shared attachDownloadButtonTo:(UIViewController *)self];
+}
+%end
+
+// Xem Story ẩn danh: the view is neither queued nor sent.
+%hook StorySeenManager
+- (BOOL)didSeenStory:(id)story ofUser:(id)user fromSrc:(long long)src {
+    if (PVMedia.shared.anonStory) return NO;
+    return %orig;
+}
+%end
+%hook RetryRequestManager
+- (void)sendRequestIncreaseStoryView:(id)story ofUser:(id)user fromSrc:(long long)src {
+    if (PVMedia.shared.anonStory) { PVLog(@"story: view receipt not sent"); return; }
+    %orig;
+}
+%end
+
 // Nút mở Zalo PV: a card at the top of Zalo's Cài đặt, and a long press on
 // the tab bar (like Facebook PV).
 %hook SettingUI40TableViewController

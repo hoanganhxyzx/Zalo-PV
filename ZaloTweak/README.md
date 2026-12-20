@@ -25,6 +25,8 @@ Mở menu: thẻ cam "Zalo PV Business" đầu màn Cài đặt của Zalo (`Set
 - Ẩn các view quảng cáo/khuyến mãi (banner, quảng cáo Nhật ký `ZInstantFeedAdsView`, quảng cáo kênh Video `ZCH*Ads*`…)
   khi chúng gắn vào cửa sổ, layout hoặc bị hiện lại. Bật/tắt trong menu (mặc định bật).
 - Bật nút Lưu sẵn có của Zalo cho Story và ảnh/video Nhật ký của người khác (`-[UXStoryMediaObject isAllowDownloadCurrentStory]`, `-[UXSocialMediaViewControllerContext isAllowSave]`).
+- Nút tròn ⬇︎ trên mọi trình xem toàn màn hình (`UXMediaViewerViewController`): Story dùng `-[UXStoryMediaPage saveStoryToCameraRoll]`; Nhật ký/chat lấy `localHDPlaybackURL` / `localPlaybackURL` / `MP4PlaybackURL` (`ZLVideoPlaybackItem`) hoặc ảnh `localFullImageURL` / `imageURL` của trang đang xem.
+- Xem Story ẩn danh: `-[StorySeenManager didSeenStory:ofUser:fromSrc:]` trả NO, `-[RetryRequestManager sendRequestIncreaseStoryView:ofUser:fromSrc:]` không gửi.
 - Ghi lại URL video Zalo vừa phát (`AVPlayerItem initWithAsset:…` / `initWithURL:`), tải về và lưu vào Ảnh. Không tải được video HLS (.m3u8).
 
 ## Ghi âm cuộc gọi

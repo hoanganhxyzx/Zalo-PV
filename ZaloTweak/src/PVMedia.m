@@ -3,14 +3,16 @@
 #import "PVLog.h"
 #import <Photos/Photos.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 NSString *const PVAdsKeyBlock = @"pvads.block";
 NSString *const PVMediaKeySave = @"pvmedia.save";
+NSString *const PVStoryKeyAnon = @"pvstory.anon";
 
 @implementation PVMedia {
     NSSet<Class> *_adClasses;
     NSMutableArray<NSDictionary *> *_videos;
-    BOOL _block, _save;
+    BOOL _block, _save, _anon;
 }
 
 + (UIViewController *)videosController { return [NSClassFromString(@"PVVideosController") new]; }
@@ -22,13 +24,15 @@ NSString *const PVMediaKeySave = @"pvmedia.save";
 }
 
 - (void)start {
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVAdsKeyBlock: @YES, PVMediaKeySave: @YES }];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVAdsKeyBlock: @YES, PVMediaKeySave: @YES, PVStoryKeyAnon: @YES }];
     _videos = [NSMutableArray array];
     _block = [NSUserDefaults.standardUserDefaults boolForKey:PVAdsKeyBlock];
     _save = [NSUserDefaults.standardUserDefaults boolForKey:PVMediaKeySave];
+    _anon = [NSUserDefaults.standardUserDefaults boolForKey:PVStoryKeyAnon];
     [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
         self->_block = [NSUserDefaults.standardUserDefaults boolForKey:PVAdsKeyBlock];
         self->_save = [NSUserDefaults.standardUserDefaults boolForKey:PVMediaKeySave];
+        self->_anon = [NSUserDefaults.standardUserDefaults boolForKey:PVStoryKeyAnon];
     }];
     // Ad and promotion views in Zalo 26.12 (chat list banners, Nhật ký / Khám phá
     // feed ads, Video channel ads and sponsored comments).
@@ -49,6 +53,7 @@ NSString *const PVMediaKeySave = @"pvmedia.save";
 
 - (BOOL)blockAds { return _block; }
 - (BOOL)allowSave { return _save; }
+- (BOOL)anonStory { return _anon; }
 
 - (BOOL)isAdView:(UIView *)v {
     if (!_adClasses.count) return NO;
@@ -94,7 +99,14 @@ NSString *const PVMediaKeySave = @"pvmedia.save";
             }];
         }];
     };
-    if (url.isFileURL) { toPhotos(url); return; }
+    if (url.isFileURL) {
+        if ([@[ @"mp4", @"mov", @"m4v" ] containsObject:url.pathExtension.lowercaseString]) { toPhotos(url); return; }
+        NSURL *dst = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:[NSString stringWithFormat:@"ZaloPV-%@.mp4", NSUUID.UUID.UUIDString]];
+        NSError *e = nil;
+        if (![NSFileManager.defaultManager copyItemAtURL:url toURL:dst error:&e]) { PVLog(@"video: copy failed %@", e); [PVBookUI toast:@"Không đọc được tệp video"]; return; }
+        toPhotos(dst);
+        return;
+    }
     [[NSURLSession.sharedSession downloadTaskWithURL:url completionHandler:^(NSURL *tmp, NSURLResponse *resp, NSError *err) {
         NSString *type = [(NSHTTPURLResponse *)resp MIMEType] ?: @"";
         if (!tmp || err || [type containsString:@"mpegurl"] || [type hasPrefix:@"text/"]) {
@@ -111,21 +123,133 @@ NSString *const PVMediaKeySave = @"pvmedia.save";
 }
 @end
 
+
+#pragma mark - Download button on viewers
+
+static id PVKVm(id o, NSString *k) {
+    if (!o || !k.length) return nil;
+    @try { return [o valueForKeyPath:k]; } @catch (NSException *e) { return nil; }
+}
+
+static NSURL *PVURLFrom(id v) {
+    if ([v isKindOfClass:NSURL.class]) return v;
+    if (![v isKindOfClass:NSString.class] || ![v length]) return nil;
+    NSString *s = v;
+    if ([s hasPrefix:@"/"]) return [NSURL fileURLWithPath:s];
+    NSURL *u = [NSURL URLWithString:s];
+    return u.scheme ? u : nil;
+}
+
+/// The page on screen in a full-screen viewer: the one under the middle of the pager.
+static UIView *PVCurrentPage(UIViewController *viewer) {
+    id centre = PVKVm(viewer, @"centerPage");
+    if ([centre isKindOfClass:UIView.class]) return centre;
+    UIScrollView *pager = PVKVm(viewer, @"photoAlbumView");
+    if (![pager isKindOfClass:UIScrollView.class]) return nil;
+    CGPoint mid = CGPointMake(pager.contentOffset.x + pager.bounds.size.width / 2, pager.contentOffset.y + pager.bounds.size.height / 2);
+    for (UIView *v in pager.subviews) if (!v.hidden && CGRectContainsPoint(v.frame, mid)) return v;
+    return nil;
+}
+
+/// {video or photo URL} for the page's object, best quality first.
+static NSDictionary *PVMediaOf(UIView *page) {
+    NSMutableArray *objects = [NSMutableArray array];
+    for (NSString *k in @[ @"pageObject", @"currentPageObject", @"pageController.currentPageObject", @"controller.currentPageObject", @"videoController.playbackItem", @"object" ]) {
+        id o = PVKVm(page, k); if (o) [objects addObject:o];
+    }
+    NSArray *videoKeys = @[ @"localHDPlaybackURL", @"localPlaybackURL", @"MP4PlaybackURL",
+                            @"story.videoItem.localHDPlaybackURL", @"story.videoItem.localPlaybackURL", @"story.videoItem.MP4PlaybackURL",
+                            @"videoItem.localPlaybackURL", @"videoItem.MP4PlaybackURL", @"HLSPlaybackURL", @"story.videoItem.HLSPlaybackURL" ];
+    NSArray *photoKeys = @[ @"localFullImageURL", @"story.photoUrl", @"imageURL", @"photoUrl", @"object.imageURL" ];
+    for (id o in objects) for (NSString *k in videoKeys) { NSURL *u = PVURLFrom(PVKVm(o, k)); if (u) return @{ @"video": u }; }
+    for (id o in objects) for (NSString *k in photoKeys) { NSURL *u = PVURLFrom(PVKVm(o, k)); if (u) return @{ @"photo": u }; }
+    return nil;
+}
+
+@interface PVDownloadButton : UIButton
+@property (nonatomic, weak) UIViewController *viewer;
+@end
+@implementation PVDownloadButton
+@end
+
+static char kDLKey;
+
+@implementation PVMedia (Viewer)
+- (void)attachDownloadButtonTo:(UIViewController *)viewer {
+    PVDownloadButton *b = objc_getAssociatedObject(viewer, &kDLKey);
+    if (!b) {
+        b = [PVDownloadButton buttonWithType:UIButtonTypeCustom];
+        b.viewer = viewer;
+        b.frame = CGRectMake(0, 0, 52, 52);
+        b.layer.cornerRadius = 26;
+        b.backgroundColor = [PVBizOrange() colorWithAlphaComponent:0.92];
+        b.tintColor = UIColor.whiteColor;
+        [b setImage:[UIImage systemImageNamed:@"arrow.down.to.line" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightBold]] forState:UIControlStateNormal];
+        b.accessibilityLabel = @"Tải về";
+        b.layer.shadowColor = UIColor.blackColor.CGColor; b.layer.shadowOpacity = 0.3; b.layer.shadowRadius = 5; b.layer.shadowOffset = CGSizeMake(0, 2);
+        [b addTarget:self action:@selector(downloadTapped:) forControlEvents:UIControlEventTouchUpInside];
+        objc_setAssociatedObject(viewer, &kDLKey, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    UIView *host = viewer.view;
+    if (b.superview != host) [host addSubview:b];
+    UIEdgeInsets s = host.safeAreaInsets;
+    b.center = CGPointMake(host.bounds.size.width - s.right - 40, host.bounds.size.height * 0.62);
+    if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
+}
+
+- (void)downloadTapped:(PVDownloadButton *)b {
+    UIViewController *viewer = b.viewer;
+    UIView *page = PVCurrentPage(viewer);
+    NSDictionary *media = PVMediaOf(page);
+    PVLog(@"download: viewer=%@ page=%@ media=%@", NSStringFromClass(viewer.class), NSStringFromClass(page.class), media);
+    // A Story: Zalo's own save keeps the best copy (Zalo PV turns it on for everyone).
+    if ([page respondsToSelector:NSSelectorFromString(@"saveStoryToCameraRoll")] && !media[@"video"]) {
+        ((void (*)(id, SEL))objc_msgSend)(page, NSSelectorFromString(@"saveStoryToCameraRoll"));
+        [PVBookUI toast:@"Đang lưu Story vào Ảnh…"];
+        return;
+    }
+    if (media[@"video"]) { [self saveVideo:media[@"video"]]; return; }
+    if (media[@"photo"]) { [self savePhoto:media[@"photo"]]; return; }
+    NSURL *recent = self.recentVideos.firstObject[@"url"];
+    if (recent && [self.recentVideos.firstObject[@"at"] timeIntervalSinceNow] > -120) { [self saveVideo:recent]; return; }
+    [PVBookUI toast:@"Chưa lấy được ảnh/video này, đợi tải xong rồi bấm lại"];
+}
+
+- (void)savePhoto:(NSURL *)url {
+    [PVBookUI toast:@"Đang lưu ảnh…"];
+    void (^save)(NSData *) = ^(NSData *data) {
+        UIImage *img = data ? [UIImage imageWithData:data] : nil;
+        if (!img) { dispatch_async(dispatch_get_main_queue(), ^{ [PVBookUI toast:@"Không tải được ảnh này"]; }); return; }
+        [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelReadWrite handler:^(PHAuthorizationStatus st) {
+            [PHPhotoLibrary.sharedPhotoLibrary performChanges:^{
+                PHAssetCreationRequest *r = [PHAssetCreationRequest creationRequestForAsset];
+                [r addResourceWithType:PHAssetResourceTypePhoto data:data options:nil];
+            } completionHandler:^(BOOL ok, NSError *e) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [PVBookUI toast:ok ? @"Đã lưu ảnh vào Ảnh" : @"Không lưu được ảnh"]; });
+            }];
+        }];
+    };
+    if (url.isFileURL) { save([NSData dataWithContentsOfURL:url]); return; }
+    [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) { save(d); }] resume];
+}
+@end
+
 #pragma mark - Screen
 
 @interface PVVideosController : UITableViewController
 @end
 @implementation PVVideosController { NSArray *_items; }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
-- (void)viewDidLoad { [super viewDidLoad]; self.title = @"Tải video"; self.view.tintColor = PVBizOrange(); }
+- (void)viewDidLoad { [super viewDidLoad]; self.title = @"Tải video & Story"; self.view.tintColor = PVBizOrange(); }
 - (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; _items = PVMedia.shared.recentVideos; [self.tableView reloadData]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 1 : MAX(1, (NSInteger)_items.count); }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 2 : MAX(1, (NSInteger)_items.count); }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 0 ? @"Story, ảnh, video Nhật ký" : @"Video vừa xem trong Zalo"; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"Bật để Zalo hiện nút Lưu cho Story và ảnh/video ở Nhật ký của người khác. Mở Story → bấm ••• (góc trên) → Lưu. Đổi xong hãy tắt hẳn Zalo rồi mở lại.";
+    if (s == 0) return @"Khi xem Story, ảnh hay video toàn màn hình sẽ có nút tròn cam ⬇︎ để tải về Ảnh. Xem Story ẩn danh: người đăng không thấy bạn trong danh sách đã xem (bật trước khi mở Story; lượt xem đã gửi trước đó không gỡ được).";
     return @"Cách khác: mở video ở Nhật ký, Khám phá, Story hoặc trong chat cho chạy vài giây, rồi vào đây chạm vào video mới nhất để lưu vào Ảnh.";
 }
+- (void)anonToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVStoryKeyAnon]; }
 - (void)saveToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVMediaKeySave]; }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
@@ -133,6 +257,15 @@ NSString *const PVMediaKeySave = @"pvmedia.save";
     c.detailTextLabel.font = [UIFont systemFontOfSize:14];
     c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     c.imageView.tintColor = PVBizOrange();
+    if (ip.section == 0 && ip.row == 1) {
+        c.textLabel.text = @"Xem Story ẩn danh";
+        c.imageView.image = [UIImage systemImageNamed:@"eye.slash.fill"];
+        UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
+        sw.on = PVMedia.shared.anonStory;
+        [sw addTarget:self action:@selector(anonToggled:) forControlEvents:UIControlEventValueChanged];
+        c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+        return c;
+    }
     if (ip.section == 0) {
         c.textLabel.text = @"Cho phép lưu Story, ảnh, video";
         c.imageView.image = [UIImage systemImageNamed:@"square.and.arrow.down.fill"];
