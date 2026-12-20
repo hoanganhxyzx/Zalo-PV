@@ -8,13 +8,16 @@ mkdir -p "$app"
 cp build/converted.mp4 "$app/"
 id=com.iosvn.testing.album
 python3 - <<'PY'
-import plistlib
+import plistlib, math, struct, wave
+with wave.open('build/AlbumCheck.app/audio.wav','wb') as f:
+    f.setparams((1,2,16000,0,'NONE','not compressed'))
+    f.writeframes(b''.join(struct.pack('<h',int(2000 * math.sin(i*.12) * (0.3+0.2*math.sin(i/5000)+0.2*math.sin(i/3300)))) for i in range(32*16000)))
 with open('build/AlbumCheck.app/Info.plist','wb') as f:
     plistlib.dump(dict(CFBundleIdentifier='com.iosvn.testing.album', CFBundleName='AlbumCheck',CFBundleExecutable='AlbumCheck',
         CFBundlePackageType='APPL', CFBundleVersion='1',CFBundleShortVersionString='1.0',MinimumOSVersion='15.1',UILaunchScreen={},
         NSPhotoLibraryUsageDescription='Verify the synthetic test movie.',NSPhotoLibraryAddUsageDescription='Save the synthetic test movie.'),f)
 PY
-xcrun --sdk iphonesimulator clang -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios15.1-simulator" -fobjc-arc -Wno-deprecated-declarations -IZaloTweak/src AlbumTests/Simulator.m ZaloTweak/src/PVAlbum.m ZaloTweak/src/PVClip.m ZaloTweak/src/PVPreview.m ZaloTweak/src/PVMedia.m -framework CoreGraphics -framework QuartzCore -framework UniformTypeIdentifiers -framework AVKit -framework UIKit -framework Foundation -framework AVFoundation -framework Photos -framework CoreMedia -o "$app/AlbumCheck"
+xcrun --sdk iphonesimulator clang -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios15.1-simulator" -fobjc-arc -Wno-deprecated-declarations -IZaloTweak/src AlbumTests/Simulator.m ZaloTweak/src/PVListen.m ZaloTweak/src/PVAlbum.m ZaloTweak/src/PVClip.m ZaloTweak/src/PVPreview.m ZaloTweak/src/PVMedia.m -framework CoreGraphics -framework QuartzCore -framework UniformTypeIdentifiers -framework AVKit -framework UIKit -framework Foundation -framework AVFoundation -framework Photos -framework CoreMedia -o "$app/AlbumCheck"
 codesign --force --sign - --timestamp=none "$app"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
@@ -33,12 +36,14 @@ for state in grant revoke; do
   xcrun simctl launch --stdout="$PWD/build/stdout" --stderr="$PWD/build/stderr" "$device" "$id" "$flag"
   dir="$(xcrun simctl get_app_container "$device" "$id" data)"
   marker="$dir/Documents/album-status"
-  for i in {1..55}; do test ! -s "$marker" || break; sleep 1; done
+  for i in {1..85}; do test ! -s "$marker" || break; sleep 1; done
+  if [[ -f "$dir/Documents/listen.png" ]]; then cp "$dir/Documents/listen.png" "build/listen.png"; fi
   cat "$dir/Documents/step" || true; echo
   if [[ ! -s "$marker" ]]; then
     tail -30 build/stderr || true
     xcrun simctl spawn "$device" log show --style compact --last 120s --predicate 'process == "AlbumCheck"' | tail -18 || true
   fi
+  if ! grep -q '^PASS' "$marker"; then tail -25 build/stderr || true; fi
   cat "$marker"; echo
   grep -q '^PASS' "$marker"
   sleep 2
