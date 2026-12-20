@@ -58,6 +58,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
                 ? [@"ui: " stringByAppendingString:[body substringFromIndex:19]] : @"app: active";
         }
         else if ([body hasPrefix:@"app: active"]) event = @"app: active";
+        else if ([body isEqualToString:@"ui: glass=system"] || [body isEqualToString:@"ui: glass=solid"]) event = body;
         else if ([@[@"share: presented", @"share: left app", @"share: finished", @"share: back", @"share: closed by Zalỏ",
                      @"share: already gone", @"share: gave up", @"share: busy"] containsObject:body]) event = body;
         // Compat layer (Zalo's extensions): only these exact shapes, counts and flags.

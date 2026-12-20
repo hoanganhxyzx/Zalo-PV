@@ -14,16 +14,45 @@
 #import "PVCallUI.h"
 #import "PVShare.h"
 #import <objc/runtime.h>
+#import <objc/message.h>
+#import "PVLog.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 UIColor *PVBizOrange(void) { return [UIColor colorWithRed:1.0 green:0.42 blue:0.07 alpha:1]; }
 
 void PVApplyGlass(UIView *view, CGFloat radius, UIColor *tint) {
-    // A solid, rounded fill. In 3.0-3.1 this put a UIGlassEffect view behind
-    // the control; inside Zalo it showed as a black disc that covered the
-    // orange colour and the icon of every button using it. A plain background
-    // always shows the colour and leaves the icon on top.
+    // iOS 26: a button gets the system's own Liquid Glass button style, which
+    // UIKit draws itself (3.0-3.1 put a UIGlassEffect view clipped by a corner
+    // radius inside the button, and Zalo showed that as a black disc).
+    // Older iOS, or anything that is not a button: a solid rounded fill.
     if (!view) return;
+    if ([view isKindOfClass:UIButton.class] && tint) {
+        UIButtonConfiguration *glass = nil;
+        for (NSString *name in @[ @"prominentGlassButtonConfiguration", @"prominentGlassConfiguration" ]) {
+            SEL sel = NSSelectorFromString(name);
+            if ([UIButtonConfiguration respondsToSelector:sel]) {
+                glass = ((UIButtonConfiguration *(*)(id, SEL))objc_msgSend)(UIButtonConfiguration.class, sel);
+                break;
+            }
+        }
+        static dispatch_once_t told;
+        dispatch_once(&told, ^{ PVLog(@"ui: glass=%@", glass ? @"system" : @"solid"); });
+        if (glass) {
+            UIButton *b = (UIButton *)view;
+            glass.baseBackgroundColor = tint;
+            glass.baseForegroundColor = UIColor.whiteColor;
+            glass.image = [b imageForState:UIControlStateNormal];
+            glass.contentInsets = NSDirectionalEdgeInsetsZero;
+            glass.cornerStyle = radius * 2 >= MIN(b.bounds.size.width, b.bounds.size.height) && b.bounds.size.width > 0
+                ? UIButtonConfigurationCornerStyleCapsule : UIButtonConfigurationCornerStyleFixed;
+            glass.background.cornerRadius = radius;
+            b.backgroundColor = UIColor.clearColor;
+            b.layer.cornerRadius = 0;
+            b.layer.shadowOpacity = 0;   // glass brings its own depth
+            b.configuration = glass;
+            return;
+        }
+    }
     view.backgroundColor = tint ? [tint colorWithAlphaComponent:0.9] : UIColor.clearColor;
     view.layer.cornerRadius = radius;
     view.layer.cornerCurve = kCACornerCurveContinuous;
@@ -688,12 +717,12 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
 - (instancetype)init {
     self = [super initWithFrame:CGRectMake(0, 0, 40, 40)];
     self.layer.cornerRadius = 20;
-    PVApplyGlass(self, 20, PVBizOrange());
     self.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:self.bounds].CGPath;
     self.layer.shadowColor = UIColor.blackColor.CGColor;
     self.layer.shadowOpacity = 0.2; self.layer.shadowRadius = 4; self.layer.shadowOffset = CGSizeMake(0, 2);
     [self setImage:[UIImage systemImageNamed:@"briefcase.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
     self.tintColor = UIColor.whiteColor;
+    PVApplyGlass(self, 20, PVBizOrange());
     self.accessibilityLabel = @"Zalỏ Business bán hàng";
     [self addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)]];
     [self addTarget:self action:@selector(tapped) forControlEvents:UIControlEventTouchUpInside];
@@ -889,11 +918,11 @@ static char kQuickKey;
         b = [UIButton buttonWithType:UIButtonTypeCustom];
         b.frame = CGRectMake(0, 0, 34, 34);
         b.layer.cornerRadius = 17;
-        PVApplyGlass(b, 17, PVBizOrange());
         b.layer.shadowPath = [UIBezierPath bezierPathWithOvalInRect:b.bounds].CGPath;
         b.layer.shadowColor = UIColor.blackColor.CGColor; b.layer.shadowOpacity = 0.18; b.layer.shadowRadius = 3; b.layer.shadowOffset = CGSizeMake(0, 1);
         b.tintColor = UIColor.whiteColor;
         [b setImage:[UIImage systemImageNamed:@"gearshape.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
+        PVApplyGlass(b, 17, PVBizOrange());
         b.accessibilityLabel = @"Mở cài đặt Zalỏ Business";
         [b addTarget:PVBookUI.class action:@selector(openFromCard) forControlEvents:UIControlEventTouchUpInside];
         objc_setAssociatedObject(vc, &kQuickKey, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
