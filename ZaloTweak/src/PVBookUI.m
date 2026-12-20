@@ -658,12 +658,12 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
 @end
 @implementation PVFloatButton { CGPoint _start; CGPoint _center; BOOL _dragging; CGRect _placedIn; }
 - (instancetype)init {
-    self = [super initWithFrame:CGRectMake(0, 0, 54, 54)];
-    self.backgroundColor = PVBizOrange();
-    self.layer.cornerRadius = 27;
+    self = [super initWithFrame:CGRectMake(0, 0, 40, 40)];
+    self.backgroundColor = [PVBizOrange() colorWithAlphaComponent:0.9];
+    self.layer.cornerRadius = 20;
     self.layer.shadowColor = UIColor.blackColor.CGColor;
-    self.layer.shadowOpacity = 0.25; self.layer.shadowRadius = 6; self.layer.shadowOffset = CGSizeMake(0, 3);
-    [self setImage:[UIImage systemImageNamed:@"briefcase.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightBold]] forState:UIControlStateNormal];
+    self.layer.shadowOpacity = 0.2; self.layer.shadowRadius = 4; self.layer.shadowOffset = CGSizeMake(0, 2);
+    [self setImage:[UIImage systemImageNamed:@"briefcase.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
     self.tintColor = UIColor.whiteColor;
     self.accessibilityLabel = @"Zalo PV bán hàng";
     [self addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)]];
@@ -683,8 +683,8 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
     NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"pvbiz.floatpos"];
     CGPoint p = saved ? CGPointFromString(saved) : CGPointMake(1, 0.62);   // fractions of the screen
     CGRect safe = UIEdgeInsetsInsetRect(sv.bounds, sv.safeAreaInsets);
-    self.center = CGPointMake(CGRectGetMinX(safe) + 34 + (CGRectGetWidth(safe) - 68) * p.x,
-                              CGRectGetMinY(safe) + 34 + (CGRectGetHeight(safe) - 68) * p.y);
+    self.center = CGPointMake(CGRectGetMinX(safe) + 28 + (CGRectGetWidth(safe) - 56) * p.x,
+                              CGRectGetMinY(safe) + 28 + (CGRectGetHeight(safe) - 56) * p.y);
 }
 - (void)pan:(UIPanGestureRecognizer *)g {
     UIView *sv = self.superview;
@@ -694,7 +694,7 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
     if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
         CGRect safe = UIEdgeInsetsInsetRect(sv.bounds, sv.safeAreaInsets);
         double fx = self.center.x < CGRectGetMidX(safe) ? 0 : 1;   // snap to the nearest side
-        double fy = MIN(1, MAX(0, (self.center.y - CGRectGetMinY(safe) - 34) / MAX(1, CGRectGetHeight(safe) - 68)));
+        double fy = MIN(1, MAX(0, (self.center.y - CGRectGetMinY(safe) - 28) / MAX(1, CGRectGetHeight(safe) - 56)));
         [NSUserDefaults.standardUserDefaults setObject:NSStringFromCGPoint(CGPointMake(fx, fy)) forKey:@"pvbiz.floatpos"];
         _dragging = NO;
         [UIView animateWithDuration:0.25 animations:^{ [self place]; }];
@@ -777,21 +777,21 @@ static char kCardKey;
     UIView *card = objc_getAssociatedObject(vc, &kCardKey);
     if (card && (tv ? [card isDescendantOfView:tv] : vc.navigationItem.rightBarButtonItem != nil)) return;
     if (!card) {
-        card = [[UIView alloc] initWithFrame:CGRectMake(0, 0, vc.view.bounds.size.width, 96)];
+        card = [[UIView alloc] initWithFrame:CGRectMake(0, 0, vc.view.bounds.size.width, 64)];
         UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
         b.backgroundColor = PVBizOrange();
-        b.layer.cornerRadius = 14;
+        b.layer.cornerRadius = 12;
         b.translatesAutoresizingMaskIntoConstraints = NO;
         [b addTarget:PVBookUI.class action:@selector(openFromCard) forControlEvents:UIControlEventTouchUpInside];
-        UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"briefcase.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:26 weight:UIImageSymbolWeightBold]]];
+        UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"briefcase.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightSemibold]]];
         icon.tintColor = UIColor.whiteColor;
         UILabel *title = [UILabel new];
         title.text = @"Zalo PV Business";
-        title.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
+        title.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
         title.textColor = UIColor.whiteColor;
         UILabel *sub = [UILabel new];
         sub.text = @"Sổ khách · chống thu hồi · ghi âm · tự trả lời";
-        sub.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+        sub.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
         sub.textColor = [UIColor colorWithWhite:1 alpha:0.9];
         sub.adjustsFontSizeToFitWidth = YES; sub.minimumScaleFactor = 0.8;
         UIImageView *chev = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
@@ -801,11 +801,11 @@ static char kCardKey;
         [NSLayoutConstraint activateConstraints:@[
             [b.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
             [b.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
-            [b.topAnchor constraintEqualToAnchor:card.topAnchor constant:12],
-            [b.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-8],
-            [icon.leadingAnchor constraintEqualToAnchor:b.leadingAnchor constant:16],
+            [b.topAnchor constraintEqualToAnchor:card.topAnchor constant:8],
+            [b.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-6],
+            [icon.leadingAnchor constraintEqualToAnchor:b.leadingAnchor constant:14],
             [icon.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
-            [title.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:14],
+            [title.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:12],
             [title.bottomAnchor constraintEqualToAnchor:b.centerYAnchor constant:1],
             [sub.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
             [sub.topAnchor constraintEqualToAnchor:b.centerYAnchor constant:3],
@@ -819,13 +819,13 @@ static char kCardKey;
         UIView *old = tv.tableHeaderView;
         if (old && old != card) {
             // keep Zalo's own header under the card
-            UIView *wrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tv.bounds.size.width, 96 + old.frame.size.height)];
-            card.frame = CGRectMake(0, 0, tv.bounds.size.width, 96);
-            old.frame = CGRectMake(0, 96, tv.bounds.size.width, old.frame.size.height);
+            UIView *wrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tv.bounds.size.width, 64 + old.frame.size.height)];
+            card.frame = CGRectMake(0, 0, tv.bounds.size.width, 64);
+            old.frame = CGRectMake(0, 64, tv.bounds.size.width, old.frame.size.height);
             [wrap addSubview:card]; [wrap addSubview:old];
             tv.tableHeaderView = wrap;
         } else {
-            card.frame = CGRectMake(0, 0, tv.bounds.size.width, 96);
+            card.frame = CGRectMake(0, 0, tv.bounds.size.width, 64);
             tv.tableHeaderView = card;
         }
     } else {
@@ -841,24 +841,18 @@ static char kQuickKey;
     UIButton *b = objc_getAssociatedObject(vc, &kQuickKey);
     if (!b) {
         b = [UIButton buttonWithType:UIButtonTypeCustom];
-        b.backgroundColor = PVBizOrange();
-        b.layer.cornerRadius = 24;
-        b.layer.shadowColor = UIColor.blackColor.CGColor; b.layer.shadowOpacity = 0.25; b.layer.shadowRadius = 6; b.layer.shadowOffset = CGSizeMake(0, 3);
+        b.backgroundColor = [PVBizOrange() colorWithAlphaComponent:0.9];
+        b.layer.cornerRadius = 20;
+        b.layer.shadowColor = UIColor.blackColor.CGColor; b.layer.shadowOpacity = 0.2; b.layer.shadowRadius = 4; b.layer.shadowOffset = CGSizeMake(0, 2);
         b.tintColor = UIColor.whiteColor;
-        [b setImage:[UIImage systemImageNamed:@"briefcase.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:18 weight:UIImageSymbolWeightBold]] forState:UIControlStateNormal];
-        [b setTitle:@"  Zalo PV" forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightBold];
-        [b setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-        b.contentEdgeInsets = UIEdgeInsetsMake(0, 18, 0, 20);
+        [b setImage:[UIImage systemImageNamed:@"gearshape.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
         b.accessibilityLabel = @"Mở cài đặt Zalo PV";
         [b addTarget:PVBookUI.class action:@selector(openFromCard) forControlEvents:UIControlEventTouchUpInside];
         objc_setAssociatedObject(vc, &kQuickKey, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (b.superview != host) [host addSubview:b];
-    [b sizeToFit];
-    CGFloat w = MAX(b.bounds.size.width, 150), h = 48;
     UIEdgeInsets s = host.safeAreaInsets;
-    b.frame = CGRectMake(host.bounds.size.width - s.right - w - 16, host.bounds.size.height - s.bottom - h - 16, w, h);
+    b.frame = CGRectMake(host.bounds.size.width - s.right - 40 - 14, host.bounds.size.height - s.bottom - 40 - 14, 40, 40);
     if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
 }
 

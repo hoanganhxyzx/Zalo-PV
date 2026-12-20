@@ -196,20 +196,20 @@ static char kDLKey;
     if (!b) {
         b = [PVDownloadButton buttonWithType:UIButtonTypeCustom];
         b.viewer = viewer;
-        b.frame = CGRectMake(0, 0, 52, 52);
-        b.layer.cornerRadius = 26;
+        b.frame = CGRectMake(0, 0, 40, 40);
+        b.layer.cornerRadius = 20;
         b.backgroundColor = [PVBizOrange() colorWithAlphaComponent:0.92];
         b.tintColor = UIColor.whiteColor;
-        [b setImage:[UIImage systemImageNamed:@"arrow.down.to.line" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightBold]] forState:UIControlStateNormal];
+        [b setImage:[UIImage systemImageNamed:@"arrow.down.to.line" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
         b.accessibilityLabel = @"Tải về";
-        b.layer.shadowColor = UIColor.blackColor.CGColor; b.layer.shadowOpacity = 0.3; b.layer.shadowRadius = 5; b.layer.shadowOffset = CGSizeMake(0, 2);
+        b.layer.shadowColor = UIColor.blackColor.CGColor; b.layer.shadowOpacity = 0.2; b.layer.shadowRadius = 4; b.layer.shadowOffset = CGSizeMake(0, 2);
         [b addTarget:self action:@selector(downloadTapped:) forControlEvents:UIControlEventTouchUpInside];
         objc_setAssociatedObject(viewer, &kDLKey, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     UIView *host = viewer.view;
     if (b.superview != host) [host addSubview:b];
     UIEdgeInsets s = host.safeAreaInsets;
-    b.center = CGPointMake(host.bounds.size.width - s.right - 40, host.bounds.size.height * 0.62);
+    b.center = CGPointMake(host.bounds.size.width - s.right - 32, host.bounds.size.height * 0.62);
     if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
 }
 

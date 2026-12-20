@@ -265,6 +265,47 @@ static void PVAttachTabPress(UIView *v) {
 }
 %end
 
+// Chặn quảng cáo ở tầng dữ liệu: tin "Được tài trợ" trong danh sách chat,
+// quảng cáo trong Nhật ký và Story quảng cáo không được tải về / đưa vào.
+@interface NSObject (PVAdsSel)
+- (void)processRemoveAllOldAds;
+@end
+
+static id PVEmptyLike(id r) {
+    if ([r isKindOfClass:NSArray.class]) return @[];
+    if ([r isKindOfClass:NSOrderedSet.class]) return [NSOrderedSet orderedSet];
+    if ([r isKindOfClass:NSDictionary.class]) return @{};
+    return r;
+}
+
+%hook InboxDataManager
+- (void)_pullInboxAdsFromServer { if (PVMedia.shared.blockAds) return; %orig; }
+- (void)pullRequestZinstantInboxAdsData { if (PVMedia.shared.blockAds) return; %orig; }
+- (void)handleAdsReceive:(id)ads { if (PVMedia.shared.blockAds) return; %orig; }
+- (void)createHistoryWithAdsData:(id)ads { if (PVMedia.shared.blockAds) return; %orig; }
+- (void)checkPullZinstantAdsPromotion {
+    if (!PVMedia.shared.blockAds) { %orig; return; }
+    static BOOL cleaned;
+    if (!cleaned) {
+        cleaned = YES;
+        PVLog(@"ads: removing sponsored chats from the chat list");
+        @try { [(NSObject *)self performSelector:@selector(processRemoveAllOldAds)]; } @catch (NSException *e) {}
+    }
+}
+%end
+
+%hook TimelineState
+- (id)adsFeeds { id r = %orig; return PVMedia.shared.blockAds ? PVEmptyLike(r) : r; }
+%end
+%hook TimelineStateBuilder
+- (id)withAdsFeeds:(id)feeds { return %orig(PVMedia.shared.blockAds ? PVEmptyLike(feeds) : feeds); }
+%end
+
+%hook StoryAdsManager
+- (id)storyAds { id r = %orig; return PVMedia.shared.blockAds ? PVEmptyLike(r) : r; }
++ (id)getStoryAdsMemory { id r = %orig; return PVMedia.shared.blockAds ? PVEmptyLike(r) : r; }
+%end
+
 // Tải video: remember what Zalo plays.
 %hook AVPlayerItem
 - (instancetype)initWithAsset:(AVAsset *)asset automaticallyLoadedAssetKeys:(NSArray *)keys {

@@ -22,6 +22,7 @@ Mở menu: nút cam "Zalo PV" ở tab Cá nhân (`ZSTabMeViewController`), giữ
   "Tin nhắn đã được thu hồi" trong `ALChatTableItemCell` (chạm để xem đủ, chép, mở liên kết).
 
 ## Chặn quảng cáo và tải video (`PVMedia`)
+- Tầng dữ liệu: không tải quảng cáo danh sách chat (`InboxDataManager _pullInboxAdsFromServer`, `pullRequestZinstantInboxAdsData`, `handleAdsReceive:`, `createHistoryWithAdsData:`) và xoá tin "Được tài trợ" cũ (`processRemoveAllOldAds`); `TimelineState.adsFeeds` và `StoryAdsManager.storyAds` trả rỗng.
 - Ẩn các view quảng cáo/khuyến mãi (banner, quảng cáo Nhật ký `ZInstantFeedAdsView`, quảng cáo kênh Video `ZCH*Ads*`…)
   khi chúng gắn vào cửa sổ, layout hoặc bị hiện lại. Bật/tắt trong menu (mặc định bật).
 - Bật nút Lưu sẵn có của Zalo cho Story và ảnh/video Nhật ký của người khác (`-[UXStoryMediaObject isAllowDownloadCurrentStory]`, `-[UXSocialMediaViewControllerContext isAllowSave]`).
