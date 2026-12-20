@@ -716,11 +716,16 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
             if (s.length >= 6) [ids addObject:s];
         } @catch (NSException *e) {}
     }
+    if (!ids.count) return nil;
     @synchronized (self) {
-        for (NSDictionary *entry in _clipChoices) {
-            NSURL *u = entry[@"url"];
-            for (NSString *part in u.pathComponents)
-                if ([ids containsObject:part] || [ids containsObject:part.stringByDeletingPathExtension]) { PVLog(@"clip: exact id"); return u; }
+        // Pre-loaded sources first, then everything recently played.
+        for (NSArray *list in @[ _clipChoices ?: @[], _videos ?: @[] ]) {
+            for (NSDictionary *entry in list) {
+                NSURL *u = entry[@"url"];
+                if (!PVUsableMovieURL(u)) continue;
+                for (NSString *part in u.pathComponents)
+                    if ([ids containsObject:part] || [ids containsObject:part.stringByDeletingPathExtension]) { PVLog(@"clip: exact id"); return u; }
+            }
         }
     }
     return nil;
