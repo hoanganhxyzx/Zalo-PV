@@ -13,6 +13,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CallKit/CallKit.h>
 #import <objc/message.h>
+#import <objc/runtime.h>
 #import <UserNotifications/UserNotifications.h>
 #import "PVAntiRecall.h"
 
@@ -87,13 +88,17 @@ static NSString *PVFold(NSString *s) {
     [nc addObserver:self selector:@selector(becameActive) name:UIApplicationDidBecomeActiveNotification object:nil];
     [PVAutoReply readSigning];
     [PVAutoReply checkPermission];
+    @try {
+        [PVAutoReply wrapNotificationDelegate:UNUserNotificationCenter.currentNotificationCenter.delegate];
+    } @catch (NSException *e) {}
     [nc addObserver:self selector:@selector(interrupted:) name:AVAudioSessionInterruptionNotification object:nil];
 }
 
 - (BOOL)enabled { return [NSUserDefaults.standardUserDefaults boolForKey:PVReplyKeyEnabled]; }
 - (BOOL)notifies { return [NSUserDefaults.standardUserDefaults boolForKey:PVNotifyKeyBackground]; }
-/// Zalo has to stay alive in the background for auto-reply or for banners.
-- (BOOL)keepAlive { return self.enabled || (self.notifies && !PVAutoReply.pushWorks); }
+/// Zalo has to stay alive in the background for auto-reply or for local banners.
+/// Token registration alone does not confirm VNG APNs delivery to a re-signed IPA.
+- (BOOL)keepAlive { return self.enabled || self.notifies; }
 - (BOOL)always { return [NSUserDefaults.standardUserDefaults boolForKey:PVReplyKeyAlways]; }
 - (BOOL)shouldStayQuiet { return UIApplication.sharedApplication.applicationState == UIApplicationStateActive && !self.always; }
 - (NSArray<NSString *> *)recentLog { return [_log copy]; }
@@ -147,10 +152,139 @@ static BOOL gTokenOK, gAuthOK = YES;
         switch (s.authorizationStatus) {
             case UNAuthorizationStatusAuthorized: gAuth = @"bật"; gAuthOK = YES; break;
             case UNAuthorizationStatusDenied: gAuth = @"TẮT"; gAuthOK = NO; break;
-            case UNAuthorizationStatusNotDetermined: gAuth = @"chưa hỏi"; break;
-            default: gAuth = @"tạm thời"; break;
+            case UNAuthorizationStatusNotDetermined: gAuth = @"chưa hỏi"; gAuthOK = NO; break;
+            default: gAuth = @"tạm thời"; gAuthOK = YES; break;
         }
         PVLog(@"push: permission=%@ alert=%ld lock=%ld aps=%@ profile=%d", gAuth, (long)s.alertSetting, (long)s.lockScreenSetting, gApsEnv ?: @"-", gHasProfile);
+    }];
+}
+
+static NSMutableDictionary<NSString *, NSValue *> *gOrigWillPresent;
+static NSMutableSet<NSString *> *gWrappedDelegateClasses;
+
+static void PVWrappedWillPresent(id self, SEL _cmd, UNUserNotificationCenter *center,
+                                 UNNotification *notification,
+                                 void (^completionHandler)(UNNotificationPresentationOptions)) {
+    NSString *ident = notification.request.identifier ?: @"";
+    if ([ident hasPrefix:@"pvbook."] || [ident hasPrefix:@"pv.test."]) {
+        PVLog(@"notify: present local %@", [ident hasPrefix:@"pvbook."] ? @"appt" : @"test");
+        if (completionHandler) {
+            completionHandler(UNNotificationPresentationOptionBanner |
+                              UNNotificationPresentationOptionList |
+                              UNNotificationPresentationOptionSound);
+        }
+        return;
+    }
+    if ([ident hasPrefix:@"pv.msg."]) {
+        if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+            PVLog(@"notify: present msg");
+            if (completionHandler) {
+                completionHandler(UNNotificationPresentationOptionBanner |
+                                  UNNotificationPresentationOptionList |
+                                  UNNotificationPresentationOptionSound);
+            }
+        } else if (completionHandler) {
+            completionHandler(UNNotificationPresentationOptionNone);
+        }
+        return;
+    }
+    NSValue *origVal = nil;
+    @synchronized (PVAutoReply.class) {
+        for (Class c = object_getClass(self); c; c = class_getSuperclass(c)) {
+            origVal = gOrigWillPresent[NSStringFromClass(c)];
+            if (origVal) break;
+        }
+    }
+    if (origVal) {
+        void (*origFn)(id, SEL, UNUserNotificationCenter *, UNNotification *, void (^)(UNNotificationPresentationOptions)) = origVal.pointerValue;
+        origFn(self, _cmd, center, notification, completionHandler);
+    } else if (completionHandler) {
+        completionHandler(UNNotificationPresentationOptionNone);
+    }
+}
+
+/// Modeled on Facebook PV's FBUNUserNotificationCenterDelegate hook:
+/// Zalo's delegate may silence unfamiliar local notification IDs (especially
+/// in Inactive / lock-screen transition states). Wrap whichever delegate is set.
++ (void)wrapNotificationDelegate:(id)delegate {
+    if (!delegate) return;
+    Class cls = object_getClass(delegate);
+    if (!cls) return;
+    NSString *name = NSStringFromClass(cls);
+    SEL sel = @selector(userNotificationCenter:willPresentNotification:withCompletionHandler:);
+    @synchronized (PVAutoReply.class) {
+        if (!gOrigWillPresent) gOrigWillPresent = [NSMutableDictionary dictionary];
+        if (!gWrappedDelegateClasses) gWrappedDelegateClasses = [NSMutableSet set];
+        if ([gWrappedDelegateClasses containsObject:name]) return;
+        [gWrappedDelegateClasses addObject:name];
+        Method m = class_getInstanceMethod(cls, sel);
+        if (m) {
+            IMP orig = method_getImplementation(m);
+            if (orig == (IMP)PVWrappedWillPresent) return;
+            gOrigWillPresent[name] = [NSValue valueWithPointer:(void *)orig];
+            const char *types = method_getTypeEncoding(m);
+            if (!class_addMethod(cls, sel, (IMP)PVWrappedWillPresent, types)) {
+                method_setImplementation(m, (IMP)PVWrappedWillPresent);
+            }
+        } else {
+            class_addMethod(cls, sel, (IMP)PVWrappedWillPresent, "v@:@@@?");
+        }
+    }
+    PVLog(@"notify: delegate wrapped");
+}
+
++ (void)noteNativeNotification:(id)request {
+    if (![request isKindOfClass:UNNotificationRequest.class]) return;
+    NSString *ident = ((UNNotificationRequest *)request).identifier ?: @"";
+    if (!ident.length || [ident hasPrefix:@"pv."] || [ident hasPrefix:@"pvbook."]) return;
+    PVLog(@"push: native request");
+}
+
+/// Modeled on Facebook PV's test notification: verifies local permission,
+/// notification center delivery, and delegate presentation on this signed build.
++ (void)sendTestNotification:(void (^)(NSString *message, BOOL ok))report {
+    NSString *env = gHasProfile ? (gApsEnv ?: @"none") : @"no-profile";
+    BOOL reg = UIApplication.sharedApplication.isRegisteredForRemoteNotifications;
+    UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+    [PVAutoReply wrapNotificationDelegate:center.delegate];
+    [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *s) {
+        void (^reply)(NSString *, BOOL) = ^(NSString *msg, BOOL ok) {
+            dispatch_async(dispatch_get_main_queue(), ^{ if (report) report(msg, ok); });
+        };
+        if (s.authorizationStatus == UNAuthorizationStatusNotDetermined) {
+            [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge
+                                  completionHandler:^(BOOL granted, NSError *err) {
+                [PVAutoReply checkPermission];
+                if (!granted) { reply(@"Chưa cấp quyền thông báo. Hãy bật trong Cài đặt iPhone.", NO); return; }
+                [PVAutoReply sendTestNotification:report];
+            }];
+            return;
+        }
+        if (s.authorizationStatus != UNAuthorizationStatusAuthorized &&
+            s.authorizationStatus != UNAuthorizationStatusProvisional) {
+            gAuthOK = NO;
+            reply(@"iOS đang chặn thông báo của Zalỏ. Hãy bật trong Cài đặt iPhone.", NO);
+            return;
+        }
+        gAuthOK = YES;
+        UNMutableNotificationContent *c = [UNMutableNotificationContent new];
+        c.title = @"Zalỏ Business · Thử thông báo";
+        c.body = [NSString stringWithFormat:@"Thông báo cục bộ hoạt động. aps=%@ · đăng ký=%@", env, reg ? @"có" : @"chưa"];
+        c.sound = UNNotificationSound.defaultSound;
+        if (@available(iOS 15.0, *)) c.interruptionLevel = UNNotificationInterruptionLevelActive;
+        c.userInfo = @{ @"pv" : @1 };
+        UNNotificationRequest *r = [UNNotificationRequest requestWithIdentifier:[@"pv.test." stringByAppendingString:NSUUID.UUID.UUIDString]
+                                                                       content:c
+                                                                       trigger:[UNTimeIntervalNotificationTrigger triggerWithTimeInterval:3.0 repeats:NO]];
+        [center addNotificationRequest:r withCompletionHandler:^(NSError *e) {
+            if (e) {
+                PVLog(@"notify: error %ld", (long)e.code);
+                reply([NSString stringWithFormat:@"iOS từ chối thông báo (mã %ld).", (long)e.code], NO);
+                return;
+            }
+            PVLog(@"notify: scheduled");
+            reply(@"Đã gửi thử! Banner sẽ hiện sau 3 giây (có thể về màn hình chính để thử).", YES);
+        }];
     }];
 }
 
@@ -184,6 +318,9 @@ static BOOL gTokenOK, gAuthOK = YES;
 - (void)becameActive {
     [self stopSilence];
     [PVAutoReply checkPermission];
+    @try {
+        [PVAutoReply wrapNotificationDelegate:UNUserNotificationCenter.currentNotificationCenter.delegate];
+    } @catch (NSException *e) {}
     // Our banners are only a stand-in while Zalo was away; clear them once it is open.
     UNUserNotificationCenter *nc = UNUserNotificationCenter.currentNotificationCenter;
     [nc getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *list) {
@@ -284,11 +421,14 @@ static BOOL gTokenOK, gAuthOK = YES;
         if (group) c.subtitle = @"Tin nhắn nhóm";
         c.body = text.length > 400 ? [[text substringToIndex:400] stringByAppendingString:@"…"] : text;
         c.sound = UNNotificationSound.defaultSound;
+        if (@available(iOS 15.0, *)) c.interruptionLevel = UNNotificationInterruptionLevelActive;
         c.threadIdentifier = thread;
         c.userInfo = @{ @"pv" : @1 };
         UNNotificationRequest *r = [UNNotificationRequest requestWithIdentifier:[@"pv.msg." stringByAppendingString:mkey] content:c trigger:nil];
+        [PVAutoReply wrapNotificationDelegate:UNUserNotificationCenter.currentNotificationCenter.delegate];
         [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:r withCompletionHandler:^(NSError *e) {
-            PVLog(@"notify: %@", e ? @"failed" : @"scheduled");
+            if (e) PVLog(@"notify: error %ld", (long)e.code);
+            else PVLog(@"notify: scheduled");
         }];
     });
 }

@@ -10,6 +10,7 @@
 #import "PVCallUI.h"
 #import <UserNotifications/UserNotifications.h>
 #import "PVLog.h"
+#import "PVDiagnostics.h"
 #import "PVRecorder.h"
 #import "PVAutoReply.h"
 #import "PVBook.h"
@@ -17,7 +18,7 @@
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
 
-NSString *PVVersion(void) { return @"2.9.1"; }
+NSString *PVVersion(void) { return @"2.9.2"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -75,6 +76,74 @@ static UIViewController *PVTopController(void) {
 }
 
 #pragma mark - List
+
+/// Dedicated player controller for call recordings: guarantees Playback category
+/// so audio routes to the main loudspeaker (instead of the earpiece left over
+/// by WebRTC/VoiceChat calls) and ignores the silent switch.
+@interface PVRecordPlayerController : AVPlayerViewController
+@end
+@implementation PVRecordPlayerController {
+    AVAudioSessionCategory _prevCategory;
+    AVAudioSessionMode _prevMode;
+    AVAudioSessionCategoryOptions _prevOptions;
+    BOOL _savedSession;
+}
+- (void)activateSpeakerRoute {
+    if (PVRecorder.shared.recording) return;
+    AVAudioSession *s = AVAudioSession.sharedInstance;
+    if (!_savedSession) {
+        _prevCategory = s.category;
+        _prevMode = s.mode;
+        _prevOptions = s.categoryOptions;
+        _savedSession = YES;
+    }
+    NSError *err = nil;
+    [s setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:&err];
+    [s setActive:YES error:&err];
+    AVAudioSessionPortDescription *out = s.currentRoute.outputs.firstObject;
+    if ([out.portType isEqualToString:AVAudioSessionPortBuiltInReceiver]) {
+        [s setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
+        [s setActive:YES error:nil];
+        out = s.currentRoute.outputs.firstObject;
+    }
+    NSString *kind = @"other";
+    if ([out.portType isEqualToString:AVAudioSessionPortBuiltInSpeaker]) kind = @"speaker";
+    else if ([out.portType isEqualToString:AVAudioSessionPortBuiltInReceiver]) kind = @"receiver";
+    else if ([out.portType isEqualToString:AVAudioSessionPortHeadphones]) kind = @"headphones";
+    else if ([out.portType hasPrefix:@"Bluetooth"]) kind = @"bluetooth";
+    PVLog(@"record: route=%@", kind);
+    self.player.volume = 1.0f;
+}
+- (void)restoreSession {
+    if (!_savedSession || PVRecorder.shared.recording) return;
+    _savedSession = NO;
+    AVAudioSession *s = AVAudioSession.sharedInstance;
+    [s setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+    if (_prevCategory.length && _prevMode.length) {
+        [s setCategory:_prevCategory mode:_prevMode options:_prevOptions error:nil];
+    }
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self activateSpeakerRoute];
+}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self activateSpeakerRoute];
+    [self.player play];
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    if (self.isBeingDismissed || self.isMovingFromParentViewController || !self.presentingViewController) {
+        [self.player pause];
+        [self restoreSession];
+    }
+}
+- (void)dealloc {
+    [self.player pause];
+    [self restoreSession];
+}
+@end
 
 @interface PVRecordsController : UITableViewController
 @end
@@ -230,10 +299,18 @@ static UIViewController *PVTopController(void) {
     if (ip.section != 1 || _items.count == 0) return;
     PVRecording *r = _items[ip.row];
     UIAlertController *s = [UIAlertController alertControllerWithTitle:r.name message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    [s addAction:[UIAlertAction actionWithTitle:@"Nghe" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-        AVPlayerViewController *p = [AVPlayerViewController new];
+    [s addAction:[UIAlertAction actionWithTitle:@"Nghe (loa ngoài)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        PVRecordPlayerController *p = [PVRecordPlayerController new];
         p.player = [AVPlayer playerWithURL:r.file];
-        [self presentViewController:p animated:YES completion:^{ [p.player play]; }];
+        p.player.volume = 1.0f;
+        [p activateSpeakerRoute];
+        [self presentViewController:p animated:YES completion:^{
+            [p activateSpeakerRoute];
+            [p.player play];
+        }];
+    }]];
+    [s addAction:[UIAlertAction actionWithTitle:@"Lưu vào Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        PVPresentDetached([[UIDocumentPickerViewController alloc] initForExportingURLs:@[ r.file ] asCopy:YES], nil);
     }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Chia sẻ" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         PVPresentDetached([[UIActivityViewController alloc] initWithActivityItems:@[ r.file ] applicationActivities:nil], nil);
@@ -431,7 +508,7 @@ static UIViewController *PVTopController(void) {
 
 @interface PVRootController : UITableViewController
 @end
-@implementation PVRootController { BOOL _chat; }
+@implementation PVRootController { BOOL _chat, _readingLog; }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -518,16 +595,16 @@ static UIViewController *PVTopController(void) {
         c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (ip.row == 6) {
         c.textLabel.text = @"Thông báo khi chạy nền";
-        c.detailTextLabel.text = [@"Báo tin khi app đang chạy nền. Sau khi vuốt tắt, cần thông báo từ máy chủ. " stringByAppendingString:PVAutoReply.pushSummary];
+        c.detailTextLabel.text = [@"Báo tin khi app đang chạy nền. Chạm dòng này để gửi thông báo thử (3 giây). " stringByAppendingString:PVAutoReply.pushSummary];
         c.detailTextLabel.numberOfLines = 0;
         icon = @"bell.badge.fill";
         UISwitch *sw = [UISwitch new]; sw.onTintColor = PVOrange();
         sw.on = [d boolForKey:PVNotifyKeyBackground];
         [sw addTarget:self action:@selector(notifyToggled:) forControlEvents:UIControlEventValueChanged];
-        c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+        c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (ip.row == 5) {
-        c.textLabel.text = @"Gửi nhật ký lỗi";
-        c.detailTextLabel.text = @"Gửi tệp pvzalo.log qua Telegram, Zalo...";
+        c.textLabel.text = @"Xuất nhật ký lỗi";
+        c.detailTextLabel.text = @"Chép nhật ký hoặc lưu bản đã lọc vào Tệp";
         icon = @"doc.text.magnifyingglass";
     } else if (ip.row == 4) {
         c.textLabel.text = @"Ảnh, video, Story, link Safari";
@@ -554,7 +631,9 @@ static UIViewController *PVTopController(void) {
 }
 - (void)notifyToggled:(UISwitch *)sw {
     [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVNotifyKeyBackground];
-    if (sw.on) [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge completionHandler:^(BOOL g, NSError *e) {}];
+    if (sw.on) [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge completionHandler:^(BOOL g, NSError *e) {
+        [PVAutoReply checkPermission];
+    }];
 }
 - (void)adsToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVAdsKeyBlock]; }
 - (void)quickToggled:(UISwitch *)sw {
@@ -572,56 +651,47 @@ static UIViewController *PVTopController(void) {
     if (k == 0) vc = ip.row == 0 ? [PVBookUI templatesControllerPicking:YES] : [PVBookUI controllerForCurrentChat];
     else if (k == 1) vc = ip.row == 0 ? [PVBookUI customersController] : ip.row == 1 ? [PVBookUI templatesControllerPicking:NO] : ip.row == 2 ? [PVBookUI appointmentsController] : nil;
     else if (k == 2) vc = ip.row == 0 ? [PVRecordsController new] : ip.row == 1 ? [PVAutoReplyController new] : ip.row == 2 ? [PVAntiRecall archiveController] : ip.row == 4 ? [PVMedia videosController] : nil;
-    if (k == 2 && ip.row == 5) {
-        NSURL *f = PVLogFile();
-        NSData *all = [NSData dataWithContentsOfURL:f];
-        if (!all.length) { [PVBookUI toast:@"Chưa có nhật ký"]; return; }
-        // Share a fixed copy (.txt), never the live file Zalỏ keeps writing to:
-        // a file that changes while another app reads it can crash the share.
-        // Export only diagnostic categories. Older files may include names and media URLs.
-        NSString *raw = [[NSString alloc] initWithData:all encoding:NSUTF8StringEncoding];
-        if (!raw) { [PVBookUI toast:@"Nhật ký không hợp lệ"]; return; }
-        NSMutableString *safe = [NSMutableString string];
-        [raw enumerateLinesUsingBlock:^(NSString *line, BOOL *stop) {
-            if (line.length < 27) return;
-            NSString *body = [line substringFromIndex:26];
-            NSString *event = nil;
-            if ([body hasPrefix:@"ZaloPV "] && [body containsString:@" loaded"]) event = [body componentsSeparatedByString:@" loaded"].firstObject;
-            else if ([body hasPrefix:@"album: "]) event = [body isEqualToString:@"album: saved"] ? @"album: saved" : @"album: failed";
-            else if ([body hasPrefix:@"download: "]) event = ([body containsString:@"(null)"] || [body containsString:@"unavailable"]) ? @"download: unavailable" : @"download: requested";
-            else if ([body hasPrefix:@"notify: "]) event = ([body hasSuffix:@"shown"] || [body hasSuffix:@"scheduled"]) ? @"notify: scheduled" : @"notify: error";
-            else if ([body hasPrefix:@"push: permission="]) event = body;
-            else if ([body hasPrefix:@"push: token "]) event = [body containsString:@"đã đăng ký"] ? @"push: registered" : @"push: registration error";
-            else if ([body hasPrefix:@"app: active"]) event = @"app: active";
-            else if ([body hasPrefix:@"zch: "]) event = [body containsString:@"(none)"] ? @"video: no source" : @"video: event";
-            if (event.length) [safe appendFormat:@"%@ %@\n",[line substringToIndex:25],event];
+    if (k == 2 && ip.row == 6) {
+        [PVAutoReply sendTestNotification:^(NSString *msg, BOOL ok) {
+            [PVBookUI toast:msg];
+            [self.tableView reloadData];
         }];
-        if (!safe.length) { [PVBookUI toast:@"Không có sự kiện để chia sẻ"]; return; }
-        if (safe.length > 39000) {
-            NSRange cut = [safe rangeOfString:@"\n" options:0 range:NSMakeRange(safe.length-39000,39000)];
-            if (cut.location != NSNotFound) [safe deleteCharactersInRange:NSMakeRange(0,NSMaxRange(cut))];
-        }
-        NSURL *copy = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:
-            [NSString stringWithFormat:@"PV-%@.txt",NSUUID.UUID.UUIDString]];
-        if (![safe writeToURL:copy atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
-            [PVBookUI toast:@"Không ghi được bản nhật ký"]; return;
-        }
-        UITableViewCell *cell = [t cellForRowAtIndexPath:ip];
-        UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Gửi nhật ký lỗi" message:@"Chép rồi dán vào tin nhắn là nhanh nhất." preferredStyle:UIAlertControllerStyleActionSheet];
-        [s addAction:[UIAlertAction actionWithTitle:@"Chép nhật ký (dán vào tin nhắn)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":safe.copy}]
-                options:@{UIPasteboardOptionLocalOnly:@YES,UIPasteboardOptionExpirationDate:[NSDate dateWithTimeIntervalSinceNow:180]}];
-            [PVBookUI toast:@"Đã chép nhật ký, mở tin nhắn rồi Dán"];
-        }]];
-        [s addAction:[UIAlertAction actionWithTitle:@"Lưu vào ứng dụng Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            PVPresentDetached([[UIDocumentPickerViewController alloc] initForExportingURLs:@[ copy ] asCopy:YES], nil);
-        }]];
-        [s addAction:[UIAlertAction actionWithTitle:@"Chia sẻ tệp…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            PVPresentDetached([[UIActivityViewController alloc] initWithActivityItems:@[ copy ] applicationActivities:nil], cell);
-        }]];
-        [s addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
-        s.popoverPresentationController.sourceView = cell;
-        [self presentViewController:s animated:YES completion:nil];
+        return;
+    }
+    if (k == 2 && ip.row == 5) {
+        if (_readingLog) return;
+        _readingLog = YES;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+            @autoreleasepool {
+                NSString *raw = [NSString stringWithContentsOfURL:PVLogFile() encoding:NSUTF8StringEncoding error:nil];
+                NSString *safe = PVPublicDiagnostics(raw);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    self->_readingLog = NO;
+                    if (!self.viewIfLoaded.window || self.presentedViewController ||
+                        self.navigationController.topViewController != self ||
+                        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+                    if (!safe.length) { [PVBookUI toast:@"Chưa có sự kiện để xuất"]; return; }
+                    UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Xuất nhật ký lỗi"
+                        message:@"Chép rồi dán vào tin nhắn. Muốn gửi tệp, hãy lưu trước rồi mở ứng dụng Tệp để gửi."
+                        preferredStyle:UIAlertControllerStyleActionSheet];
+                    [s addAction:[UIAlertAction actionWithTitle:@"Chép nhật ký" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+                        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":safe}]
+                            options:@{UIPasteboardOptionLocalOnly:@YES,UIPasteboardOptionExpirationDate:[NSDate dateWithTimeIntervalSinceNow:180]}];
+                        [PVBookUI toast:@"Đã chép. Dán trong vòng 3 phút."];
+                    }]];
+                    [s addAction:[UIAlertAction actionWithTitle:@"Lưu vào Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+                        NSURL *copy = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:
+                            [NSString stringWithFormat:@"PV-%@.txt",NSUUID.UUID.UUIDString]];
+                        if (![safe writeToURL:copy atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
+                            [PVBookUI toast:@"Không ghi được bản nhật ký"]; return;
+                        }
+                        PVPresentDetached([[UIDocumentPickerViewController alloc] initForExportingURLs:@[copy] asCopy:YES],nil);
+                    }]];
+                    [s addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+                    PVPresentDetached(s,[t cellForRowAtIndexPath:ip]);
+                });
+            }
+        });
         return;
     }
     if (k == 3) {

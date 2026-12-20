@@ -15,6 +15,7 @@
 
 #import <UIKit/UIKit.h>
 #import <CallKit/CallKit.h>
+#import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
 #import "PVRecorder.h"
 #import "PVCallUI.h"
@@ -135,6 +136,20 @@ static NSArray<NSURL *> *PVLocalCopies(NSArray<NSURL *> *urls) {
 }
 - (void)application:(UIApplication *)app didFailToRegisterForRemoteNotificationsWithError:(NSError *)error {
     [PVAutoReply notePushToken:NO error:error];
+    %orig;
+}
+%end
+
+// Modeled on Facebook PV's FBPLocalNotify.xm: wrap whichever delegate Zalo sets
+// so our local banners (pv.msg., pvbook., pv.test.) are never silenced, and
+// observe native requests for diagnostics.
+%hook UNUserNotificationCenter
+- (void)setDelegate:(id<UNUserNotificationCenterDelegate>)delegate {
+    [PVAutoReply wrapNotificationDelegate:delegate];
+    %orig;
+}
+- (void)addNotificationRequest:(UNNotificationRequest *)request withCompletionHandler:(void (^)(NSError *error))completionHandler {
+    [PVAutoReply noteNativeNotification:request];
     %orig;
 }
 %end

@@ -9,11 +9,17 @@
 
 #import "PVMedia.h"
 #import "PVAlbum.h"
+#import "PVClip.h"
+#import "PVCallUI.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+
 @interface PVMedia (HLS)
 - (void)saveHLS:(NSURL *)url from:(UIButton *)button;
 @end
 @interface PVMedia (Private)
 - (void)saveVideo:(NSURL *)url from:(UIButton *)button;
+- (void)chooseClipFrom:(UIButton *)button;
+- (void)pickMovie;
 @end
 #import "PVBookUI.h"
 #import "PVLog.h"
@@ -29,12 +35,16 @@ NSString *const PVMediaKeyOriginal = @"pvmedia.original";
 NSString *const PVLinkKeySafari = @"pvlink.safari";
 
 
-static char kItemKey2, kCellDLKey, kTriedKey;
+static char kItemKey2, kCellDLKey, kFlashKey, kOriginalIconKey;
 
 #pragma mark - Download feedback (like Facebook PV: no progress UI, a tick when done)
 
 static void PVDownloadStarted(UIButton *b) {
-    dispatch_async(dispatch_get_main_queue(), ^{ b.enabled = NO; b.alpha = 0.45; });
+    if (!b) return;
+    if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ PVDownloadStarted(b); }); return; }
+    b.enabled = NO; b.alpha = 0.45;
+    objc_setAssociatedObject(b,&kFlashKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [b setImage:objc_getAssociatedObject(b,&kOriginalIconKey) forState:UIControlStateNormal];
 }
 
 static void PVDownloadFinished(UIButton *b, BOOL ok, NSString *message) {
@@ -43,9 +53,13 @@ static void PVDownloadFinished(UIButton *b, BOOL ok, NSString *message) {
         UINotificationFeedbackGenerator *h = [UINotificationFeedbackGenerator new];
         [h notificationOccurred:ok ? UINotificationFeedbackTypeSuccess : UINotificationFeedbackTypeError];
         if (b) {
-            UIImage *old = [b imageForState:UIControlStateNormal];
+            NSObject *flash = [NSObject new];
+            objc_setAssociatedObject(b,&kFlashKey,flash,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [b setImage:[UIImage systemImageNamed:ok ? @"checkmark" : @"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightBold]] forState:UIControlStateNormal];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [b setImage:old forState:UIControlStateNormal]; });
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if (objc_getAssociatedObject(b,&kFlashKey) == flash)
+                    [b setImage:objc_getAssociatedObject(b,&kOriginalIconKey) forState:UIControlStateNormal];
+            });
         }
         if (message.length) [PVBookUI toast:message];
     });
@@ -62,6 +76,7 @@ static UIButton *PVMakeDownloadButton(Class cls) {
     b.imageView.contentMode = UIViewContentModeScaleAspectFit;
     b.layer.shadowColor = UIColor.blackColor.CGColor;
     b.layer.shadowOpacity = 0.55; b.layer.shadowRadius = 3; b.layer.shadowOffset = CGSizeZero;
+    objc_setAssociatedObject(b,&kOriginalIconKey,[b imageForState:UIControlStateNormal],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     b.exclusiveTouch = YES;
     b.accessibilityLabel = @"Tải về";
     return b;
@@ -72,6 +87,9 @@ static CGPoint PVDownloadSpot(UIView *host) {
     UIEdgeInsets s = host.window ? host.window.safeAreaInsets : host.safeAreaInsets;
     return CGPointMake(host.bounds.size.width - s.right - 26, MAX(s.top, 20) + 41 + 44);
 }
+
+@interface PVMedia () <UIDocumentPickerDelegate>
+@end
 
 @implementation PVMedia {
     NSSet<Class> *_adClasses;
@@ -156,14 +174,13 @@ static BOOL PVIsZaloHost(NSString *host) {
 #pragma mark - Videos
 
 - (void)noteVideoURL:(NSURL *)url {
-    if (!url) return;
-    static NSMutableSet *seen; if (!seen) seen = [NSMutableSet set];
-    if (![seen containsObject:url]) { [seen addObject:url]; PVLog(@"video: playing %@://%@ ext=%@", url.scheme, url.host, url.pathExtension); }
-    NSString *ext = url.pathExtension.lowercaseString;
-    if ([@[ @"m4a", @"aac", @"mp3", @"wav", @"amr", @"caf", @"opus" ] containsObject:ext]) return;   // voice messages
-    if (![url.scheme hasPrefix:@"http"] && !url.isFileURL) return;
+    if (!PVUsableMovieURL(url)) return;
+    if ([@[@"wav",@"amr",@"caf",@"opus"] containsObject:url.pathExtension.lowercaseString]) return;
     @synchronized (self) {
-        for (NSDictionary *v in _videos) if ([v[@"url"] isEqual:url]) { [_videos removeObject:v]; break; }
+        NSUInteger i = [_videos indexOfObjectPassingTest:^BOOL(NSDictionary *v, NSUInteger idx, BOOL *stop) {
+            return [v[@"url"] isEqual:url];
+        }];
+        if (i != NSNotFound) [_videos removeObjectAtIndex:i];
         [_videos insertObject:@{ @"url": url, @"at": NSDate.date } atIndex:0];
         if (_videos.count > 15) [_videos removeLastObject];
     }
@@ -203,7 +220,7 @@ static NSArray<NSURL *> *PVURLsOfItem(id item) {
 
 static NSURL *PVBestURL(NSArray<NSURL *> *urls) {
     NSURL *best = nil; NSInteger score = NSIntegerMin;
-    for (NSURL *u in urls) { NSInteger s = PVQualityScore(u); if (s > score) { score = s; best = u; } }
+    for (NSURL *u in urls) { if (!PVUsableMovieURL(u)) continue; NSInteger s = PVQualityScore(u); if (s > score) { score = s; best = u; } }
     return best;
 }
 
@@ -214,31 +231,52 @@ static NSURL *PVBestURL(NSArray<NSURL *> *urls) {
 
 - (NSArray *)recentVideos { @synchronized (self) { return [_videos copy]; } }
 
+- (void)pickMovie {
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:@[UTTypeMovie] asCopy:YES];
+    picker.allowsMultipleSelection = NO;
+    picker.delegate = self;
+    PVPresentDetached(picker,nil);
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller { PVLog(@"clip: cancelled"); }
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *file = urls.firstObject;
+    if (!file.isFileURL) { [PVBookUI toast:@"Không nhận được tệp video."]; return; }
+    PVLog(@"clip: file");
+    [PVBookUI toast:@"Đang lưu video vào Ảnh…"];
+    PVSaveLocalMovie(file,NO,^(BOOL ok,NSString *message) {
+        PVLog(@"album: %@",ok ? @"saved" : message);
+        PVDownloadFinished(nil,ok,message);
+    });
+}
+
+- (void)chooseClipFrom:(UIButton *)button {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Chọn video để lưu vào Ảnh"
+        message:@"Trình phát chưa cung cấp tệp cho clip này. Bạn có thể chọn video đã mở hoặc chọn bản gốc từ Tệp."
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    if (self.recentVideos.count) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Xem danh sách video gần đây" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            UIViewController *list = [PVMedia videosController];
+            list.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+                target:list action:@selector(closeVideos)];
+            PVPresentDetached([[UINavigationController alloc] initWithRootViewController:list],nil);
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Chọn video từ Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [self pickMovie];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    PVPresentDetached(sheet,button);
+}
+
 - (void)saveVideo:(NSURL *)url { [self saveVideo:url from:nil]; }
 
 - (void)saveVideo:(NSURL *)url from:(UIButton *)button {
-    if ([url.pathExtension.lowercaseString isEqualToString:@"m3u8"]) { [self saveHLS:url from:button]; return; }
+    if (!PVUsableMovieURL(url)) { [self chooseClipFrom:button]; return; }
+    if (!url.isFileURL && [url.pathExtension.lowercaseString isEqualToString:@"m3u8"]) { [self saveHLS:url from:button]; return; }
     PVDownloadStarted(button);
-    // Zalo's video CDN keeps each rendition under /<height>/ in the same signed
-    // folder: ask for 1080p first, fall back to what was playing.
-    if (!url.isFileURL && ![objc_getAssociatedObject(url, &kTriedKey) boolValue]) {
-        NSString *s = url.absoluteString;
-        NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"/(240|360|480|540|720)/" options:0 error:nil];
-        NSTextCheckingResult *m1 = [re firstMatchInString:s options:0 range:NSMakeRange(0, s.length)];
-        if (m1 && [url.host hasSuffix:@"zadn.vn"]) {
-            NSURL *hd = [NSURL URLWithString:[s stringByReplacingCharactersInRange:m1.range withString:@"/1080/"]];
-            NSMutableURLRequest *head = [NSMutableURLRequest requestWithURL:hd];
-            head.HTTPMethod = @"HEAD"; head.timeoutInterval = 8;
-            [[NSURLSession.sharedSession dataTaskWithRequest:head completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
-                NSInteger code = [(NSHTTPURLResponse *)r statusCode];
-                NSURL *pick = (code >= 200 && code < 300) ? hd : url;
-                PVLog(@"video: 1080p %@ (HTTP %ld)", pick == hd ? @"available" : @"not available", (long)code);
-                objc_setAssociatedObject(pick, &kTriedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                [self saveVideo:pick from:button];
-            }] resume];
-            return;
-        }
-    }
     void (^toPhotos)(NSURL *,BOOL) = ^(NSURL *file, BOOL temporary) {
         PVSaveLocalMovie(file,temporary,^(BOOL ok,NSString *message) {
             PVLog(@"album: %@",ok ? @"saved" : message);
@@ -246,18 +284,21 @@ static NSURL *PVBestURL(NSArray<NSURL *> *urls) {
         });
     };
     if (url.isFileURL) { toPhotos(url,NO); return; }
+    [PVBookUI toast:@"Đang tải video…"];
     [[NSURLSession.sharedSession downloadTaskWithURL:url completionHandler:^(NSURL *tmp, NSURLResponse *resp, NSError *err) {
         NSString *type = resp.MIMEType.lowercaseString ?: @"";
         NSInteger code = [resp isKindOfClass:NSHTTPURLResponse.class] ? [(NSHTTPURLResponse *)resp statusCode] : 0;
-        if (code < 200 || code >= 300) {
+        if (code != 200 || ![resp.URL.scheme.lowercaseString isEqualToString:@"https"]) {
             PVDownloadFinished(button,NO,@"Không tải được video. Kiểm tra mạng và mở lại video."); return;
         }
-        if (!tmp || err || [type containsString:@"mpegurl"] || [type hasPrefix:@"text/"]) {
+        if (!err && [type containsString:@"mpegurl"]) { [self saveHLS:resp.URL from:button]; return; }
+        if (!tmp || err || [type hasPrefix:@"text/"] || [type containsString:@"json"]) {
             PVLog(@"video: download failed %ld", (long)err.code);
             PVDownloadFinished(button, NO, @"Không tải được video này");
             return;
         }
-        NSString *ext = [type containsString:@"quicktime"] ? @"mov" : @"mp4";
+        NSString *ext = [type containsString:@"quicktime"] ? @"mov" :
+            ([type containsString:@"mp2t"] || [url.pathExtension.lowercaseString isEqualToString:@"ts"] ? @"ts" : @"mp4");
         NSURL *dst = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:
                       [NSString stringWithFormat:@"ZaloPV-%@.%@", NSUUID.UUID.UUIDString, ext]];
         if (![NSFileManager.defaultManager moveItemAtURL:tmp toURL:dst error:nil]) {
@@ -277,12 +318,16 @@ static NSData *PVFetchSync(NSURL *u, NSInteger *status) {
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:u];
     r.timeoutInterval = 30;
-    [[NSURLSession.sharedSession dataTaskWithRequest:r completionHandler:^(NSData *d, NSURLResponse *resp, NSError *e) {
-        code = [(NSHTTPURLResponse *)resp statusCode];
-        if (!e && code >= 200 && code < 300) out = d;
+    if (![u.scheme.lowercaseString isEqualToString:@"https"]) return nil;
+    NSURLSessionDataTask *task = [NSURLSession.sharedSession dataTaskWithRequest:r completionHandler:^(NSData *d, NSURLResponse *resp, NSError *e) {
+        code = [resp isKindOfClass:NSHTTPURLResponse.class] ? [(NSHTTPURLResponse *)resp statusCode] : 0;
+        if (!e && code == 200 && [resp.URL.scheme.lowercaseString isEqualToString:@"https"]) out = d;
         dispatch_semaphore_signal(sem);
-    }] resume];
-    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC));
+    }];
+    [task resume];
+    if (dispatch_semaphore_wait(sem,dispatch_time(DISPATCH_TIME_NOW,45 * NSEC_PER_SEC))) {
+        [task cancel]; if (status) *status = 0; return nil;
+    }
     if (status) *status = code;
     return out;
 }
@@ -299,22 +344,15 @@ static NSString *PVAttr(NSString *line, NSString *name) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSURL *list = url;
         NSInteger code = 0;
-        // Same folder layout as the feed CDN: try the 1080p rendition first.
-        NSString *s = url.absoluteString;
-        NSRange r720 = [s rangeOfString:@"/720/"];
-        NSData *text = nil;
-        if (r720.location != NSNotFound) {
-            NSURL *hd = [NSURL URLWithString:[s stringByReplacingCharactersInRange:r720 withString:@"/1080/"]];
-            text = PVFetchSync(hd, &code);
-            if (text) list = hd;
-            PVLog(@"zch: 1080p %@ (HTTP %ld)", text ? @"available" : @"not available", (long)code);
-        }
-        if (!text) text = PVFetchSync(list, &code);
+        NSData *text = PVFetchSync(list, &code);
         NSString *body = text ? [[NSString alloc] initWithData:text encoding:NSUTF8StringEncoding] : nil;
         if (![body hasPrefix:@"#EXTM3U"]) { PVLog(@"zch: playlist failed HTTP %ld", (long)code); PVDownloadFinished(button, NO, @"Không tải được danh sách video"); return; }
+        if ([body containsString:@"#EXT-X-SESSION-KEY:"] || [body containsString:@"TYPE=AUDIO"]) {
+            PVDownloadFinished(button,NO,@"Video được bảo vệ hoặc có âm thanh tách riêng. Hãy chọn tệp gốc."); return;
+        }
         // Master playlist: pick the highest-bandwidth variant.
         if ([body containsString:@"#EXT-X-STREAM-INF"]) {
-            NSArray *lines = [body componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
+            NSArray *lines = [[body stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"] componentsSeparatedByString:@"\n"];
             long best = -1; NSURL *pick = nil;
             for (NSUInteger i = 0; i + 1 < lines.count; i++) {
                 if (![lines[i] hasPrefix:@"#EXT-X-STREAM-INF"]) continue;
@@ -328,12 +366,17 @@ static NSString *PVAttr(NSString *line, NSString *name) {
             body = text ? [[NSString alloc] initWithData:text encoding:NSUTF8StringEncoding] : nil;
             if (![body hasPrefix:@"#EXTM3U"]) { PVDownloadFinished(button, NO, @"Không tải được video"); return; }
         }
+        if (![body containsString:@"#EXT-X-ENDLIST"] || [body containsString:@"BYTERANGE"] ||
+            [body containsString:@"#EXT-X-DISCONTINUITY"] || [body containsString:@"#EXT-X-GAP"]) {
+            PVDownloadFinished(button,NO,@"Chưa thể lưu trọn vẹn luồng này. Hãy chọn tệp gốc."); return;
+        }
         NSMutableArray<NSURL *> *segs = [NSMutableArray array];
         NSURL *initURL = nil;
         for (NSString *raw in [body componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
             NSString *line = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
             if (!line.length) continue;
             if ([line hasPrefix:@"#EXT-X-MAP:"]) {
+                if (initURL || segs.count) { PVDownloadFinished(button,NO,@"Không thể ghép các đoạn video khác định dạng."); return; }
                 NSString *part = PVAttr(line,@"URI");
                 initURL = part ? [NSURL URLWithString:part relativeToURL:list].absoluteURL : nil;
                 if (![initURL.scheme.lowercaseString isEqualToString:@"https"]) {
@@ -359,8 +402,10 @@ static NSString *PVAttr(NSString *line, NSString *name) {
         if (!fh) { PVDownloadFinished(button,NO,@"Không tạo được tệp video."); return; }
         if (initURL) [segs insertObject:initURL atIndex:0];
         BOOL complete = YES;
+        NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 180;
         for (NSURL *segment in segs) {
             @autoreleasepool {
+                if (NSProcessInfo.processInfo.systemUptime >= deadline) { complete = NO; break; }
                 NSData *data = PVFetchSync(segment,NULL);
                 if (!data.length || ![fh writeData:data error:nil]) { complete = NO; break; }
             }
@@ -478,6 +523,7 @@ static char kDLKey;
 }
 
 static id PVFindItemIn(UIView *v, int depth) {
+    if (!v || v.hidden || v.alpha < 0.01) return nil;
     id item = objc_getAssociatedObject(v, &kItemKey2);
     if (item) return item;
     if (depth > 8) return nil;
@@ -516,17 +562,6 @@ static id PVFindItemIn(UIView *v, int depth) {
     if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
 }
 
-static NSURL *PVURLFromPlayerLayers(CALayer *layer, int depth) {
-    if ([layer isKindOfClass:AVPlayerLayer.class]) {
-        AVAsset *a = ((AVPlayerLayer *)layer).player.currentItem.asset;
-        if ([a isKindOfClass:AVURLAsset.class]) return ((AVURLAsset *)a).URL;
-    }
-    if (depth > 12) return nil;
-    for (CALayer *s in layer.sublayers) { NSURL *u = PVURLFromPlayerLayers(s, depth + 1); if (u) return u; }
-    return nil;
-}
-
-
 #pragma mark - Current player only
 // Do not walk arbitrary objects or Swift memory on a tap.
 static NSURL *PVHTTP(id v) {
@@ -546,11 +581,14 @@ static NSMutableDictionary<NSString *, NSURL *> *gZchPrecache;
 - (void)noteZChannelPrecache:(id)url {
     static int n;
     NSURL *u = PVHTTP(url);
-    if (!u) return;
+    if (!PVUsableMovieURL(u)) return;
     if (n++ < 3) PVLog(@"zch: precache available");
+    NSSet *skip = [NSSet setWithArray:@[@"playlist", @"manifest", @"download", @"streaming", @"master.m3u8", @"index.m3u8", @"playlist.m3u8"]];
     @synchronized (self) {
         if (!gZchPrecache) gZchPrecache = [NSMutableDictionary dictionary];
-        for (NSString *part in u.pathComponents) if (part.length >= 8) gZchPrecache[part] = u;
+        for (NSString *part in u.pathComponents) {
+            if (part.length >= 8 && ![skip containsObject:part.lowercaseString]) gZchPrecache[part] = u;
+        }
         if (gZchPrecache.count > 600) [gZchPrecache removeAllObjects];
     }
 }
@@ -560,10 +598,18 @@ static NSMutableDictionary<NSString *, NSURL *> *gZchPrecache;
 - (NSURL *)zchURLForCell:(UIView *)cell {
     id video = PVKVm(cell,@"video");
     if (!video) return nil;
-    NSString *vid = nil, *enc = nil;
+    id vid = nil, enc = nil;
     @try { vid = [video valueForKey:@"id"]; enc = [video valueForKey:@"encodedId"]; } @catch (NSException *e) {}
+    NSMutableArray<NSString *> *keys = [NSMutableArray array];
+    for (id raw in @[ enc ?: @"", vid ?: @"" ]) {
+        if ([raw isKindOfClass:NSString.class] && [raw length]) [keys addObject:raw];
+        else if ([raw isKindOfClass:NSNumber.class]) [keys addObject:[raw stringValue]];
+    }
     @synchronized (self) {
-        for (NSString *key in @[ enc ?: @"", vid ?: @"" ]) if ([key isKindOfClass:NSString.class] && key.length && gZchPrecache[key]) return gZchPrecache[key];
+        for (NSString *key in keys) {
+            NSURL *u = gZchPrecache[key];
+            if (PVUsableMovieURL(u)) return u;
+        }
     }
     return nil;
 }
@@ -571,12 +617,31 @@ static NSMutableDictionary<NSString *, NSURL *> *gZchPrecache;
 - (void)cellDownloadTapped:(UIButton *)b {
     UIView *cell = b.superview;
     while (cell && ![cell isKindOfClass:UICollectionViewCell.class] && ![cell isKindOfClass:UITableViewCell.class]) cell = cell.superview;
-    id item = PVFindItemIn(cell ?: b.superview, 0);
-    NSURL *u = [item isKindOfClass:NSURL.class] ? item : (item ? PVBestURL(PVURLsOfItem(item)) : nil);
-    if (!u) u = PVURLFromPlayerLayers((cell ?: b.superview).layer, 0);
-    if (!u && cell) u = [self zchURLForCell:cell];
-    PVLog(@"download: current clip %@",u ? @"ready" : @"unavailable");
-    if (u) [self saveVideo:u from:b]; else PVDownloadFinished(b, NO, @"Chưa có video để lưu. Đợi video phát rồi thử lại.");
+    if (!b.enabled || !b.window) return;
+    BOOL ambiguous = NO;
+    AVAsset *asset = PVCurrentAsset(cell ?: b.superview,&ambiguous);
+    if (ambiguous) { PVLog(@"clip: ambiguous"); [self chooseClipFrom:b]; return; }
+    if ([asset isKindOfClass:AVComposition.class]) {
+        PVLog(@"clip: composition");
+        PVDownloadStarted(b);
+        [PVBookUI toast:@"Đang chuẩn bị video…"];
+        PVSaveComposition((AVComposition *)asset,^(BOOL ok,NSString *message) {
+            PVLog(@"album: %@",ok ? @"saved" : message);
+            PVDownloadFinished(b,ok,message);
+        });
+        return;
+    }
+    NSURL *u = [asset isKindOfClass:AVURLAsset.class] ? ((AVURLAsset *)asset).URL : nil;
+    if (asset && !PVUsableMovieURL(u)) { PVLog(@"clip: unsupported"); [self chooseClipFrom:b]; return; }
+    if (u) { PVLog(@"clip: player"); [self saveVideo:u from:b]; return; }
+    if (cell) u = [self zchURLForCell:cell];
+    if (!u) {
+        id item = PVFindItemIn(cell ?: b.superview,0);
+        u = [item isKindOfClass:NSURL.class] ? item : (item ? PVBestURL(PVURLsOfItem(item)) : nil);
+    }
+    if (PVUsableMovieURL(u)) { PVLog(@"clip: matched"); [self saveVideo:u from:b]; return; }
+    PVLog(@"clip: unavailable");
+    [self chooseClipFrom:b];
 }
 
 - (void)savePhoto:(NSURL *)url { [self savePhoto:url from:nil]; }
@@ -586,7 +651,10 @@ static NSMutableDictionary<NSString *, NSURL *> *gZchPrecache;
     void (^save)(NSData *) = ^(NSData *data) {
         UIImage *img = data ? [UIImage imageWithData:data] : nil;
         if (!img) { PVDownloadFinished(button, NO, @"Không tải được ảnh này"); return; }
-        [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelReadWrite handler:^(PHAuthorizationStatus st) {
+        if (![NSBundle.mainBundle.infoDictionary[@"NSPhotoLibraryAddUsageDescription"] length]) {
+            PVDownloadFinished(button,NO,@"Bản cài thiếu mô tả quyền thêm ảnh."); return;
+        }
+        [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelAddOnly handler:^(PHAuthorizationStatus st) {
             if (st != PHAuthorizationStatusAuthorized && st != PHAuthorizationStatusLimited) {
                 PVDownloadFinished(button, NO, @"Hãy cho Zalo quyền truy cập Ảnh trong Cài đặt");
                 return;
@@ -599,7 +667,10 @@ static NSMutableDictionary<NSString *, NSURL *> *gZchPrecache;
             }];
         }];
     };
-    if (url.isFileURL) { save([NSData dataWithContentsOfURL:url]); return; }
+    if (url.isFileURL) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{ save([NSData dataWithContentsOfURL:url]); });
+        return;
+    }
     [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) { save(d); }] resume];
 }
 @end
@@ -610,14 +681,19 @@ static NSMutableDictionary<NSString *, NSURL *> *gZchPrecache;
 @end
 @implementation PVVideosController { NSArray *_items; }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
-- (void)viewDidLoad { [super viewDidLoad]; self.title = @"Tải video & Story"; self.view.tintColor = PVBizOrange(); }
+- (void)closeVideos { [self dismissViewControllerAnimated:YES completion:nil]; }
+- (void)viewDidLoad {
+    [super viewDidLoad]; self.title = @"Tải video & Story"; self.view.tintColor = PVBizOrange();
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Tệp"
+        style:UIBarButtonItemStylePlain target:PVMedia.shared action:@selector(pickMovie)];
+}
 - (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; _items = PVMedia.shared.recentVideos; [self.tableView reloadData]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 4 : MAX(1, (NSInteger)_items.count); }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 0 ? @"Story, ảnh, video Nhật ký" : @"Video vừa xem trong Zalo"; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     if (s == 0) return @"Gửi nguyên độ phân giải: ảnh và video gửi đi ở chất lượng gốc (Zalo vẫn có thể giới hạn dung lượng hoặc độ dài video). Khi xem Story, ảnh hay video toàn màn hình sẽ có nút ⬇︎ để tải về Ảnh. Xem Story ẩn danh: người đăng không thấy bạn trong danh sách đã xem (bật trước khi mở Story; lượt xem đã gửi trước đó không gỡ được).";
-    return @"Cách khác: mở video ở Nhật ký, Khám phá, Story hoặc trong chat cho chạy vài giây, rồi vào đây chạm vào video mới nhất để lưu vào Ảnh.";
+    return @"Kiểm tra thời gian và nguồn trước khi chọn. Danh sách gần đây có thể chứa clip tải trước. Nút Tệp cho phép chọn video gốc để lưu vào Ảnh.";
 }
 - (void)safariToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVLinkKeySafari]; }
 - (void)originalToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVMediaKeyOriginal]; }

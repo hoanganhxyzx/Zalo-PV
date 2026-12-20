@@ -272,6 +272,17 @@ static double PVSeconds(uint64_t machDelta) {
     AVAssetExportSession *ex = [[AVAssetExportSession alloc] initWithAsset:mix presetName:AVAssetExportPresetAppleM4A];
     ex.outputURL = out;
     ex.outputFileType = AVFileTypeAppleM4A;
+    NSMutableArray<AVAudioMixInputParameters *> *mixParams = [NSMutableArray array];
+    for (AVAssetTrack *t in [mix tracksWithMediaType:AVMediaTypeAudio]) {
+        AVMutableAudioMixInputParameters *p = [AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:t];
+        [p setVolume:1.0f atTime:kCMTimeZero];
+        [mixParams addObject:p];
+    }
+    if (mixParams.count) {
+        AVMutableAudioMix *audioMix = [AVMutableAudioMix audioMix];
+        audioMix.inputParameters = mixParams;
+        ex.audioMix = audioMix;
+    }
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     [ex exportAsynchronouslyWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
