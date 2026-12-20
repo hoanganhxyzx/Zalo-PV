@@ -23,7 +23,7 @@
 
 typedef enum { PVStreamMic = 0, PVStreamRemote = 1, PVStreamCount = 2 } PVStream;
 
-/// Installs the AudioToolbox rebinds (fishhook). Safe to call once at load.
+/// Installs the AudioToolbox rebinds (PVRebind). Safe to call once at load.
 void PVAudioTapInstall(void);
 
 /// Arms capture: rings reset, start times cleared, the notice beep queued.

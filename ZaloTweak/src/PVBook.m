@@ -8,6 +8,7 @@
 // version. See the LICENSE file at the root of this repository.
 
 #import "PVBook.h"
+#include <math.h>
 #import "PVLog.h"
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
@@ -194,6 +195,64 @@ static NSMutableArray *PVDeepMutable(id a) {
     return u;
 }
 
+
+#pragma mark - Import validation
+
+// A backup is untrusted input: every field is type-checked and bounded, and
+// unknown keys are dropped. A record that fails a required check is skipped.
+static NSString *PVCleanStr(id v, NSUInteger max) {
+    if (![v isKindOfClass:NSString.class]) return @"";
+    NSString *s = [(NSString *)v stringByTrimmingCharactersInSet:NSCharacterSet.controlCharacterSet];
+    return s.length > max ? [s substringToIndex:max] : s;
+}
+static NSNumber *PVCleanTime(id v) {
+    if (![v isKindOfClass:NSNumber.class]) return nil;
+    double t = [v doubleValue];
+    if (!isfinite(t) || t < 946684800 || t > 4102444800) return nil;   // 2000 … 2100
+    return @((long long)t);
+}
+static NSNumber *PVCleanAmount(id v) {
+    if (![v isKindOfClass:NSNumber.class]) return nil;
+    double a = [v doubleValue];
+    if (!isfinite(a) || a < 0 || a > 1e12) return nil;
+    return @(round(a));
+}
+static NSMutableDictionary *PVCleanCustomer(id raw) {
+    if (![raw isKindOfClass:NSDictionary.class]) return nil;
+    NSDictionary *c = raw;
+    NSString *cid = PVCleanStr(c[@"id"], 64);
+    if (!cid.length) return nil;
+    NSMutableArray *tags = [NSMutableArray array];
+    if ([c[@"tags"] isKindOfClass:NSArray.class])
+        for (id t in c[@"tags"]) { NSString *x = PVCleanStr(t, 40); if (x.length && ![tags containsObject:x] && tags.count < 20) [tags addObject:x]; }
+    NSMutableArray *orders = [NSMutableArray array];
+    if ([c[@"orders"] isKindOfClass:NSArray.class])
+        for (id o in c[@"orders"]) {
+            if (![o isKindOfClass:NSDictionary.class] || orders.count >= 500) continue;
+            NSNumber *amount = PVCleanAmount(o[@"amount"]), *date = PVCleanTime(o[@"date"]);
+            NSString *title = PVCleanStr(o[@"title"], 200);
+            if (!amount || !date || !title.length) continue;
+            NSString *status = PVCleanStr(o[@"status"], 30);
+            [orders addObject:[@{ @"id": PVCleanStr(o[@"id"], 64).length ? PVCleanStr(o[@"id"], 64) : NSUUID.UUID.UUIDString,
+                                  @"title": title, @"amount": amount, @"status": status.length ? status : @"Mới", @"date": date } mutableCopy]];
+        }
+    NSMutableArray *appts = [NSMutableArray array];
+    if ([c[@"appts"] isKindOfClass:NSArray.class])
+        for (id a in c[@"appts"]) {
+            if (![a isKindOfClass:NSDictionary.class] || appts.count >= 200) continue;
+            NSNumber *date = PVCleanTime(a[@"date"]);
+            if (!date) continue;
+            [appts addObject:[@{ @"id": PVCleanStr(a[@"id"], 64).length ? PVCleanStr(a[@"id"], 64) : NSUUID.UUID.UUIDString,
+                                 @"date": date, @"note": PVCleanStr(a[@"note"], 500) } mutableCopy]];
+        }
+    NSString *name = PVCleanStr(c[@"name"], 120);
+    NSNumber *created = PVCleanTime(c[@"created"]) ?: @((long long)NSDate.date.timeIntervalSince1970);
+    return [@{ @"id": cid, @"name": name.length ? name : @"Khách mới", @"phone": PVCleanStr(c[@"phone"], 30),
+               @"zid": PVCleanStr(c[@"zid"], 64), @"note": PVCleanStr(c[@"note"], 2000), @"tags": tags,
+               @"orders": orders, @"appts": appts, @"created": created,
+               @"updated": PVCleanTime(c[@"updated"]) ?: created } mutableCopy];
+}
+
 - (NSString *)importFromURL:(NSURL *)url {
     BOOL scoped = [url startAccessingSecurityScopedResource];
     NSData *d = [NSData dataWithContentsOfURL:url];
@@ -204,23 +263,26 @@ static NSMutableArray *PVDeepMutable(id a) {
     if (_loadFailed) return @"Sổ cũ không đọc được. Dừng nhập để bảo vệ dữ liệu.";
     NSMutableArray *oldCustomers = _customers, *oldTemplates = _templates;
     _customers = [oldCustomers mutableCopy]; _templates = [oldTemplates mutableCopy];
-    NSMutableArray *incoming = PVDeepMutable(root[@"customers"]);
     NSMutableSet *have = [NSMutableSet set];
     for (NSDictionary *c in _customers) if (c[@"id"]) [have addObject:c[@"id"]];
-    NSUInteger added = 0;
-    for (NSMutableDictionary *c in incoming) {
-        if (![c isKindOfClass:NSDictionary.class] || [have containsObject:c[@"id"] ?: @""]) continue;
-        if (![c[@"id"] isKindOfClass:NSString.class] || ![c[@"id"] length]) continue;
+    NSUInteger added = 0, skipped = 0;
+    for (id raw in root[@"customers"]) {
+        NSMutableDictionary *c = PVCleanCustomer(raw);
+        if (!c) { skipped++; continue; }
+        if ([have containsObject:c[@"id"]] || _customers.count >= 20000) continue;
         [have addObject:c[@"id"]];
         [_customers addObject:c]; added++;
     }
     if ([root[@"templates"] isKindOfClass:NSArray.class]) {
         NSMutableSet *texts = [NSMutableSet set];
         for (NSDictionary *t in _templates) if (t[@"text"]) [texts addObject:t[@"text"]];
-        for (NSMutableDictionary *t in PVDeepMutable(root[@"templates"]))
-            if ([t isKindOfClass:NSDictionary.class] && [t[@"text"] isKindOfClass:NSString.class] && [t[@"text"] length] && ![texts containsObject:t[@"text"]]) {
-                [texts addObject:t[@"text"]]; [_templates addObject:t];
-            }
+        for (id t in root[@"templates"]) {
+            if (![t isKindOfClass:NSDictionary.class] || _templates.count >= 500) continue;
+            NSString *text = PVCleanStr(t[@"text"], 4000), *title = PVCleanStr(t[@"title"], 80);
+            if (!text.length || [texts containsObject:text]) continue;
+            [texts addObject:text];
+            [_templates addObject:[@{ @"title": title.length ? title : @"Mẫu", @"text": text } mutableCopy]];
+        }
     }
     if (![self persistBook]) {
         _customers = oldCustomers; _templates = oldTemplates;
@@ -231,7 +293,7 @@ static NSMutableArray *PVDeepMutable(id a) {
         if ([c[@"appts"] isKindOfClass:NSArray.class])
             for (id a in c[@"appts"]) if ([a isKindOfClass:NSDictionary.class]) [self scheduleReminderFor:a customer:c];
     }
-    PVLog(@"book: imported %lu customers", (unsigned long)added);
+    PVLog(@"book: imported %lu customers, skipped %lu", (unsigned long)added, (unsigned long)skipped);
     return nil;
 }
 @end

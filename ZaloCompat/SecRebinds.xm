@@ -1,8 +1,8 @@
-// Rebinds the SecItem* keychain functions (via fishhook) so a re-signed app's
+// Rebinds the SecItem* keychain functions (via PVRebind) so a re-signed app's
 // keychain I/O lands in a group it holds. THE RULE: never leave a query asking
 // for a group this process cannot hold, nor move one that asks for a group it can.
 //
-// fishhook rebinds process-wide, so these shims also see the system and auth
+// PVRebind rebinds process-wide, so these shims also see the system and auth
 // frameworks' keychain traffic; moving one of their groups turns a hit into
 // errSecItemNotFound or -34018, which a system caller may treat as fatal
 // (issue #13). A com.apple.* group, or any the entitlement really grants, is
@@ -21,7 +21,7 @@
 #import <stdatomic.h>
 
 #import "Header.h"
-#import "fishhook/fishhook.h"
+#import "PVRebind.h"
 #if !FBP_NOTIFY_BRIDGE
 #import "../Core/FBPV.h"
 #import "../Core/FBPPrefs.h"
@@ -341,14 +341,14 @@ void rebindSecFuncs() {
 	// Warmed before the shims can be reached: no defaults read inside a call.
 	primeKeychainRebindPref();
 
-	struct rebinding rebinds[4] = {
+	PVRebinding rebinds[4] = {
 		{"SecItemAdd", (void *)fbpSecItemAdd, (void **)&origSecItemAdd},
 		{"SecItemCopyMatching", (void *)fbpSecItemCopyMatching, (void **)&origSecItemCopyMatching},
 		{"SecItemUpdate", (void *)fbpSecItemUpdate, (void **)&origSecItemUpdate},
 		{"SecItemDelete", (void *)fbpSecItemDelete, (void **)&origSecItemDelete}
 	};
 	// The rebind itself must always run; only the logs are build-gated.
-	__attribute__((unused)) int result = rebind_symbols(rebinds, 4);
+	__attribute__((unused)) int result = PVRebindSymbols(rebinds, 4);
 	PILog(@"rebind_symbols result: %d", result);
 	FBPDiagLog(@"SecItem rebinds installed (result %d), rebind %@", result,
 	           gKeychainRebindEnabled ? @"enabled" : @"disabled");

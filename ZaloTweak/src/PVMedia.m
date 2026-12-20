@@ -619,8 +619,17 @@ static BOOL PVIsLiveObject(void *p) {
         free(list);
         qsort(gZClassPtrs, gZClassCount, sizeof(uintptr_t), PVZCmp);
     });
-    uintptr_t c = (uintptr_t)(__bridge void *)object_getClass((__bridge id)p);
-    return c && bsearch(&c, gZClassPtrs, gZClassCount, sizeof(uintptr_t), PVZCmp) != NULL;
+    // Read the first word ourselves instead of asking the runtime: no objc call
+    // touches the pointer until its class word is a known class. A Swift heap
+    // object keeps its class pointer as is; an ObjC object may pack flags into
+    // its isa, so the arm64 and arm64e class masks are tried too.
+    uintptr_t word = *(const uintptr_t *)p;
+    const uintptr_t candidates[3] = { word, word & 0x0000000ffffffff8ULL, word & 0x007ffffffffffff8ULL };
+    for (int i = 0; i < 3; i++) {
+        uintptr_t c = candidates[i];
+        if (c && bsearch(&c, gZClassPtrs, gZClassCount, sizeof(uintptr_t), PVZCmp)) return YES;
+    }
+    return NO;
 }
 static id PVSwiftIvarObject(id o, const char *name) {
     for (Class c = object_getClass(o); c; c = class_getSuperclass(c)) {

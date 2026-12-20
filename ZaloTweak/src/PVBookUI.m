@@ -8,6 +8,7 @@
 // version. See the LICENSE file at the root of this repository.
 
 #import "PVBookUI.h"
+#include <math.h>
 #import "PVBook.h"
 #import "PVAutoReply.h"
 #import "PVCallUI.h"
@@ -91,21 +92,24 @@ static void PVConfirm(UIViewController *on, NSString *title, NSString *button, v
     [on presentViewController:a animated:YES completion:nil];
 }
 
-// "350000", "350.000", "350k", "1.2tr", "1,5 triệu" → đồng
+// "350000", "350.000", "350k", "1.2tr", "1,5 triệu", "350.000đ" → đồng.
+// Anything else (a minus sign, letters in the middle, two units, more than
+// 1 000 tỷ) is rejected: returns NAN and the caller keeps the old value.
 static double PVParseMoney(NSString *s) {
-    NSString *f = [PVBookFold(s) stringByReplacingOccurrencesOfString:@" " withString:@""];
+    NSString *f = [[PVBookFold(s) stringByReplacingOccurrencesOfString:@" " withString:@""] lowercaseString];
+    if (!f.length || [f containsString:@"-"]) return NAN;
+    for (NSString *cur in @[ @"vnd", @"dong", @"đ", @"d" ]) if ([f hasSuffix:cur]) { f = [f substringToIndex:f.length - cur.length]; break; }
     double mult = 1;
-    if ([f containsString:@"tr"] || [f hasSuffix:@"m"]) mult = 1000000;
-    else if ([f hasSuffix:@"k"] || [f containsString:@"nghin"] || [f containsString:@"ngan"]) mult = 1000;
-    NSMutableString *num = [NSMutableString string];
-    BOOL dot = NO;
-    for (NSUInteger i = 0; i < f.length; i++) {
-        unichar ch = [f characterAtIndex:i];
-        if (ch >= '0' && ch <= '9') [num appendFormat:@"%C", ch];
-        else if ((ch == '.' || ch == ',') && mult > 1 && !dot && num.length) { [num appendString:@"."]; dot = YES; }
-        else if (num.length && ch != '.' && ch != ',') break;
-    }
-    return num.doubleValue * mult;
+    for (NSArray *u in @[ @[ @"trieu", @1000000 ], @[ @"tr", @1000000 ], @[ @"m", @1000000 ], @[ @"nghin", @1000 ], @[ @"ngan", @1000 ], @[ @"k", @1000 ] ])
+        if ([f hasSuffix:u[0]]) { mult = [u[1] doubleValue]; f = [f substringToIndex:f.length - [u[0] length]]; break; }
+    NSRegularExpression *re = mult > 1
+        ? [NSRegularExpression regularExpressionWithPattern:@"^[0-9]{1,9}([.,][0-9]{1,3})?$" options:0 error:nil]       // 1.2tr, 350k
+        : [NSRegularExpression regularExpressionWithPattern:@"^[0-9]{1,3}([.,]?[0-9]{3})*$" options:0 error:nil];       // 350000, 350.000
+    if (![re firstMatchInString:f options:0 range:NSMakeRange(0, f.length)]) return NAN;
+    double v = mult > 1 ? [[f stringByReplacingOccurrencesOfString:@"," withString:@"."] doubleValue]
+                        : [[[f stringByReplacingOccurrencesOfString:@"." withString:@""] stringByReplacingOccurrencesOfString:@"," withString:@""] doubleValue];
+    v = round(v * mult);
+    return (isfinite(v) && v >= 0 && v <= 1e12) ? v : NAN;
 }
 
 #pragma mark - Text editor
@@ -478,7 +482,10 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
         for (NSString *st in PVBook.shared.orderStatuses)
             [s addAction:[UIAlertAction actionWithTitle:[st isEqual:o[@"status"]] ? [@"✓ " stringByAppendingString:st] : st style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { o[@"status"] = st; saved(); }]];
         [s addAction:[UIAlertAction actionWithTitle:@"Sửa số tiền" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            PVAsk(w, @"Số tiền", @"Ví dụ 350000, 350k hoặc 1.2tr", [NSString stringWithFormat:@"%.0f", [o[@"amount"] doubleValue]], @"Số tiền", UIKeyboardTypeDefault, ^(NSString *v) { o[@"amount"] = @(PVParseMoney(v)); saved(); });
+            PVAsk(w, @"Số tiền", @"Ví dụ 350000, 350k hoặc 1.2tr", [NSString stringWithFormat:@"%.0f", [o[@"amount"] doubleValue]], @"Số tiền", UIKeyboardTypeDefault, ^(NSString *v) {
+                double m = PVParseMoney(v);
+                if (isnan(m)) { [PVBookUI toast:@"Số tiền không hợp lệ (ví dụ 350000, 350k, 1.2tr)"]; return; }
+                o[@"amount"] = @(m); saved(); });
         }]];
         [s addAction:[UIAlertAction actionWithTitle:@"Xoá đơn" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
             PVConfirm(w, @"Xoá đơn hàng này?", @"Xoá", ^{ [orders removeObject:o]; saved(); });
@@ -515,7 +522,9 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
     PVAsk(self, @"Đơn hàng mới", @"Tên hàng hoặc nội dung đơn", nil, @"Ví dụ: 2 áo size M", UIKeyboardTypeDefault, ^(NSString *title) {
         if (!title.length) return;
         PVAsk(w, @"Số tiền", @"Ví dụ 350000, 350k hoặc 1.2tr", nil, @"Số tiền", UIKeyboardTypeDefault, ^(NSString *money) {
-            NSMutableDictionary *o = [@{ @"id": NSUUID.UUID.UUIDString, @"title": title, @"amount": @(PVParseMoney(money)),
+            double amount = money.length ? PVParseMoney(money) : 0;
+            if (isnan(amount)) { [PVBookUI toast:@"Số tiền không hợp lệ (ví dụ 350000, 350k, 1.2tr). Đơn chưa được tạo."]; return; }
+            NSMutableDictionary *o = [@{ @"id": NSUUID.UUID.UUIDString, @"title": title, @"amount": @(amount),
                                          @"status": @"Mới", @"date": @((long long)NSDate.date.timeIntervalSince1970) } mutableCopy];
             [[w list:@"orders"] insertObject:o atIndex:0];
             NSMutableArray *tags = [w list:@"tags"];

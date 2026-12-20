@@ -37,7 +37,7 @@ Mở menu: nút cam "Zalo PV" ở tab Cá nhân (`ZSTabMeViewController`), giữ
 - Ghi lại URL video Zalo vừa phát (`AVPlayerItem initWithAsset:…` / `initWithURL:`), tải về và lưu vào Ảnh. Không tải được video HLS (.m3u8).
 
 ## Ghi âm cuộc gọi
-- Lấy hai luồng âm thanh trong engine WebRTC của Zalo: micrô (`AudioUnitRender`, bus 1) và tiếng đầu bên kia (render callback của Voice-Processing I/O), qua fishhook.
+- Lấy hai luồng âm thanh trong engine WebRTC của Zalo: micrô (`AudioUnitRender`, bus 1) và tiếng đầu bên kia (render callback của Voice-Processing I/O), qua PVRebind (bộ chuyển hướng hàm C tự viết của iOSVN).
 - Bắt đầu khi cuộc gọi kết nối (`CXCallObserver`), dừng khi cúp máy; mỗi luồng ghi AAC rồi trộn thành một M4A.
 - Phát hai tiếng bíp vào luồng gửi đi khi bắt đầu ghi để đầu bên kia biết.
 
@@ -57,4 +57,4 @@ Build: `make FINALPACKAGE=1` (Theos), rồi `cyan -i Zalo.ipa -o Zalo-PV.ipa -f 
 
 ## Giấy phép
 
-Bản quyền © 2026 iOSVN (iosvn.com.vn). Phát hành theo GNU GPL phiên bản 3 hoặc mới hơn — xem `../LICENSE`. `fishhook.c/.h` giữ giấy phép BSD của Facebook (`src/fishhook-LICENSE`).
+Bản quyền © 2026 iOSVN (iosvn.com.vn). Phát hành theo GNU GPL phiên bản 3 hoặc mới hơn — xem `../LICENSE`.

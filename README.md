@@ -45,8 +45,10 @@ Tóm tắt nghĩa vụ khi dùng lại mã:
 
 **Mã của bên thứ ba:**
 
-- [fishhook](https://github.com/facebook/fishhook) — © 2013 Facebook, Inc., giấy phép BSD 3 điều khoản (`ZaloTweak/src/fishhook-LICENSE`), tương thích GPLv3.
 - Cách chống thu hồi tham khảo hướng tiếp cận của ZaloTool (BVN); không sao chép mã.
+- `ZaloCompat/` (App Group, NSUserDefaults nhóm, keychain) lấy từ zxPluginsInject (asdfzxcvbn) qua Facebook PV (GPL-3.0), iOSVN chỉnh cho Zalo.
+- Đổi video TS sang MP4 dùng FFmpeg 7.1.6 (LGPL 2.1, chỉ demuxer mpegts / muxer mp4, không mạng), mã nguồn: https://github.com/FFmpeg/FFmpeg/tree/bfc1195a2bc9b3d88cd4d1fddfb23193a6ef08ee
+- Chuyển hướng hàm C (`PVRebind.c`) do iOSVN tự viết, không dùng thư viện ngoài.
 
 **Thương hiệu:** Zalo là thương hiệu của Công ty Cổ phần VNG. Dự án này độc lập, không liên kết, không được VNG tài trợ hay xác nhận.
 

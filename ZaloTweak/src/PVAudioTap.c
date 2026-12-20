@@ -8,7 +8,7 @@
 // version. See the LICENSE file at the root of this repository.
 
 #include "PVAudioTap.h"
-#include "fishhook.h"
+#include "PVRebind.h"
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -239,11 +239,11 @@ void PVAudioTapInstall(void) {
     for (int i = 0; i < PVStreamCount; i++) {
         if (!gRing[i].data) gRing[i].data = calloc(PV_RING_SIZE, sizeof(int16_t));
     }
-    struct rebinding binds[] = {
+    PVRebinding binds[] = {
         { "AudioUnitRender", (void *)pvAudioUnitRender, (void **)&origAudioUnitRender },
         { "AudioUnitSetProperty", (void *)pvAudioUnitSetProperty, (void **)&origAudioUnitSetProperty },
     };
-    rebind_symbols(binds, 2);
+    PVRebindSymbols(binds, 2);
 }
 
 void PVAudioTapBegin(void) {
