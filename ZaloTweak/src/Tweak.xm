@@ -252,6 +252,19 @@ static void PVAttachTabPress(UIView *v) {
 }
 %end
 
+// Zalo's playback engines: FFmpeg-based ZFFMoviePlayer (Zalo Video, Nhật ký)
+// and AVPlayer-based ZAVMediaPlayer.
+%hook ZFFMoviePlayer
+- (void)setContentURL:(id)url { %orig; [PVMedia.shared notePlayback:self]; }
+- (void)prepareToPlay { %orig; [PVMedia.shared notePlayback:self]; }
+- (void)play { %orig; [PVMedia.shared notePlayback:self]; }
+%end
+%hook ZAVMediaPlayer
+- (void)setContentURL:(id)url { %orig; [PVMedia.shared notePlayback:self]; }
+- (void)prepareToPlay { %orig; [PVMedia.shared notePlayback:self]; }
+- (void)play { %orig; [PVMedia.shared notePlayback:self]; }
+%end
+
 // Zalo Video (kênh Video): nút tải trên từng video toàn màn hình.
 %hook _TtC8ZChannel13ZCHPlayerCell
 - (void)layoutSubviews {

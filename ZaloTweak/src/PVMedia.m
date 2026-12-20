@@ -11,6 +11,7 @@
 #import "PVBookUI.h"
 #import "PVLog.h"
 #import <Photos/Photos.h>
+#import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 
@@ -20,6 +21,8 @@ NSString *const PVStoryKeyAnon = @"pvstory.anon";
 NSString *const PVMediaKeyOriginal = @"pvmedia.original";
 NSString *const PVLinkKeySafari = @"pvlink.safari";
 
+
+static char kItemKey2, kCellDLKey;
 
 #pragma mark - Download feedback (like Facebook PV: no progress UI, a tick when done)
 
@@ -146,6 +149,8 @@ static BOOL PVIsZaloHost(NSString *host) {
 
 - (void)noteVideoURL:(NSURL *)url {
     if (!url) return;
+    static NSMutableSet *seen; if (!seen) seen = [NSMutableSet set];
+    if (![seen containsObject:url]) { [seen addObject:url]; PVLog(@"video: playing %@://%@ ext=%@", url.scheme, url.host, url.pathExtension); }
     NSString *ext = url.pathExtension.lowercaseString;
     if ([@[ @"m4a", @"aac", @"mp3", @"wav", @"amr", @"caf", @"opus" ] containsObject:ext]) return;   // voice messages
     if (![url.scheme hasPrefix:@"http"] && !url.isFileURL) return;
@@ -343,7 +348,6 @@ static char kDLKey;
     PVDownloadFinished(b, NO, @"Chưa lấy được ảnh/video này, đợi tải xong rồi bấm lại");
 }
 
-static char kItemKey2, kCellDLKey;
 
 - (void)notePlayer:(id)player item:(id)item {
     id view = nil;
@@ -357,6 +361,22 @@ static id PVFindItemIn(UIView *v, int depth) {
     if (depth > 8) return nil;
     for (UIView *s in v.subviews) { id i = PVFindItemIn(s, depth + 1); if (i) return i; }
     return nil;
+}
+
+/// Zalo's own engines (ZFFMoviePlayer / ZAVMediaPlayer) about to play.
+- (void)notePlayback:(id)player {
+    NSMutableArray *urls = [NSMutableArray array];
+    id item = PVKVm(player, @"contentVideo");
+    if (item) [urls addObjectsFromArray:PVURLsOfItem(item)];
+    NSURL *u = PVURLFrom(PVKVm(player, @"contentURL"));
+    if (u) [urls addObject:u];
+    id asset = PVKVm(player, @"asset") ?: PVKVm(player, @"player.currentItem.asset");
+    if ([asset isKindOfClass:AVURLAsset.class]) [urls addObject:((AVURLAsset *)asset).URL];
+    NSURL *best = PVBestURL(urls);
+    if (!best) return;
+    [self noteVideoURL:best];
+    id view = PVKVm(player, @"view");
+    if ([view isKindOfClass:UIView.class]) objc_setAssociatedObject(view, &kItemKey2, best, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 - (void)attachDownloadButtonToCell:(UIView *)cell {
@@ -378,7 +398,7 @@ static id PVFindItemIn(UIView *v, int depth) {
     UIView *cell = b.superview;
     while (cell && ![cell isKindOfClass:UICollectionViewCell.class] && ![cell isKindOfClass:UITableViewCell.class]) cell = cell.superview;
     id item = PVFindItemIn(cell ?: b.superview, 0);
-    NSURL *u = item ? PVBestURL(PVURLsOfItem(item)) : nil;
+    NSURL *u = [item isKindOfClass:NSURL.class] ? item : (item ? PVBestURL(PVURLsOfItem(item)) : nil);
     PVLog(@"download: Zalo Video cell item=%@ url=%@", item ? NSStringFromClass([item class]) : @"-", u);
     if (!u) {
         NSDictionary *recent = self.recentVideos.firstObject;

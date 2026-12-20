@@ -45,4 +45,5 @@ extern NSString *const PVStoryKeyAnon;   // BOOL, default YES: view Stories with
 /// Download button on a full-screen Zalo Video (ZChannel) cell.
 - (void)attachDownloadButtonToCell:(UIView *)cell;
 - (void)notePlayer:(id)player item:(id)item;
+- (void)notePlayback:(id)player;
 @end
