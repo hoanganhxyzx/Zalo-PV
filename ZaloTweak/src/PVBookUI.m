@@ -13,6 +13,7 @@
 #import "PVAutoReply.h"
 #import "PVCallUI.h"
 #import "PVShare.h"
+#import "PVBizPlus.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import "PVLog.h"
@@ -124,7 +125,7 @@ static void PVConfirm(UIViewController *on, NSString *title, NSString *button, v
 // "350000", "350.000", "350k", "1.2tr", "1,5 triệu", "350.000đ" → đồng.
 // Anything else (a minus sign, letters in the middle, two units, more than
 // 1 000 tỷ) is rejected: returns NAN and the caller keeps the old value.
-static double PVParseMoney(NSString *s) {
+double PVParseMoney(NSString *s) {
     NSString *f = [[PVBookFold(s) stringByReplacingOccurrencesOfString:@" " withString:@""] lowercaseString];
     if (!f.length || [f containsString:@"-"]) return NAN;
     for (NSString *cur in @[ @"vnd", @"dong", @"đ", @"d" ]) if ([f hasSuffix:cur]) { f = [f substringToIndex:f.length - cur.length]; break; }
@@ -143,11 +144,6 @@ static double PVParseMoney(NSString *s) {
 
 #pragma mark - Text editor
 
-@interface PVTextEditController : UIViewController
-@property (nonatomic, copy) NSString *text;
-@property (nonatomic, copy) NSString *hint;
-@property (nonatomic, copy) void (^onSave)(NSString *text);
-@end
 @implementation PVTextEditController { UITextView *_tv; }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -772,6 +768,10 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
         tc.picking = YES; tc.name = name;
         [PVBizTop() presentViewController:[[UINavigationController alloc] initWithRootViewController:tc] animated:YES completion:nil];
     }]];
+    if (thread.length)
+        [s addAction:[UIAlertAction actionWithTitle:@"Gửi sản phẩm" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            [PVBizTop() presentViewController:[[UINavigationController alloc] initWithRootViewController:[PVBizPlus catalogControllerPicking:YES]] animated:YES completion:nil];
+        }]];
     if (thread.length && !PVChat.isGroup)
         [s addAction:[UIAlertAction actionWithTitle:cust ? @"Hồ sơ khách" : @"Lưu vào Sổ khách" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
             [PVBizTop() presentViewController:[[UINavigationController alloc] initWithRootViewController:[PVBookUI controllerForCurrentChat]] animated:YES completion:nil];

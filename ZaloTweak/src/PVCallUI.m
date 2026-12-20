@@ -19,8 +19,9 @@
 #import "PVBookUI.h"
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
+#import "PVBizPlus.h"
 
-NSString *PVVersion(void) { return @"3.5.4"; }
+NSString *PVVersion(void) { return @"3.6"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -330,7 +331,7 @@ static UIViewController *PVTopController(void) {
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 4; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
-    if (s == 0) return 4;
+    if (s == 0) return 5;
     if (s == 1) return self.rules.count + 1;
     if (s == 2) return 2;
     return MAX(1, (NSInteger)PVAutoReply.shared.recentLog.count);
@@ -363,6 +364,11 @@ static UIViewController *PVTopController(void) {
         c.textLabel.text = @"Tin vắng mặt";
         c.detailTextLabel.text = [self.d stringForKey:PVReplyKeyAway];
         c.imageView.image = [UIImage systemImageNamed:@"text.bubble.fill"];
+    } else if (ip.section == 0 && ip.row == 4) {
+        c.textLabel.text = @"Giờ làm việc";
+        c.detailTextLabel.text = PVBizHoursSummary();
+        c.imageView.image = [UIImage systemImageNamed:@"clock.fill"];
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (ip.section == 0 && ip.row == 3) {
         UISwitch *sw = [UISwitch new];
         sw.onTintColor = PVOrange();
@@ -440,7 +446,9 @@ static UIViewController *PVTopController(void) {
 
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
-    if (ip.section == 0 && ip.row == 1) {
+    if (ip.section == 0 && ip.row == 4) {
+        [self.navigationController pushViewController:[PVBizPlus hoursController] animated:YES];
+    } else if (ip.section == 0 && ip.row == 1) {
         [self editWithTitle:@"Tin vắng mặt" fields:@[ [self.d stringForKey:PVReplyKeyAway] ?: @"" ] placeholders:@[ @"Nội dung" ] done:^(NSArray *v) {
             if ([v[0] length]) [self.d setObject:v[0] forKey:PVReplyKeyAway];
         }];
@@ -523,7 +531,7 @@ static UIViewController *PVTopController(void) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return _chat ? 4 : 3; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
-    return k == 0 ? (PVChat.isGroup ? 1 : 2) : k == 1 ? 5 : k == 2 ? 7 : 3;
+    return k == 0 ? (PVChat.isGroup ? 2 : 3) : k == 1 ? 8 : k == 2 ? 7 : 3;
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
@@ -548,12 +556,16 @@ static UIViewController *PVTopController(void) {
     if (k == 0) {
         NSDictionary *cust = [PVBook.shared customerForZid:PVChat.threadId];
         if (ip.row == 0) { c.textLabel.text = @"Gửi mẫu trả lời nhanh"; icon = @"text.bubble.fill"; }
+        else if (ip.row == 1) { c.textLabel.text = @"Gửi sản phẩm"; NSUInteger n = PVBizPlus.productCount; c.detailTextLabel.text = n ? [NSString stringWithFormat:@"%lu sản phẩm", (unsigned long)n] : @"Chưa có, thêm trong Danh mục"; icon = @"shippingbox.fill"; }
         else { c.textLabel.text = cust ? @"Hồ sơ khách" : @"Lưu vào Sổ khách"; c.detailTextLabel.text = cust ? [cust[@"tags"] componentsJoinedByString:@" · "] : nil; icon = cust ? @"person.text.rectangle.fill" : @"person.badge.plus"; }
     } else if (k == 1) {
         if (ip.row == 0) { c.textLabel.text = @"Sổ khách"; c.detailTextLabel.text = [NSString stringWithFormat:@"%lu khách", (unsigned long)PVBook.shared.customers.count]; icon = @"person.2.fill"; }
         else if (ip.row == 1) { c.textLabel.text = @"Mẫu trả lời nhanh"; c.detailTextLabel.text = [NSString stringWithFormat:@"%lu mẫu", (unsigned long)PVBook.shared.templates.count]; icon = @"text.bubble.fill"; }
         else if (ip.row == 2) { NSUInteger n = PVBook.shared.upcomingAppointments.count; c.textLabel.text = @"Lịch hẹn sắp tới"; c.detailTextLabel.text = n ? [NSString stringWithFormat:@"%lu lịch", (unsigned long)n] : @"Chưa có"; icon = @"calendar"; }
-        else if (ip.row == 4) {
+        else if (ip.row == 3) { NSUInteger n = PVBizPlus.productCount; c.textLabel.text = @"Danh mục sản phẩm"; c.detailTextLabel.text = n ? [NSString stringWithFormat:@"%lu sản phẩm", (unsigned long)n] : @"Ảnh, giá, mô tả để gửi nhanh"; icon = @"shippingbox.fill"; }
+        else if (ip.row == 4) { c.textLabel.text = @"Gửi tin theo nhãn"; c.detailTextLabel.text = PVBizPlus.broadcastSummary; icon = @"megaphone.fill"; }
+        else if (ip.row == 5) { c.textLabel.text = @"Thống kê bán hàng"; c.detailTextLabel.text = @"Doanh thu, đơn, khách mua nhiều"; icon = @"chart.bar.fill"; }
+        else if (ip.row == 7) {
             c.textLabel.text = @"Nút Zalỏ Business ở tab Cá nhân";
             c.detailTextLabel.text = @"Cả thẻ cam trong Cài đặt. Tắt thì mở bằng giữ lâu thanh tab";
             icon = @"gearshape.fill";
@@ -639,8 +651,9 @@ static UIViewController *PVTopController(void) {
     [t deselectRowAtIndexPath:ip animated:YES];
     NSInteger k = [self sec:ip.section];
     UIViewController *vc = nil;
-    if (k == 0) vc = ip.row == 0 ? [PVBookUI templatesControllerPicking:YES] : [PVBookUI controllerForCurrentChat];
-    else if (k == 1) vc = ip.row == 0 ? [PVBookUI customersController] : ip.row == 1 ? [PVBookUI templatesControllerPicking:NO] : ip.row == 2 ? [PVBookUI appointmentsController] : nil;
+    if (k == 0) vc = ip.row == 0 ? [PVBookUI templatesControllerPicking:YES] : ip.row == 1 ? [PVBizPlus catalogControllerPicking:YES] : [PVBookUI controllerForCurrentChat];
+    else if (k == 1) vc = ip.row == 0 ? [PVBookUI customersController] : ip.row == 1 ? [PVBookUI templatesControllerPicking:NO] : ip.row == 2 ? [PVBookUI appointmentsController]
+        : ip.row == 3 ? [PVBizPlus catalogControllerPicking:NO] : ip.row == 4 ? [PVBizPlus broadcastController] : ip.row == 5 ? [PVBizPlus statsController] : nil;
     else if (k == 2) vc = ip.row == 0 ? [PVRecordsController new] : ip.row == 1 ? [PVAutoReplyController new] : ip.row == 2 ? [PVAntiRecall archiveController] : ip.row == 4 ? [PVMedia videosController] : nil;
     if (k == 2 && ip.row == 6) {
         [PVAutoReply sendTestNotification:^(NSString *msg, BOOL ok) {

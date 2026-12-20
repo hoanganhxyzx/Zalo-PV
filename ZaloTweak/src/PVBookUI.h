@@ -32,3 +32,13 @@ UIColor *PVBizOrange(void);
 /// `tint` nil leaves the background clear.
 FOUNDATION_EXPORT void PVApplyGlass(UIView *view, CGFloat radius, UIColor *tint);
 UIViewController *PVBizTop(void);
+/// "350k", "1,2tr", "350.000 đ" → 350000 etc.; NAN when it is not a clear amount.
+double PVParseMoney(NSString *s);
+
+/// Full-screen text editor pushed on a navigation controller.
+@interface PVTextEditController : UIViewController
+@property (nonatomic, copy) NSString *text;
+@property (nonatomic, copy) NSString *hint;
+@property (nonatomic, copy) void (^onSave)(NSString *text);
+@end
+

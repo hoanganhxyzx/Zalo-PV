@@ -8,6 +8,7 @@
 // version. See the LICENSE file at the root of this repository.
 
 #import "PVAutoReply.h"
+#import "PVBizPlus.h"
 #import "PVLog.h"
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
@@ -588,6 +589,7 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
         double cooldown = [NSUserDefaults.standardUserDefaults doubleForKey:PVReplyKeyCooldown] * 60.0;
         double prev = [last[thread] doubleValue];
         if (prev > 0 && [NSDate date].timeIntervalSince1970 - prev < cooldown) { [self note:@"  bỏ qua: đã trả lời người này gần đây"]; return; }
+        if (PVBizInWorkingHours()) { [self note:@"  bỏ qua: đang trong giờ làm việc"]; return; }
         NSString *reply = [self replyForText:text];
         if (!reply.length) return;
         [self->_pending addObject:thread];
@@ -601,6 +603,7 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
             double latest = [[defaults dictionaryForKey:kLastReplied][thread] doubleValue];
             if (latest > 0 && NSDate.date.timeIntervalSince1970 - latest < [defaults doubleForKey:PVReplyKeyCooldown] * 60.0) return;
             if ([self shouldStayQuiet]) { [self note:@"  không gửi: bạn đang mở Zalo"]; return; }
+            if (PVBizInWorkingHours()) return;
             if ([self send:reply to:thread]) {
                 NSMutableDictionary *current = [[defaults dictionaryForKey:kLastReplied] mutableCopy] ?: [NSMutableDictionary dictionary];
                 current[thread] = @(NSDate.date.timeIntervalSince1970);
