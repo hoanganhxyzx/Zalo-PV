@@ -9,6 +9,7 @@
 #import <objc/runtime.h>
 #import "PVRecorder.h"
 #import "PVCallUI.h"
+#import "PVAutoReply.h"
 
 static NSString *PVNameFromUpdate(CXCallUpdate *u) {
     if (u.localizedCallerName.length) return u.localizedCallerName;
@@ -24,6 +25,13 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 - (void)reportCallWithUUID:(NSUUID *)uuid updated:(CXCallUpdate *)update {
     [PVRecorder.shared noteCall:uuid name:PVNameFromUpdate(update)];
     %orig;
+}
+%end
+
+%hook InsertDataChatProcessor
+- (void)preInsertChatWithIncomingChatData:(id)data chatEntity:(id)chat receiveMessage:(id)receive {
+    %orig;
+    [PVAutoReply.shared incomingChat:chat];
 }
 %end
 
@@ -75,8 +83,8 @@ static void PVIntroduceOnce(void) {
         UIViewController *top = scene.windows.firstObject.rootViewController;
         while (top.presentedViewController) top = top.presentedViewController;
         if (!top) return;
-        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Ghi âm cuộc gọi"
-            message:@"Chạm 2 lần bằng 3 ngón ở bất kỳ đâu trong Zalo để mở mục Ghi âm cuộc gọi, bật tự ghi và xem các bản ghi."
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Zalo PV"
+            message:@"Chạm 2 lần bằng 3 ngón ở bất kỳ đâu trong Zalo để mở Zalo PV: ghi âm cuộc gọi và tự trả lời khi vắng."
             preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"Mở ngay" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [PVCallUI openList]; }]];
         [a addAction:[UIAlertAction actionWithTitle:@"Để sau" style:UIAlertActionStyleCancel handler:nil]];
@@ -88,6 +96,7 @@ static void PVIntroduceOnce(void) {
 %ctor {
     [PVRecorder.shared start];
     [PVCallUI.shared start];
+    [PVAutoReply.shared start];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
                                                      queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
         PVIntroduceOnce();

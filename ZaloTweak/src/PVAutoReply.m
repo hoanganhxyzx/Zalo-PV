@@ -1,0 +1,206 @@
+#import "PVAutoReply.h"
+#import "PVLog.h"
+#import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
+#import <CallKit/CallKit.h>
+#import <objc/message.h>
+
+NSString *const PVReplyKeyEnabled = @"pvar.enabled";
+NSString *const PVReplyKeyAway = @"pvar.away";
+NSString *const PVReplyKeyRules = @"pvar.rules";
+NSString *const PVReplyKeyCooldown = @"pvar.cooldown";
+static NSString *const kLastReplied = @"pvar.last";
+
+static id PVGet(id obj, NSString *key) {
+    SEL s = NSSelectorFromString(key);
+    if (!obj || ![obj respondsToSelector:s]) return nil;
+    @try { return [obj valueForKey:key]; } @catch (__unused NSException *e) { return nil; }
+}
+
+static NSString *PVFold(NSString *s) {
+    NSString *f = [[s ?: @"" stringByFoldingWithOptions:NSDiacriticInsensitiveSearch | NSCaseInsensitiveSearch | NSWidthInsensitiveSearch
+                                                 locale:[NSLocale localeWithLocaleIdentifier:@"vi_VN"]] lowercaseString];
+    f = [f stringByReplacingOccurrencesOfString:@"đ" withString:@"d"];
+    NSMutableString *out = [NSMutableString stringWithString:@" "];
+    BOOL space = YES;
+    for (NSUInteger i = 0; i < f.length; i++) {
+        unichar c = [f characterAtIndex:i];
+        if ([NSCharacterSet.alphanumericCharacterSet characterIsMember:c]) { [out appendFormat:@"%C", c]; space = NO; }
+        else if (!space) { [out appendString:@" "]; space = YES; }
+    }
+    if (!space) [out appendString:@" "];
+    return out;
+}
+
+@interface PVAutoReply () <CXCallObserverDelegate>
+@end
+
+@implementation PVAutoReply {
+    AVAudioPlayer *_silence;
+    CXCallObserver *_calls;
+    NSMutableArray<NSString *> *_log;
+    NSMutableSet<NSString *> *_pending;
+}
+
++ (instancetype)shared {
+    static PVAutoReply *r; static dispatch_once_t once;
+    dispatch_once(&once, ^{ r = [PVAutoReply new]; });
+    return r;
+}
+
+- (void)start {
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{
+        PVReplyKeyEnabled : @NO,
+        PVReplyKeyCooldown : @120,
+        PVReplyKeyAway : @"Chào bạn, mình đang bận và sẽ trả lời sớm nhất có thể nhé.",
+        PVReplyKeyRules : @[
+            @{ @"keywords" : @"giá, bao nhiêu, bn, báo giá", @"text" : @"Chào bạn, bạn gửi giúp mình ảnh hoặc mã sản phẩm, mình kiểm tra giá rồi báo bạn ngay nhé." },
+            @{ @"keywords" : @"ship, phí giao, vận chuyển", @"text" : @"Bạn cho mình xin địa chỉ nhận hàng để mình báo phí giao nhé." },
+            @{ @"keywords" : @"còn hàng, còn không, còn size, còn màu", @"text" : @"Bạn cho mình xin mẫu, màu và size cần mua để mình kiểm tra hàng nhé." },
+        ],
+    }];
+    _log = [NSMutableArray array];
+    _pending = [NSMutableSet set];
+    _calls = [CXCallObserver new];
+    [_calls setDelegate:self queue:dispatch_get_main_queue()];
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserver:self selector:@selector(enteredBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [nc addObserver:self selector:@selector(becameActive) name:UIApplicationDidBecomeActiveNotification object:nil];
+}
+
+- (BOOL)enabled { return [NSUserDefaults.standardUserDefaults boolForKey:PVReplyKeyEnabled]; }
+- (NSArray<NSString *> *)recentLog { return [_log copy]; }
+- (void)note:(NSString *)line {
+    PVLog(@"autoreply: %@", line);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self->_log insertObject:[NSString stringWithFormat:@"%@  %@", [NSDateFormatter localizedStringFromDate:[NSDate date] dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle], line] atIndex:0];
+        if (self->_log.count > 50) [self->_log removeLastObject];
+    });
+}
+
+#pragma mark - Staying awake in the background
+
+// A silent, looping sound mixed with other apps keeps the process (and Zalo's
+// connection) alive while it is in the background. Music in other apps keeps
+// playing; nothing shows on the lock screen.
+- (void)enteredBackground {
+    if (!self.enabled || [self inCall]) return;
+    [self startSilence];
+}
+- (void)becameActive { [self stopSilence]; }
+
+- (BOOL)inCall {
+    for (CXCall *c in _calls.calls) if (!c.hasEnded) return YES;
+    return NO;
+}
+- (void)callObserver:(CXCallObserver *)o callChanged:(CXCall *)call {
+    if (!call.hasEnded) [self stopSilence];
+    else if (self.enabled && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground && ![self inCall])
+        [self startSilence];
+}
+
+- (NSData *)silentWav {
+    const uint32_t rate = 8000, frames = rate; // one second
+    NSMutableData *d = [NSMutableData data];
+    uint32_t dataBytes = frames * 2, riff = 36 + dataBytes, fmtLen = 16, byteRate = rate * 2;
+    uint16_t pcm = 1, ch = 1, align = 2, bits = 16;
+    [d appendBytes:"RIFF" length:4]; [d appendBytes:&riff length:4]; [d appendBytes:"WAVEfmt " length:8];
+    [d appendBytes:&fmtLen length:4]; [d appendBytes:&pcm length:2]; [d appendBytes:&ch length:2];
+    [d appendBytes:&rate length:4]; [d appendBytes:&byteRate length:4]; [d appendBytes:&align length:2]; [d appendBytes:&bits length:2];
+    [d appendBytes:"data" length:4]; [d appendBytes:&dataBytes length:4];
+    [d increaseLengthBy:dataBytes];
+    return d;
+}
+
+- (void)startSilence {
+    if (_silence.isPlaying) return;
+    NSError *err = nil;
+    AVAudioSession *s = AVAudioSession.sharedInstance;
+    [s setCategory:AVAudioSessionCategoryPlayback withOptions:AVAudioSessionCategoryOptionMixWithOthers error:&err];
+    [s setActive:YES error:nil];
+    if (!_silence) _silence = [[AVAudioPlayer alloc] initWithData:[self silentWav] error:&err];
+    _silence.numberOfLoops = -1;
+    _silence.volume = 0;
+    BOOL ok = [_silence play];
+    [self note:ok ? @"giữ Zalo chạy nền" : [NSString stringWithFormat:@"không giữ được nền: %@", err.localizedDescription ?: @"?"]];
+}
+
+- (void)stopSilence {
+    if (!_silence.isPlaying) return;
+    [_silence stop];
+    [self note:@"thôi giữ nền"];
+}
+
+#pragma mark - Replying
+
+- (NSString *)replyForText:(NSString *)text {
+    NSString *msg = PVFold([text substringToIndex:MIN(text.length, (NSUInteger)4096)]);
+    NSString *best = nil; NSUInteger bestLen = 0;
+    for (NSDictionary *rule in [NSUserDefaults.standardUserDefaults arrayForKey:PVReplyKeyRules]) {
+        NSString *reply = rule[@"text"];
+        if (![reply isKindOfClass:NSString.class] || !reply.length) continue;
+        for (NSString *k in [rule[@"keywords"] componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@",;\n"]]) {
+            NSString *key = PVFold(k);
+            if (key.length <= 2) continue;
+            if ([msg containsString:key] && key.length > bestLen) { best = reply; bestLen = key.length; }
+        }
+    }
+    return best ?: [NSUserDefaults.standardUserDefaults stringForKey:PVReplyKeyAway];
+}
+
+- (void)incomingChat:(id)chat {
+    if (!self.enabled || !chat) return;
+    NSString *thread = PVGet(chat, @"threadId");
+    NSString *from = PVGet(chat, @"fuid");
+    BOOL group = [PVGet(chat, @"isGroup") boolValue];
+    if (group || ![thread isKindOfClass:NSString.class] || ![from isKindOfClass:NSString.class] || ![thread isEqualToString:from]) return;
+    if (from.length < 3 || [from hasPrefix:@"-"]) return;           // system threads
+    double ts = [PVGet(chat, @"ts") doubleValue];
+    double secs = ts > 1e12 ? ts / 1000.0 : ts;
+    if (secs > 0 && [NSDate date].timeIntervalSince1970 - secs > 300) return; // old/offline backlog
+    NSString *text = PVGet(chat, @"message");
+    if (![text isKindOfClass:NSString.class]) text = @"";
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) return; // you are here
+        if ([self->_pending containsObject:thread]) return;
+        NSMutableDictionary *last = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kLastReplied] mutableCopy] ?: [NSMutableDictionary dictionary];
+        double cooldown = [NSUserDefaults.standardUserDefaults doubleForKey:PVReplyKeyCooldown] * 60.0;
+        double prev = [last[thread] doubleValue];
+        if (prev > 0 && [NSDate date].timeIntervalSince1970 - prev < cooldown) return;
+        NSString *reply = [self replyForText:text];
+        if (!reply.length) return;
+        [self->_pending addObject:thread];
+        // Answer after a short, human pause.
+        double delay = 4.0 + arc4random_uniform(4000) / 1000.0;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self->_pending removeObject:thread];
+            if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) return;
+            if ([self send:reply to:thread]) {
+                last[thread] = @([NSDate date].timeIntervalSince1970);
+                [NSUserDefaults.standardUserDefaults setObject:last forKey:kLastReplied];
+                NSString *name = PVGet(chat, @"displayname");
+                [self note:[NSString stringWithFormat:@"đã trả lời %@", [name isKindOfClass:NSString.class] && name.length ? name : thread]];
+            }
+        });
+    });
+}
+
+// Zalo's own path for a text typed in a chat: build the chat entities, then
+// store and queue them (E2EE threads included).
+- (BOOL)send:(NSString *)text to:(NSString *)thread {
+    Class helper = NSClassFromString(@"ChatSendHelper");
+    SEL make = NSSelectorFromString(@"createTextChatEntitiesWithText:andMentionInfo:threadId:isSendToGroup:");
+    SEL send = NSSelectorFromString(@"sendLocalMessage:needUpload:createNewChat:");
+    if (![helper respondsToSelector:make] || ![helper respondsToSelector:send]) { [self note:@"Zalo bản này không có hàm gửi tin, bỏ qua"]; return NO; }
+    @try {
+        NSArray *chats = ((id (*)(id, SEL, id, id, id, BOOL))objc_msgSend)(helper, make, text, nil, thread, NO);
+        if (![chats isKindOfClass:NSArray.class] || chats.count == 0) { [self note:@"không tạo được tin trả lời"]; return NO; }
+        for (id c in chats) ((void (*)(id, SEL, id, BOOL, BOOL))objc_msgSend)(helper, send, c, NO, YES);
+        return YES;
+    } @catch (NSException *e) {
+        [self note:[NSString stringWithFormat:@"lỗi khi gửi: %@", e.reason]];
+        return NO;
+    }
+}
+@end

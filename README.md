@@ -17,7 +17,7 @@ Từ bản 1.2.1, IPA có sẵn hai tiện ích (mã nguồn trong thư mục `E
 
 Ứng dụng và tiện ích dùng chung một sổ qua App Group `group.com.iosvn.zalopv.business`. Nếu công cụ ký lại bỏ App Group, tiện ích chia sẻ báo rõ là tin lưu ở đó chưa hiện trong ứng dụng.
 
-Thư mục `CallRecorder` chứa dylib ghi âm cuộc gọi tiêm vào IPA Zalo; xem `CallRecorder/README.md`.
+Thư mục `ZaloTweak` chứa dylib Zalo PV (ghi âm cuộc gọi, tự trả lời khi vắng) tiêm vào IPA Zalo; xem `ZaloTweak/README.md`.
 
 ## Bắt đầu
 

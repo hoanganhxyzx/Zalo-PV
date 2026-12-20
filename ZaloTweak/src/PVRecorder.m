@@ -1,5 +1,6 @@
 #import "PVRecorder.h"
 #import "PVAudioTap.h"
+#import "PVLog.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <CallKit/CallKit.h>
@@ -9,21 +10,6 @@
 NSString *const PVRecKeyEnabled = @"pvcr.enabled";
 NSString *const PVRecKeyOutgoing = @"pvcr.outgoing";
 NSString *const PVRecorderDidChange = @"PVRecorderDidChange";
-
-static void PVLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
-static void PVLog(NSString *fmt, ...) {
-    va_list ap; va_start(ap, fmt);
-    NSString *line = [[NSString alloc] initWithFormat:fmt arguments:ap];
-    va_end(ap);
-    NSLog(@"[PVCall] %@", line);
-    NSURL *log = [[PVRecorder folder] URLByAppendingPathComponent:@"pvcall.log"];
-    NSString *stamped = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], line];
-    NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:log.path];
-    if (!h) { [stamped writeToURL:log atomically:NO encoding:NSUTF8StringEncoding error:nil]; return; }
-    [h seekToEndOfFile];
-    [h writeData:[stamped dataUsingEncoding:NSUTF8StringEncoding]];
-    [h closeFile];
-}
 
 static double PVSeconds(uint64_t machDelta) {
     static mach_timebase_info_data_t tb;
