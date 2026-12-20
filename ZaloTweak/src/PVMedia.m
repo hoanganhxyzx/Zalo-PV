@@ -609,7 +609,7 @@ static NSURL *PVHTTP(id v) {
 // object before use, so an unexpected layout yields "not found", not a crash.
 static uintptr_t *gZClassPtrs; static unsigned gZClassCount;
 static int PVZCmp(const void *a, const void *b) { uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b; return x < y ? -1 : x > y; }
-static BOOL PVIsLiveObject(void *p) {
+BOOL PVIsLiveObject(void *p) {
     if (!p || ((uintptr_t)p & 7) || (intptr_t)p < 0x100000000LL || malloc_size(p) < 16) return NO;
     static dispatch_once_t once;
     dispatch_once(&once, ^{

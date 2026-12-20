@@ -20,8 +20,9 @@
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
 #import "PVBizPlus.h"
+#import "PVProfileStyle.h"
 
-NSString *PVVersion(void) { return @"3.6"; }
+NSString *PVVersion(void) { return @"3.7"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -531,7 +532,7 @@ static UIViewController *PVTopController(void) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return _chat ? 4 : 3; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
-    return k == 0 ? (PVChat.isGroup ? 2 : 3) : k == 1 ? 8 : k == 2 ? 7 : 3;
+    return k == 0 ? (PVChat.isGroup ? 2 : 3) : k == 1 ? 8 : k == 2 ? 8 : 3;
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
@@ -588,6 +589,14 @@ static UIViewController *PVTopController(void) {
         NSArray *subs = @[ [NSString stringWithFormat:@"Phiên bản %@ · © 2026 iOSVN · iosvn.com.vn", PVVersion()], @"t.me/ioscrackvn · hỏi đáp, báo lỗi, bản mới", @"github.com/iOSVNNews/Zalo-PV" ];
         NSArray *icons = @[ @"checkmark.seal.fill", @"paperplane.fill", @"chevron.left.forwardslash.chevron.right" ];
         c.textLabel.text = titles[ip.row]; c.detailTextLabel.text = subs[ip.row]; icon = icons[ip.row];
+    } else if (ip.row == 7) {
+        c.textLabel.text = @"Trang cá nhân kiểu TikTok";
+        c.detailTextLabel.text = @"Chỉ trang của bạn, chỉ máy bạn thấy: ảnh bìa lớn mờ dần, tên to, viền màu ảnh đại diện";
+        icon = @"person.crop.rectangle.fill";
+        UISwitch *sw = [UISwitch new]; sw.onTintColor = PVOrange();
+        sw.on = [d boolForKey:PVProfileStyleKey];
+        [sw addTarget:self action:@selector(profileStyleToggled:) forControlEvents:UIControlEventValueChanged];
+        c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (ip.row == 3) {
         c.textLabel.text = @"Chặn quảng cáo";
         c.detailTextLabel.text = @"Ẩn banner, quảng cáo Nhật ký, Khám phá, Video";
@@ -637,6 +646,10 @@ static UIViewController *PVTopController(void) {
     if (sw.on) [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge completionHandler:^(BOOL g, NSError *e) {
         [PVAutoReply checkPermission];
     }];
+}
+- (void)profileStyleToggled:(UISwitch *)sw {
+    [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVProfileStyleKey];
+    [PVBookUI toast:sw.on ? @"Mở lại trang cá nhân để thấy kiểu mới" : @"Mở lại trang cá nhân để về kiểu Zalo"];
 }
 - (void)adsToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVAdsKeyBlock]; }
 - (void)quickToggled:(UISwitch *)sw {

@@ -33,7 +33,7 @@ UIColor *PVBizOrange(void);
 FOUNDATION_EXPORT void PVApplyGlass(UIView *view, CGFloat radius, UIColor *tint);
 UIViewController *PVBizTop(void);
 /// "350k", "1,2tr", "350.000 đ" → 350000 etc.; NAN when it is not a clear amount.
-double PVParseMoney(NSString *s);
+FOUNDATION_EXPORT double PVParseMoney(NSString *s);
 
 /// Full-screen text editor pushed on a navigation controller.
 @interface PVTextEditController : UIViewController

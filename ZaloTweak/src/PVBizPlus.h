@@ -13,15 +13,15 @@
 /// product catalogue, message to customers by label, working hours for the
 /// auto-reply, and sales statistics from Sổ khách.
 
-extern NSString *const PVHoursKeyOn;      // BOOL, default NO: auto-reply only outside working hours
-extern NSString *const PVHoursKeyStart;   // minutes after midnight, default 480 (08:00)
-extern NSString *const PVHoursKeyEnd;     // minutes after midnight, default 1050 (17:30)
-extern NSString *const PVHoursKeyDays;    // [NSCalendar weekday], default Mon–Sat
+FOUNDATION_EXPORT NSString *const PVHoursKeyOn;      // BOOL, default NO: auto-reply only outside working hours
+FOUNDATION_EXPORT NSString *const PVHoursKeyStart;   // minutes after midnight, default 480 (08:00)
+FOUNDATION_EXPORT NSString *const PVHoursKeyEnd;     // minutes after midnight, default 1050 (17:30)
+FOUNDATION_EXPORT NSString *const PVHoursKeyDays;    // [NSCalendar weekday], default Mon–Sat
 
 /// YES when working hours are switched on and now falls inside them.
-BOOL PVBizInWorkingHours(void);
+FOUNDATION_EXPORT BOOL PVBizInWorkingHours(void);
 /// "08:00–17:30 · T2–T7", or "Tắt".
-NSString *PVBizHoursSummary(void);
+FOUNDATION_EXPORT NSString *PVBizHoursSummary(void);
 
 @interface PVBizPlus : NSObject
 + (void)registerDefaults;

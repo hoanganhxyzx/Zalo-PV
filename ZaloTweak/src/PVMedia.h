@@ -50,3 +50,6 @@ extern NSString *const PVStoryKeyAnon;   // BOOL, default YES: view Stories with
 - (void)noteZChannelImpl:(id)impl object:(id)obj from:(NSString *)where;
 - (void)noteZChannelPrecache:(id)url;
 @end
+
+/// YES when p points at a live Objective-C or Swift object (its class word is a registered class). Reads no objc state from p before that.
+FOUNDATION_EXPORT BOOL PVIsLiveObject(void *p);
