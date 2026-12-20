@@ -198,11 +198,16 @@ struct Workspace:View {
                     Label("Tự soạn trả lời",systemImage:"text.bubble.fill")
                 }
             }
+            if pvShared == nil {
+                Section {
+                    Text("Bản ký này chưa có App Group, nên tin lưu ở đây nằm riêng trong phần chia sẻ, chưa hiện trong app PV Sổ khách.").font(.footnote).foregroundStyle(.orange)
+                }
+            }
             Section("Sổ khách trên iPhone") {
                 NavigationLink { Replies(client:nil) } label: { Label("Mẫu trả lời",systemImage:"text.bubble") }
                 Button { s.route = .backup } label: { Label("Sao lưu và bàn giao",systemImage:"lock.doc") }
-                Toggle("Khóa sổ khi mở",isOn:Binding(get:{UserDefaults.standard.bool(forKey:"protect")},set:{ enabled in
-                    s.authenticate { UserDefaults.standard.set(enabled,forKey:"protect"); s.objectWillChange.send() }
+                Toggle("Khóa sổ khi mở",isOn:Binding(get:{pvDefaults.bool(forKey:"protect")},set:{ enabled in
+                    s.authenticate { pvDefaults.set(enabled,forKey:"protect"); s.objectWillChange.send() }
                 }))
             }
         }.navigationTitle("Tiếp nhận").navigationBarTitleDisplayMode(.inline)

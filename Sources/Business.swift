@@ -145,7 +145,7 @@ struct ReplyForm: View {
 #if !PV_EXTENSION
 struct ToolsView: View {
     @EnvironmentObject var s:Store
-    @AppStorage("protect") var protect = false
+    @AppStorage("protect",store:pvDefaults) var protect = false
     var body: some View {
         List {
             Section("Công cụ") {

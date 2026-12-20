@@ -21,7 +21,15 @@ sips -z 120 120 Icon.png --out "$app/Icon60@2x.png" >/dev/null
 sips -z 180 180 Icon.png --out "$app/Icon60@3x.png" >/dev/null
 cp "$app/Icon60@3x.png" "$app/PVMark.png"
 xcrun --sdk iphoneos swiftc -swift-version 5 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios16.0 -parse-as-library -O -module-name ZaloPV Sources/*.swift -o "$app/ZaloPV"
-codesign --force --sign - --timestamp=none "$app"
+# Share and Safari extensions live inside the app (built by Scripts/extensions.sh).
+if [ -d build/PlugIns ]; then
+  rm -rf "$app/PlugIns" && cp -R build/PlugIns "$app/PlugIns"
+  for appex in "$app"/PlugIns/*.appex; do
+    id=$(plutil -extract CFBundleIdentifier raw "$appex/Info.plist")
+    case "$id" in "$(plutil -extract CFBundleIdentifier raw Info.plist)".*) ;; *) echo "bad extension id $id"; exit 1;; esac
+  done
+fi
+codesign --force --sign - --timestamp=none --entitlements PV.entitlements "$app"
 codesign --verify --strict "$app"
 version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
 cd build

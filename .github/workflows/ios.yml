@@ -51,12 +51,16 @@ jobs:
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "build=$b" >> "$GITHUB_OUTPUT"
           echo "tag=v$v" >> "$GITHUB_OUTPUT"
+      - name: Build share and Safari extensions
+        run: bash Scripts/extensions.sh
       - name: Check data and compile
         run: bash Scripts/build.sh
       - name: Verify bundle
         run: |
           test "$GITHUB_REPOSITORY" = iOSVNNews/Zalo-PV
           test "$(plutil -extract CFBundleIdentifier raw build/Payload/ZaloPV.app/Info.plist)" = com.iosvn.zalopv.business
+          test -d build/Payload/ZaloPV.app/PlugIns/PVShare.appex
+          test -d build/Payload/ZaloPV.app/PlugIns/PVBlocker.appex
       - name: Test on simulator
         run: bash Scripts/sim.sh
       # Only a build that passed the simulator test is published.

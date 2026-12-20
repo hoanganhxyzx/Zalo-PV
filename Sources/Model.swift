@@ -1,4 +1,12 @@
 import Foundation
+
+// One book for the app and its share / Safari extensions. The App Group is used
+// when the signing kept it; otherwise each part falls back to its own sandbox.
+let pvGroup = "group.com.iosvn.zalopv.business"
+let pvShared = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier:pvGroup)
+let pvDefaults: UserDefaults = pvShared != nil ? (UserDefaults(suiteName:pvGroup) ?? .standard) : .standard
+let pvLegacyStore = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("PV/store.json")
+let pvStore = pvShared?.appendingPathComponent("PV/store.json") ?? pvLegacyStore
 import CryptoKit
 import CommonCrypto
 

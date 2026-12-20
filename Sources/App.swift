@@ -62,9 +62,9 @@ func openZalo(_ channel: Channel) {
     @Published var error = ""
     @Published var notice = ""
     @Published var route: Route?
-    @Published var locked = UserDefaults.standard.bool(forKey:"protect")
+    @Published var locked = pvDefaults.bool(forKey:"protect")
     @Published var readOnly = false
-    private let url = FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0].appendingPathComponent("PV/store.json")
+    private let url = pvStore
     init() {
 #if !PV_EXTENSION
         // Only temporary copies created by this app live here.
@@ -95,6 +95,15 @@ func openZalo(_ channel: Channel) {
         #endif
     }
     private func load() {
+#if !PV_EXTENSION
+        // Move a book written before the App Group existed into the shared container.
+        let fm = FileManager.default
+        if url != pvLegacyStore, fm.fileExists(atPath:pvLegacyStore.path), !fm.fileExists(atPath:url.path) {
+            try? fm.createDirectory(at:url.deletingLastPathComponent(),withIntermediateDirectories:true)
+            if (try? fm.copyItem(at:pvLegacyStore,to:url)) != nil { try? fm.removeItem(at:pvLegacyStore) }
+            if UserDefaults.standard.bool(forKey:"protect") { pvDefaults.set(true,forKey:"protect") }
+        }
+#endif
         do {
             var dir = url.deletingLastPathComponent()
             try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
@@ -201,7 +210,7 @@ struct Alerts: ViewModifier {
             }.modifier(Alerts()).environmentObject(s).tint(brand)
             .environment(\.locale,Locale(identifier:"vi_VN"))
             .onChange(of:phase) { p in
-                if p == .background && UserDefaults.standard.bool(forKey:"protect") {
+                if p == .background && pvDefaults.bool(forKey:"protect") {
                     s.route = nil
                     s.locked = true
                 }

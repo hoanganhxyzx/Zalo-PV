@@ -1,6 +1,8 @@
 from pathlib import Path
 import plistlib, json, re
 
+host = plistlib.loads(Path('Info.plist').read_bytes())
+
 for share in (True,False):
     name = 'PVShare' if share else 'PVBlocker'
     base = Path('build/PlugIns')/(name+'.appex')
@@ -22,11 +24,11 @@ for share in (True,False):
                 assert not re.match(pattern, 'https://'+sample+'/')
             rules.append({'trigger':{'url-filter':pattern,'if-domain':['chat.zalo.me']},'action':{'type':'block'}})
         (base/'rules.json').write_text(json.dumps(rules))
-    info = dict(CFBundleIdentifier='com.iosvn.zalopv.'+name.lower(),CFBundleExecutable=name,
+    info = dict(CFBundleIdentifier=host['CFBundleIdentifier']+'.'+name.lower(),CFBundleExecutable=name,
                 CFBundleDisplayName='PV Sổ khách' if share else 'PV • Zalo Web',
                 CFBundleName=name,CFBundlePackageType='XPC!',CFBundleInfoDictionaryVersion='6.0',
-                CFBundleShortVersionString='261202.1',CFBundleVersion='261202804',
-                CFBundleDevelopmentRegion='vi',CFBundleSupportedPlatforms=['iPhoneOS'],UIDeviceFamily=[1,2],
+                CFBundleShortVersionString=host['CFBundleShortVersionString'],CFBundleVersion=host['CFBundleVersion'],
+                CFBundleDevelopmentRegion='vi',CFBundleSupportedPlatforms=['iPhoneOS'],UIDeviceFamily=[1],
                 MinimumOSVersion='16.0',NSExtension=extension,
                 NSFaceIDUsageDescription='Xác minh trước khi mở sổ khách trên máy.')
     (base/'Info.plist').write_bytes(plistlib.dumps(info))
