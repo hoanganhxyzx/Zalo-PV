@@ -1,6 +1,8 @@
 #import "PVCallUI.h"
 #import "PVRecorder.h"
 #import "PVAutoReply.h"
+#import "PVBook.h"
+#import "PVBookUI.h"
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -295,18 +297,32 @@ static UIViewController *PVTopController(void) {
 
 @interface PVRootController : UITableViewController
 @end
-@implementation PVRootController
+@implementation PVRootController { BOOL _chat; }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Zalo PV";
+    self.title = @"Zalo PV Business";
     self.view.tintColor = PVOrange();
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
+    _chat = PVChat.current != nil && PVChat.threadId.length > 0;
 }
 - (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
 - (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; [self.tableView reloadData]; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 2; }
-- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s { return @"Mở lại màn hình này bằng cách chạm 2 lần bằng 3 ngón ở bất kỳ đâu trong Zalo."; }
+// sections: [chat], sales, calls
+- (NSInteger)sec:(NSInteger)s { return _chat ? s : s + 1; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return _chat ? 3 : 2; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
+    NSInteger k = [self sec:s];
+    return k == 0 ? (PVChat.isGroup ? 1 : 2) : k == 1 ? 4 : 2;
+}
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
+    NSInteger k = [self sec:s];
+    if (k == 0) return [@"Đang chat: " stringByAppendingString:PVChat.displayName ?: @""];
+    return k == 1 ? @"Bán hàng" : @"Cuộc gọi & tin nhắn";
+}
+- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+    return [self sec:s] == 2 ? @"Mở lại màn hình này bằng cách chạm 2 lần bằng 3 ngón ở bất kỳ đâu trong Zalo, hoặc bấm nút cặp cam trong khung chat." : nil;
+}
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     c.textLabel.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
@@ -314,22 +330,50 @@ static UIViewController *PVTopController(void) {
     c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    if (ip.row == 0) {
+    NSString *icon = nil;
+    NSInteger k = [self sec:ip.section];
+    if (k == 0) {
+        NSDictionary *cust = [PVBook.shared customerForZid:PVChat.threadId];
+        if (ip.row == 0) { c.textLabel.text = @"Gửi mẫu trả lời nhanh"; icon = @"text.bubble.fill"; }
+        else { c.textLabel.text = cust ? @"Hồ sơ khách" : @"Lưu vào Sổ khách"; c.detailTextLabel.text = cust ? [cust[@"tags"] componentsJoinedByString:@" · "] : nil; icon = cust ? @"person.text.rectangle.fill" : @"person.badge.plus"; }
+    } else if (k == 1) {
+        if (ip.row == 0) { c.textLabel.text = @"Sổ khách"; c.detailTextLabel.text = [NSString stringWithFormat:@"%lu khách", (unsigned long)PVBook.shared.customers.count]; icon = @"person.2.fill"; }
+        else if (ip.row == 1) { c.textLabel.text = @"Mẫu trả lời nhanh"; c.detailTextLabel.text = [NSString stringWithFormat:@"%lu mẫu", (unsigned long)PVBook.shared.templates.count]; icon = @"text.bubble.fill"; }
+        else if (ip.row == 2) { NSUInteger n = PVBook.shared.upcomingAppointments.count; c.textLabel.text = @"Lịch hẹn sắp tới"; c.detailTextLabel.text = n ? [NSString stringWithFormat:@"%lu lịch", (unsigned long)n] : @"Chưa có"; icon = @"calendar"; }
+        else {
+            c.textLabel.text = @"Nút bán hàng trong khung chat";
+            c.detailTextLabel.text = @"Nút tròn màu cam, kéo để đổi chỗ";
+            icon = @"briefcase.fill";
+            UISwitch *sw = [UISwitch new]; sw.onTintColor = PVOrange();
+            sw.on = [d boolForKey:PVBizKeyFloatButton];
+            [sw addTarget:self action:@selector(floatToggled:) forControlEvents:UIControlEventValueChanged];
+            c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+        }
+    } else if (ip.row == 0) {
         c.textLabel.text = @"Ghi âm cuộc gọi";
         c.detailTextLabel.text = [d boolForKey:PVRecKeyEnabled] ? @"Đang bật" : @"Đang tắt";
-        c.imageView.image = [UIImage systemImageNamed:@"record.circle.fill"];
+        icon = @"record.circle.fill";
     } else {
         c.textLabel.text = @"Tự trả lời khi vắng";
         c.detailTextLabel.text = [d boolForKey:PVReplyKeyEnabled] ? @"Đang bật" : @"Đang tắt";
-        c.imageView.image = [UIImage systemImageNamed:@"arrowshape.turn.up.left.fill"];
+        icon = @"arrowshape.turn.up.left.fill";
     }
+    c.imageView.image = [UIImage systemImageNamed:icon];
     c.imageView.tintColor = PVOrange();
     return c;
 }
+- (void)floatToggled:(UISwitch *)sw {
+    [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVBizKeyFloatButton];
+    if (PVChat.current) [PVBookUI attachFloatButtonTo:PVChat.current];
+}
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
-    UIViewController *vc = ip.row == 0 ? [PVRecordsController new] : [PVAutoReplyController new];
-    [self.navigationController pushViewController:vc animated:YES];
+    NSInteger k = [self sec:ip.section];
+    UIViewController *vc = nil;
+    if (k == 0) vc = ip.row == 0 ? [PVBookUI templatesControllerPicking:YES] : [PVBookUI controllerForCurrentChat];
+    else if (k == 1) vc = ip.row == 0 ? [PVBookUI customersController] : ip.row == 1 ? [PVBookUI templatesControllerPicking:NO] : ip.row == 2 ? [PVBookUI appointmentsController] : nil;
+    else vc = ip.row == 0 ? [PVRecordsController new] : [PVAutoReplyController new];
+    if (vc) [self.navigationController pushViewController:vc animated:YES];
 }
 @end
 

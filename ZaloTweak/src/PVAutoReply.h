@@ -14,4 +14,6 @@ extern NSString *const PVReplyKeyCooldown;  // minutes between replies to one pe
 /// Text the rules would send for a message (for the in-app tester).
 - (NSString *)replyForText:(NSString *)text;
 @property (nonatomic, readonly) NSArray<NSString *> *recentLog;
+/// Sends a text into a thread through Zalo's own send path.
+- (BOOL)sendText:(NSString *)text toThread:(NSString *)thread group:(BOOL)group;
 @end

@@ -188,13 +188,15 @@ static NSString *PVFold(NSString *s) {
 
 // Zalo's own path for a text typed in a chat: build the chat entities, then
 // store and queue them (E2EE threads included).
-- (BOOL)send:(NSString *)text to:(NSString *)thread {
+- (BOOL)send:(NSString *)text to:(NSString *)thread { return [self sendText:text toThread:thread group:NO]; }
+
+- (BOOL)sendText:(NSString *)text toThread:(NSString *)thread group:(BOOL)group {
     Class helper = NSClassFromString(@"ChatSendHelper");
     SEL make = NSSelectorFromString(@"createTextChatEntitiesWithText:andMentionInfo:threadId:isSendToGroup:");
     SEL send = NSSelectorFromString(@"sendLocalMessage:needUpload:createNewChat:");
     if (![helper respondsToSelector:make] || ![helper respondsToSelector:send]) { [self note:@"Zalo bản này không có hàm gửi tin, bỏ qua"]; return NO; }
     @try {
-        NSArray *chats = ((id (*)(id, SEL, id, id, id, BOOL))objc_msgSend)(helper, make, text, nil, thread, NO);
+        NSArray *chats = ((id (*)(id, SEL, id, id, id, BOOL))objc_msgSend)(helper, make, text, nil, thread, group);
         if (![chats isKindOfClass:NSArray.class] || chats.count == 0) { [self note:@"không tạo được tin trả lời"]; return NO; }
         for (id c in chats) ((void (*)(id, SEL, id, BOOL, BOOL))objc_msgSend)(helper, send, c, NO, YES);
         return YES;

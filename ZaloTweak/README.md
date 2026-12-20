@@ -1,6 +1,14 @@
-# Zalo PV (dylib tiêm vào IPA Zalo)
+# Zalo PV Business (dylib tiêm vào IPA Zalo gốc)
 
-Hai tính năng, đều mặc định tắt. Mở bằng cách chạm 2 lần bằng 3 ngón ở bất kỳ đâu trong Zalo.
+Tiêm vào IPA Zalo gốc đã giải mã (261202.1). Tên hiển thị "Zalo PV Biz", biểu tượng Z kèm cặp hồ sơ.
+Mở menu: chạm 2 lần bằng 3 ngón ở bất kỳ đâu, hoặc bấm nút tròn cam trong khung chat.
+
+## Bán hàng
+- **Sổ khách** (`PVBook`, `PVBookUI`): khách gồm tên, SĐT, nhãn, ghi chú, đơn hàng (số tiền, trạng thái), lịch hẹn có thông báo nhắc.
+  Lưu ở `Documents/PVBusiness/book.json`; xuất / nhập JSON để sao lưu.
+- **Lưu người đang chat**: nhận diện màn chat qua `BaseChatTVC` (`rt_threadId`, `displayName`), liên kết hồ sơ với hội thoại.
+- **Mẫu trả lời nhanh** có `{tên}`: chèn vào ô chat (`_textView` → `BaseGrowingTextView.text`), gửi luôn qua `ChatSendHelper`, hoặc chép.
+- **Nút bán hàng nổi** trong khung chat, kéo để đổi chỗ, tắt được trong menu.
 
 ## Ghi âm cuộc gọi
 - Lấy hai luồng âm thanh trong engine WebRTC của Zalo: micrô (`AudioUnitRender`, bus 1) và tiếng đầu bên kia (render callback của Voice-Processing I/O), qua fishhook.
@@ -16,4 +24,4 @@ Hai tính năng, đều mặc định tắt. Mở bằng cách chạm 2 lần b�
 
 Nhật ký: `Documents/PVCallRecords/pvzalo.log` trong Zalo.
 
-Build: `make FINALPACKAGE=1` (Theos), rồi `cyan -i Zalo.ipa -o Zalo-PV.ipa -f .theos/obj/ZaloPV.dylib -n "Zalo PV"`.
+Build: `make FINALPACKAGE=1` (Theos), rồi `cyan -i Zalo.ipa -o Zalo-PV.ipa -f .theos/obj/ZaloPV.dylib -n "Zalo PV Biz" -k icon.png -s`.

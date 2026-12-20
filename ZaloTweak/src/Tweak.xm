@@ -10,6 +10,8 @@
 #import "PVRecorder.h"
 #import "PVCallUI.h"
 #import "PVAutoReply.h"
+#import "PVBook.h"
+#import "PVBookUI.h"
 
 static NSString *PVNameFromUpdate(CXCallUpdate *u) {
     if (u.localizedCallerName.length) return u.localizedCallerName;
@@ -53,6 +55,29 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 }
 %end
 
+static BOOL PVIsChatScreen(UIViewController *vc) {
+    static Class base; static dispatch_once_t once;
+    dispatch_once(&once, ^{ base = NSClassFromString(@"BaseChatTVC"); });
+    return base && [vc isKindOfClass:base];
+}
+
+%hook UIViewController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    if (!PVIsChatScreen(self)) return;
+    [PVChat setCurrent:self];
+    [PVBookUI attachFloatButtonTo:self];
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    %orig;
+    if (PVIsChatScreen(self)) [PVBookUI detachFloatButtonFrom:self];
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    if (PVIsChatScreen(self) && PVChat.current == self) [PVBookUI attachFloatButtonTo:self];
+}
+%end
+
 @interface PVGestureTarget : NSObject
 @end
 @implementation PVGestureTarget
@@ -75,7 +100,7 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 
 static void PVIntroduceOnce(void) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    if ([d boolForKey:@"pvcr.introduced"]) return;
+    if ([d boolForKey:@"pvbiz.introduced"]) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         UIWindowScene *scene = nil;
         for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
@@ -83,13 +108,13 @@ static void PVIntroduceOnce(void) {
         UIViewController *top = scene.windows.firstObject.rootViewController;
         while (top.presentedViewController) top = top.presentedViewController;
         if (!top) return;
-        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Zalo PV"
-            message:@"Chạm 2 lần bằng 3 ngón ở bất kỳ đâu trong Zalo để mở Zalo PV: ghi âm cuộc gọi và tự trả lời khi vắng."
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Zalo PV Business"
+            message:@"Trong khung chat có nút tròn màu cam để gửi mẫu trả lời và lưu khách vào Sổ khách. Chạm 2 lần bằng 3 ngón ở bất kỳ đâu để mở menu: Sổ khách, lịch hẹn, ghi âm cuộc gọi, tự trả lời khi vắng."
             preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"Mở ngay" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [PVCallUI openList]; }]];
         [a addAction:[UIAlertAction actionWithTitle:@"Để sau" style:UIAlertActionStyleCancel handler:nil]];
         [top presentViewController:a animated:YES completion:nil];
-        [d setBool:YES forKey:@"pvcr.introduced"];
+        [d setBool:YES forKey:@"pvbiz.introduced"];
     });
 }
 

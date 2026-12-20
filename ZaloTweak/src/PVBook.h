@@ -1,0 +1,49 @@
+#import <UIKit/UIKit.h>
+
+/// Sổ khách stored inside Zalo (Documents/PVBusiness/book.json).
+/// Customers, orders and appointments are plain mutable dictionaries so the
+/// file stays readable JSON and can be exported / imported as is.
+///
+/// Customer keys: id, name, phone, zid (Zalo thread id), tags [string],
+/// note, orders [{id,title,amount,status,date}], appts [{id,date,note}],
+/// created, updated (seconds since 1970).
+extern NSString *const PVBookDidChange;
+extern NSString *const PVBizKeyFloatButton;   // BOOL, default YES
+
+@interface PVBook : NSObject
++ (instancetype)shared;
+@property (nonatomic, readonly) NSMutableArray<NSMutableDictionary *> *customers;   // newest first
+@property (nonatomic, readonly) NSMutableArray<NSMutableDictionary *> *templates;   // {title,text}
+- (NSArray<NSString *> *)allTags;
+- (NSArray<NSString *> *)orderStatuses;
+
+- (NSMutableDictionary *)newCustomerNamed:(NSString *)name zid:(NSString *)zid;
+- (NSMutableDictionary *)customerForZid:(NSString *)zid;
+- (void)removeCustomer:(NSMutableDictionary *)c;
+- (void)touch:(NSMutableDictionary *)c;          // stamp updated + save
+- (void)save;
+
+/// Upcoming appointments as {customer, appt}, soonest first.
+- (NSArray<NSDictionary *> *)upcomingAppointments;
+- (void)scheduleReminderFor:(NSDictionary *)appt customer:(NSDictionary *)c;
+- (void)cancelReminderFor:(NSDictionary *)appt;
+
+- (NSString *)fill:(NSString *)tmpl name:(NSString *)name;
+
+- (NSURL *)exportFile;                           // writes a dated copy for sharing
+- (NSString *)importFromURL:(NSURL *)url;        // nil on success, else error text
+@end
+
+/// The Zalo chat screen currently on screen, if any.
+@interface PVChat : NSObject
++ (UIViewController *)current;
++ (void)setCurrent:(UIViewController *)vc;
++ (NSString *)threadId;
++ (NSString *)displayName;
++ (BOOL)isGroup;
+/// Puts text into the chat's input box. Also copies it. Returns NO if only copied.
++ (BOOL)insertText:(NSString *)text;
+@end
+
+NSString *PVMoney(double v);
+NSString *PVBookFold(NSString *s);   // lowercase, no diacritics

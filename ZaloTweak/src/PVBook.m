@@ -1,0 +1,260 @@
+#import "PVBook.h"
+#import "PVLog.h"
+#import <UserNotifications/UserNotifications.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+
+NSString *const PVBookDidChange = @"PVBookDidChange";
+NSString *const PVBizKeyFloatButton = @"pvbiz.floatbutton";
+
+NSString *PVBookFold(NSString *s) {
+    NSString *f = [s ?: @"" stringByFoldingWithOptions:NSDiacriticInsensitiveSearch | NSCaseInsensitiveSearch | NSWidthInsensitiveSearch
+                                                locale:[NSLocale localeWithLocaleIdentifier:@"vi_VN"]];
+    return [[f stringByReplacingOccurrencesOfString:@"đ" withString:@"d"] stringByReplacingOccurrencesOfString:@"Đ" withString:@"d"].lowercaseString;
+}
+
+NSString *PVMoney(double v) {
+    static NSNumberFormatter *f;
+    if (!f) {
+        f = [NSNumberFormatter new];
+        f.numberStyle = NSNumberFormatterDecimalStyle;
+        f.groupingSeparator = @".";
+        f.maximumFractionDigits = 0;
+    }
+    return [[f stringFromNumber:@(v)] stringByAppendingString:@" đ"];
+}
+
+static NSString *PVNewId(void) { return [NSUUID UUID].UUIDString; }
+static NSNumber *PVNow(void) { return @((long long)NSDate.date.timeIntervalSince1970); }
+
+@implementation PVBook {
+    NSMutableArray *_customers, *_templates;
+}
+
++ (instancetype)shared {
+    static PVBook *b; static dispatch_once_t once;
+    dispatch_once(&once, ^{ b = [PVBook new]; [b load]; });
+    return b;
+}
+
+- (NSURL *)dir {
+    NSURL *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *d = [docs URLByAppendingPathComponent:@"PVBusiness" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:d withIntermediateDirectories:YES attributes:nil error:nil];
+    return d;
+}
+- (NSURL *)file { return [self.dir URLByAppendingPathComponent:@"book.json"]; }
+
+static NSMutableArray *PVDeepMutable(id a) {
+    if (![a isKindOfClass:NSArray.class]) return [NSMutableArray array];
+    NSData *d = [NSJSONSerialization dataWithJSONObject:a options:0 error:nil];
+    id m = d ? [NSJSONSerialization JSONObjectWithData:d options:NSJSONReadingMutableContainers | NSJSONReadingMutableLeaves error:nil] : nil;
+    return [m isKindOfClass:NSMutableArray.class] ? m : [NSMutableArray array];
+}
+
+- (NSArray *)defaultTemplates {
+    return @[
+        @{ @"title": @"Chào khách", @"text": @"Dạ em chào {tên} ạ! Anh/chị cần em tư vấn sản phẩm nào ạ?" },
+        @{ @"title": @"Báo giá", @"text": @"Dạ {tên} ơi, giá sản phẩm là ... Hiện bên em đang có ưu đãi ... Anh/chị lấy mấy cái để em lên đơn ạ?" },
+        @{ @"title": @"Xin địa chỉ", @"text": @"Dạ {tên} cho em xin họ tên, số điện thoại và địa chỉ nhận hàng để em lên đơn nhé ạ." },
+        @{ @"title": @"Chốt đơn", @"text": @"Dạ em đã lên đơn cho {tên} rồi ạ. Hàng sẽ giao trong 2–3 ngày, anh/chị để ý điện thoại giúp em nhé." },
+        @{ @"title": @"Chuyển khoản", @"text": @"Dạ {tên} chuyển khoản giúp em vào số tài khoản: ... (chủ TK: ...), nội dung ghi số điện thoại nhé ạ." },
+        @{ @"title": @"Cảm ơn", @"text": @"Cảm ơn {tên} đã ủng hộ shop ạ! Có gì cần anh/chị cứ nhắn em nhé." },
+    ];
+}
+
+- (void)load {
+    NSData *d = [NSData dataWithContentsOfURL:self.file];
+    NSDictionary *root = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+    if (![root isKindOfClass:NSDictionary.class]) root = @{};
+    _customers = PVDeepMutable(root[@"customers"]);
+    _templates = PVDeepMutable(root[@"templates"] ?: [self defaultTemplates]);
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVBizKeyFloatButton: @YES }];
+}
+
+- (NSMutableArray *)customers { return _customers; }
+- (NSMutableArray *)templates { return _templates; }
+
+- (void)save {
+    NSDictionary *root = @{ @"version": @1, @"customers": _customers, @"templates": _templates };
+    NSError *e = nil;
+    NSData *d = [NSJSONSerialization dataWithJSONObject:root options:NSJSONWritingPrettyPrinted error:&e];
+    if (!d || ![d writeToURL:self.file options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:&e])
+        PVLog(@"book: save failed %@", e);
+    [NSNotificationCenter.defaultCenter postNotificationName:PVBookDidChange object:self];
+}
+
+- (NSArray *)allTags {
+    NSMutableOrderedSet *s = [NSMutableOrderedSet orderedSetWithArray:@[ @"Khách mới", @"Khách quen", @"VIP", @"Chờ thanh toán", @"Đã chốt đơn", @"Cần gọi lại" ]];
+    for (NSDictionary *c in _customers) for (NSString *t in c[@"tags"]) if ([t isKindOfClass:NSString.class] && t.length) [s addObject:t];
+    return s.array;
+}
+
+- (NSArray *)orderStatuses { return @[ @"Mới", @"Đã chốt", @"Đang giao", @"Hoàn tất", @"Huỷ" ]; }
+
+- (NSMutableDictionary *)newCustomerNamed:(NSString *)name zid:(NSString *)zid {
+    NSMutableDictionary *c = [@{ @"id": PVNewId(), @"name": name.length ? name : @"Khách mới", @"phone": @"", @"zid": zid ?: @"",
+                                 @"tags": [NSMutableArray arrayWithObject:@"Khách mới"], @"note": @"",
+                                 @"orders": [NSMutableArray array], @"appts": [NSMutableArray array],
+                                 @"created": PVNow(), @"updated": PVNow() } mutableCopy];
+    [_customers insertObject:c atIndex:0];
+    [self save];
+    return c;
+}
+
+- (NSMutableDictionary *)customerForZid:(NSString *)zid {
+    if (!zid.length) return nil;
+    for (NSMutableDictionary *c in _customers) if ([c[@"zid"] isEqual:zid]) return c;
+    return nil;
+}
+
+- (void)removeCustomer:(NSMutableDictionary *)c {
+    for (NSDictionary *a in c[@"appts"]) [self cancelReminderFor:a];
+    [_customers removeObject:c];
+    [self save];
+}
+
+- (void)touch:(NSMutableDictionary *)c {
+    c[@"updated"] = PVNow();
+    NSUInteger i = [_customers indexOfObjectIdenticalTo:c];
+    if (i != NSNotFound && i != 0) { [_customers removeObjectAtIndex:i]; [_customers insertObject:c atIndex:0]; }
+    [self save];
+}
+
+- (NSArray *)upcomingAppointments {
+    NSMutableArray *out = [NSMutableArray array];
+    double from = NSDate.date.timeIntervalSince1970 - 3600 * 12;
+    for (NSDictionary *c in _customers)
+        for (NSDictionary *a in c[@"appts"])
+            if ([a[@"date"] doubleValue] >= from) [out addObject:@{ @"customer": c, @"appt": a }];
+    [out sortUsingComparator:^NSComparisonResult(NSDictionary *x, NSDictionary *y) {
+        return [x[@"appt"][@"date"] compare:y[@"appt"][@"date"]];
+    }];
+    return out;
+}
+
+- (void)scheduleReminderFor:(NSDictionary *)appt customer:(NSDictionary *)c {
+    NSDate *when = [NSDate dateWithTimeIntervalSince1970:[appt[@"date"] doubleValue]];
+    if (when.timeIntervalSinceNow < 5) return;
+    UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+    [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound completionHandler:^(BOOL ok, NSError *e) {
+        if (!ok) { PVLog(@"book: notifications not allowed"); return; }
+        UNMutableNotificationContent *n = [UNMutableNotificationContent new];
+        n.title = [NSString stringWithFormat:@"Lịch hẹn: %@", c[@"name"] ?: @"khách"];
+        n.body = [appt[@"note"] length] ? appt[@"note"] : @"Đến giờ hẹn với khách";
+        n.sound = UNNotificationSound.defaultSound;
+        NSDateComponents *dc = [NSCalendar.currentCalendar components:NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay | NSCalendarUnitHour | NSCalendarUnitMinute fromDate:when];
+        UNCalendarNotificationTrigger *t = [UNCalendarNotificationTrigger triggerWithDateMatchingComponents:dc repeats:NO];
+        NSString *rid = [@"pvbook." stringByAppendingString:appt[@"id"]];
+        [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:rid content:n trigger:t] withCompletionHandler:^(NSError *err) {
+            if (err) PVLog(@"book: reminder failed %@", err);
+        }];
+    }];
+}
+
+- (void)cancelReminderFor:(NSDictionary *)appt {
+    if (![appt[@"id"] length]) return;
+    [UNUserNotificationCenter.currentNotificationCenter removePendingNotificationRequestsWithIdentifiers:@[ [@"pvbook." stringByAppendingString:appt[@"id"]] ]];
+}
+
+- (NSString *)fill:(NSString *)t name:(NSString *)name {
+    NSString *n = name.length ? name : @"anh/chị";
+    t = [t stringByReplacingOccurrencesOfString:@"{tên}" withString:n];
+    return [t stringByReplacingOccurrencesOfString:@"{ten}" withString:n];
+}
+
+- (NSURL *)exportFile {
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.dateFormat = @"yyyy-MM-dd";
+    NSURL *u = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:
+                [NSString stringWithFormat:@"SoKhach-ZaloPV-%@.json", [f stringFromDate:NSDate.date]]];
+    NSDictionary *root = @{ @"version": @1, @"customers": _customers, @"templates": _templates };
+    [[NSJSONSerialization dataWithJSONObject:root options:NSJSONWritingPrettyPrinted error:nil] writeToURL:u atomically:YES];
+    return u;
+}
+
+- (NSString *)importFromURL:(NSURL *)url {
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+    NSData *d = [NSData dataWithContentsOfURL:url];
+    if (scoped) [url stopAccessingSecurityScopedResource];
+    NSDictionary *root = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+    if (![root isKindOfClass:NSDictionary.class] || ![root[@"customers"] isKindOfClass:NSArray.class])
+        return @"Tệp này không phải bản sao lưu Sổ khách của Zalo PV.";
+    NSMutableArray *incoming = PVDeepMutable(root[@"customers"]);
+    NSMutableSet *have = [NSMutableSet set];
+    for (NSDictionary *c in _customers) if (c[@"id"]) [have addObject:c[@"id"]];
+    NSUInteger added = 0;
+    for (NSMutableDictionary *c in incoming) {
+        if (![c isKindOfClass:NSDictionary.class] || [have containsObject:c[@"id"] ?: @""]) continue;
+        [_customers addObject:c]; added++;
+        for (NSDictionary *a in c[@"appts"]) [self scheduleReminderFor:a customer:c];
+    }
+    if ([root[@"templates"] isKindOfClass:NSArray.class]) {
+        NSMutableSet *texts = [NSMutableSet set];
+        for (NSDictionary *t in _templates) if (t[@"text"]) [texts addObject:t[@"text"]];
+        for (NSMutableDictionary *t in PVDeepMutable(root[@"templates"]))
+            if ([t isKindOfClass:NSDictionary.class] && [t[@"text"] length] && ![texts containsObject:t[@"text"]]) [_templates addObject:t];
+    }
+    [self save];
+    PVLog(@"book: imported %lu customers", (unsigned long)added);
+    return nil;
+}
+@end
+
+#pragma mark - Chat screen
+
+static __weak UIViewController *gChat;
+
+static id PVKV(id o, NSString *k) {
+    if (!o) return nil;
+    @try { return [o valueForKey:k]; } @catch (NSException *e) { return nil; }
+}
+
+@implementation PVChat
++ (UIViewController *)current { return gChat.viewIfLoaded.window ? gChat : nil; }
++ (void)setCurrent:(UIViewController *)vc { gChat = vc; }
+
++ (NSString *)threadId {
+    UIViewController *vc = self.current;
+    for (NSString *k in @[ @"rt_threadId", @"threadId", @"toUserID" ]) {
+        id v = PVKV(vc, k);
+        if ([v isKindOfClass:NSString.class] && [v length]) return v;
+    }
+    return nil;
+}
+
++ (NSString *)displayName {
+    id v = PVKV(self.current, @"displayName");
+    if ([v isKindOfClass:NSString.class] && [v length]) return v;
+    NSString *t = self.current.title ?: self.current.navigationItem.title;
+    return t.length ? t : nil;
+}
+
++ (BOOL)isGroup {
+    Class g = NSClassFromString(@"ChatGroupViewController");
+    return g && [self.current isKindOfClass:g];
+}
+
++ (BOOL)insertText:(NSString *)text {
+    UIPasteboard.generalPasteboard.string = text;
+    id tv = PVKV(self.current, @"textView");
+    if (!tv || ![tv respondsToSelector:@selector(setText:)]) return NO;
+    @try {
+        NSString *old = [tv respondsToSelector:@selector(text)] ? [tv text] : nil;
+        NSString *now = old.length ? [old stringByAppendingFormat:@" %@", text] : text;
+        [tv setText:now];
+        id inner = PVKV(tv, @"internalTextView");
+        if ([inner isKindOfClass:UITextView.class]) {
+            UITextView *v = inner;
+            if (![v.text isEqualToString:now]) v.text = now;
+            [NSNotificationCenter.defaultCenter postNotificationName:UITextViewTextDidChangeNotification object:v];
+            if ([v.delegate respondsToSelector:@selector(textViewDidChange:)]) [v.delegate textViewDidChange:v];
+            [v becomeFirstResponder];
+        }
+        return YES;
+    } @catch (NSException *e) {
+        PVLog(@"book: insert failed %@", e.reason);
+        return NO;
+    }
+}
+@end
