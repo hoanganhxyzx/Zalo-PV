@@ -9,6 +9,8 @@
 /// created, updated (seconds since 1970).
 extern NSString *const PVBookDidChange;
 extern NSString *const PVBizKeyFloatButton;   // BOOL, default YES
+extern NSString *const PVBizKeyQuickButton;   // BOOL, default YES: Zalo PV button on Cá nhân + card in Cài đặt
+extern NSString *const PVBizQuickButtonChanged;
 
 @interface PVBook : NSObject
 + (instancetype)shared;

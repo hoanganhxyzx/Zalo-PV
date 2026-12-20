@@ -6,6 +6,8 @@
 
 NSString *const PVBookDidChange = @"PVBookDidChange";
 NSString *const PVBizKeyFloatButton = @"pvbiz.floatbutton";
+NSString *const PVBizKeyQuickButton = @"pvbiz.quickbutton";
+NSString *const PVBizQuickButtonChanged = @"PVBizQuickButtonChanged";
 
 NSString *PVBookFold(NSString *s) {
     NSString *f = [s ?: @"" stringByFoldingWithOptions:NSDiacriticInsensitiveSearch | NSCaseInsensitiveSearch | NSWidthInsensitiveSearch
@@ -69,7 +71,7 @@ static NSMutableArray *PVDeepMutable(id a) {
     if (![root isKindOfClass:NSDictionary.class]) root = @{};
     _customers = PVDeepMutable(root[@"customers"]);
     _templates = PVDeepMutable(root[@"templates"] ?: [self defaultTemplates]);
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVBizKeyFloatButton: @YES }];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVBizKeyFloatButton: @YES, PVBizKeyQuickButton: @YES }];
 }
 
 - (NSMutableArray *)customers { return _customers; }

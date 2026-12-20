@@ -404,7 +404,7 @@ static UIViewController *PVTopController(void) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return _chat ? 3 : 2; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
-    return k == 0 ? (PVChat.isGroup ? 1 : 2) : k == 1 ? 4 : 6;
+    return k == 0 ? (PVChat.isGroup ? 1 : 2) : k == 1 ? 5 : 6;
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
@@ -431,6 +431,15 @@ static UIViewController *PVTopController(void) {
         if (ip.row == 0) { c.textLabel.text = @"Sổ khách"; c.detailTextLabel.text = [NSString stringWithFormat:@"%lu khách", (unsigned long)PVBook.shared.customers.count]; icon = @"person.2.fill"; }
         else if (ip.row == 1) { c.textLabel.text = @"Mẫu trả lời nhanh"; c.detailTextLabel.text = [NSString stringWithFormat:@"%lu mẫu", (unsigned long)PVBook.shared.templates.count]; icon = @"text.bubble.fill"; }
         else if (ip.row == 2) { NSUInteger n = PVBook.shared.upcomingAppointments.count; c.textLabel.text = @"Lịch hẹn sắp tới"; c.detailTextLabel.text = n ? [NSString stringWithFormat:@"%lu lịch", (unsigned long)n] : @"Chưa có"; icon = @"calendar"; }
+        else if (ip.row == 4) {
+            c.textLabel.text = @"Nút Zalo PV ở tab Cá nhân";
+            c.detailTextLabel.text = @"Cả thẻ cam trong Cài đặt. Tắt thì mở bằng giữ lâu thanh tab";
+            icon = @"gearshape.fill";
+            UISwitch *sw = [UISwitch new]; sw.onTintColor = PVOrange();
+            sw.on = [d boolForKey:PVBizKeyQuickButton];
+            [sw addTarget:self action:@selector(quickToggled:) forControlEvents:UIControlEventValueChanged];
+            c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+        }
         else {
             c.textLabel.text = @"Nút bán hàng trong khung chat";
             c.detailTextLabel.text = @"Nút tròn màu cam, kéo để đổi chỗ";
@@ -476,6 +485,10 @@ static UIViewController *PVTopController(void) {
     return c;
 }
 - (void)adsToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVAdsKeyBlock]; }
+- (void)quickToggled:(UISwitch *)sw {
+    [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVBizKeyQuickButton];
+    [NSNotificationCenter.defaultCenter postNotificationName:PVBizQuickButtonChanged object:nil];
+}
 - (void)floatToggled:(UISwitch *)sw {
     [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVBizKeyFloatButton];
     if (PVChat.current) [PVBookUI attachFloatButtonTo:PVChat.current];
