@@ -15,6 +15,32 @@ static char PVExportKey;
 @end
 
 @implementation PVExportSession
+// Some share extensions (Claude's among them) hand off to their own app and
+// leave their host controller presented, invisible, over Zalo: every touch
+// lands on it. After a return from another app, anything still presented
+// above our host that is an activity or extension controller is closed.
+static BOOL PVIsShareLeftover(UIViewController *vc) {
+    if ([vc isKindOfClass:UIActivityViewController.class]) return YES;
+    NSString *name = NSStringFromClass(vc.class);
+    for (NSString *part in @[ @"Remote", @"Extension", @"SLCompose", @"ShareSheet", @"Activity", @"ServiceViewController" ])
+        if ([name rangeOfString:part].location != NSNotFound) return YES;
+    return NO;
+}
+- (void)clearLeftovers {
+    UIViewController *host = self.host;
+    if (!host || !self.leftApp) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 600 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+        UIViewController *above = host.presentedViewController;
+        if (!above || above.isBeingPresented || above.isBeingDismissed) return;
+        BOOL leftover = NO;
+        for (UIViewController *vc = above; vc; vc = vc.presentedViewController)
+            if (PVIsShareLeftover(vc)) { leftover = YES; break; }
+        if (!leftover) return;
+        PVLog(@"share: cleared leftover");
+        [host dismissViewControllerAnimated:NO completion:nil];
+    });
+}
 - (BOOL)current {
     return self.host && objc_getAssociatedObject(self.host,&PVExportKey) == self;
 }
@@ -48,7 +74,7 @@ static char PVExportKey;
         UIViewController *host = self.host;
         UIViewController *sheet = self.sheet;
         UIViewController *presenter = sheet.presentingViewController ?: host;
-        if (!sheet || presenter.presentedViewController != sheet) { PVLog(@"share: already gone"); [self releaseSession]; return; }
+        if (!sheet || presenter.presentedViewController != sheet) { PVLog(@"share: already gone"); [self clearLeftovers]; [self releaseSession]; return; }
         BOOL active = self.scene ? self.scene.activationState == UISceneActivationStateForegroundActive :
             UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
 #if TARGET_OS_SIMULATOR
@@ -57,7 +83,7 @@ static char PVExportKey;
 #endif
         if (!active || sheet.isBeingDismissed || sheet.isBeingPresented || (sheet.transitionCoordinator && tries > 0)) {
             if (tries > 0) [self settle:tries-1];
-            else PVLog(@"share: gave up");
+            else { PVLog(@"share: gave up"); [self clearLeftovers]; }
             return;
         }
         // UIKit can give the activity sheet its own child controller. Dismissing
@@ -65,7 +91,7 @@ static char PVExportKey;
         if (presenter.presentedViewController != sheet || [presenter isBeingDismissed]) { PVLog(@"share: busy"); return; }
         self.closing = YES;
         PVLog(@"share: closed by Zalỏ");
-        [presenter dismissViewControllerAnimated:NO completion:^{ [self releaseSession]; }];
+        [presenter dismissViewControllerAnimated:NO completion:^{ [self clearLeftovers]; [self releaseSession]; }];
     });
 }
 - (void)complete {
