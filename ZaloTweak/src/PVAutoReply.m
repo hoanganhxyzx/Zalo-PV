@@ -57,6 +57,7 @@ static NSString *PVFold(NSString *s) {
     NSMutableSet<NSString *> *_pending;
     NSMutableOrderedSet<NSString *> *_handled;   // messages already looked at
     NSMutableOrderedSet<NSString *> *_notified;  // messages already shown as a banner
+    NSMutableDictionary<NSString *, NSNumber *> *_recentText;   // thread|sender|text → when shown
 }
 
 + (instancetype)shared {
@@ -82,6 +83,7 @@ static NSString *PVFold(NSString *s) {
     _pending = [NSMutableSet set];
     _handled = [NSMutableOrderedSet orderedSet];
     _notified = [NSMutableOrderedSet orderedSet];
+    _recentText = [NSMutableDictionary dictionary];
     _calls = [CXCallObserver new];
     [_calls setDelegate:self queue:dispatch_get_main_queue()];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
@@ -201,19 +203,31 @@ static BOOL PVSameChat(UNNotification *n, NSString *thread) {
     if ([c.threadIdentifier isEqualToString:thread]) return YES;
     return PVHasExactString(c.userInfo, thread, 0);
 }
-+ (void)collapseFor:(NSString *)thread {
+static NSString *PVTrim(NSString *s) { return [s ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]; }
+/// Zalo's own banner for the same message: the same chat id, or (when Zalo's
+/// push carries a different thread id) the same text from the same sender.
+static BOOL PVSameMessage(UNNotification *n, NSString *thread, NSString *title, NSString *body) {
+    if (PVSameChat(n, thread)) return YES;
+    NSString *nb = PVTrim(n.request.content.body), *mine = PVTrim(body);
+    if (mine.length < 2 || !nb.length) return NO;
+    BOOL text = [nb isEqualToString:mine] || (mine.length >= 8 && [nb containsString:mine]);
+    if (!text) return NO;
+    NSString *nt = PVTrim(n.request.content.title);
+    return !title.length || !nt.length || [nt containsString:title] || [title containsString:nt] || [nb containsString:title];
+}
++ (void)collapseFor:(NSString *)thread { [self collapseFor:thread title:nil body:nil]; }
++ (void)collapseFor:(NSString *)thread title:(NSString *)title body:(NSString *)body {
     if (!thread.length) return;
     UNUserNotificationCenter *nc = UNUserNotificationCenter.currentNotificationCenter;
     [nc getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *list) {
         NSMutableArray *stubs = [NSMutableArray array], *ours = [NSMutableArray array];
         BOOL nativeWithText = NO;
         for (UNNotification *n in list) {
-            if (!PVSameChat(n, thread)) continue;
             NSString *ident = n.request.identifier ?: @"";
-            if ([ident hasPrefix:@"pv.msg."]) { [ours addObject:ident]; continue; }
+            if ([ident hasPrefix:@"pv.msg."]) { if (PVSameChat(n, thread)) [ours addObject:ident]; continue; }
             if ([ident hasPrefix:@"pv"]) continue;
-            if (PVIsStub(n.request.content)) [stubs addObject:ident];
-            else nativeWithText = YES;
+            if (PVSameChat(n, thread) && PVIsStub(n.request.content)) [stubs addObject:ident];
+            else if (PVSameMessage(n, thread, title, body) && !PVIsStub(n.request.content)) nativeWithText = YES;
         }
         NSMutableArray *drop = [stubs mutableCopy];
         if (nativeWithText) [drop addObjectsFromArray:ours];   // Zalo's own text is the one to keep
@@ -522,8 +536,16 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
     if (secs > 0 && NSDate.date.timeIntervalSince1970 - secs > 180) return;   // backlog
     if (PVZaloMuted(thread, group, chat)) { PVLog(@"notify: muted chat"); return; }   // respect "Tắt thông báo"
     NSString *mkey = [NSString stringWithFormat:@"%@|%lld|%lld", thread, [PVGet(chat, @"globalId") longLongValue], [PVGet(chat, @"clientId") longLongValue]];
+    // The same message can reach us twice (first without its server id, then
+    // with it): the same sender and text within 20 s is shown once.
+    id rawText = PVGet(chat, @"message");
+    NSString *tkey = [NSString stringWithFormat:@"%@|%@|%@", thread, from, [rawText isKindOfClass:NSString.class] ? rawText : @""];
     @synchronized (self) {
         if ([_notified containsObject:mkey]) return;
+        NSNumber *last = _recentText[tkey];
+        if (last && NSDate.date.timeIntervalSince1970 - last.doubleValue < 20) { PVLog(@"notify: same text again"); return; }
+        _recentText[tkey] = @(NSDate.date.timeIntervalSince1970);
+        if (_recentText.count > 200) [_recentText removeAllObjects];
         [_notified addObject:mkey];
         if (_notified.count > 300) [_notified removeObjectAtIndex:0];
     }
@@ -542,11 +564,25 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
         c.threadIdentifier = thread;
         c.userInfo = @{ @"pv" : @1 };
         UNNotificationRequest *r = [UNNotificationRequest requestWithIdentifier:[@"pv.msg." stringByAppendingString:mkey] content:c trigger:nil];
-        [PVAutoReply wrapNotificationDelegate:UNUserNotificationCenter.currentNotificationCenter.delegate];
-        [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:r withCompletionHandler:^(NSError *e) {
-            if (e) PVLog(@"notify: error %ld", (long)e.code);
-            else PVLog(@"notify: scheduled");
-            if (!e) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [PVAutoReply collapseFor:thread]; });
+        UNUserNotificationCenter *nc = UNUserNotificationCenter.currentNotificationCenter;
+        [PVAutoReply wrapNotificationDelegate:nc.delegate];
+        NSString *title = c.title, *body = c.body;
+        [nc getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *list) {
+            // Zalo already showed this message (its own push or banner): ours would be the second one.
+            for (UNNotification *n in list) {
+                NSString *ident = n.request.identifier ?: @"";
+                if ([ident hasPrefix:@"pv"] || PVIsStub(n.request.content)) continue;
+                if (-n.date.timeIntervalSinceNow < 120 && PVSameMessage(n, thread, title, body)) { PVLog(@"notify: native already shown"); return; }
+            }
+            [nc addNotificationRequest:r withCompletionHandler:^(NSError *e) {
+                if (e) { PVLog(@"notify: error %ld", (long)e.code); return; }
+                PVLog(@"notify: scheduled");
+                // Zalo's push can land a few seconds after ours: look again, keep one.
+                for (NSNumber *s in @[ @2, @8, @25 ])
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, s.longLongValue * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                        [PVAutoReply collapseFor:thread title:title body:body];
+                    });
+            }];
         }];
     });
 }

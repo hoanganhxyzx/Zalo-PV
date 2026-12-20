@@ -22,7 +22,7 @@
 #import "PVBizPlus.h"
 #import "PVProfileStyle.h"
 
-NSString *PVVersion(void) { return @"3.7"; }
+NSString *PVVersion(void) { return @"3.7.1"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 

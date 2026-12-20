@@ -36,7 +36,9 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
             if ([body hasSuffix:@"shown"] || [body hasSuffix:@"scheduled"]) event = @"notify: scheduled";
             else if ([body hasPrefix:@"notify: present "]) event = body;
             else if ([body isEqualToString:@"notify: delegate wrapped"]) event = body;
-                else event = @"notify: error";
+            else if ([@[@"notify: muted chat", @"notify: native already shown", @"notify: same text again"] containsObject:body]) event = body;
+            else if ([body hasPrefix:@"notify: collapsed "] && body.length < 80) event = body;
+            else event = @"notify: error";
         }
         else if ([body isEqualToString:@"push: native request"]) event = body;
         else if ([body hasPrefix:@"push: entitlements "] && body.length < 160) event = body;   // flags and counts only
