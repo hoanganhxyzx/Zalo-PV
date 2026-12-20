@@ -1,4 +1,4 @@
-# Zalo PV 1.0
+# iOSVN · PV Sổ khách 1.1
 
 Sổ khách độc lập cho iPhone chạy iOS 16 trở lên. Dùng chung với Zalo cá nhân và OA Manager. Ứng dụng không liên kết với nhà cung cấp Zalo, không yêu cầu tài khoản Zalo và không tự đọc cuộc trò chuyện, thiết bị khác hoặc thông báo.
 
@@ -9,7 +9,7 @@ Sổ khách độc lập cho iPhone chạy iOS 16 trở lên. Dùng chung với 
 3. Chọn **Lưu**. Mỗi bản ghi thuộc hồ sơ một khách. Nếu khách thu hồi hoặc nhân viên xóa tin gốc, bản bạn đã lưu vẫn ở trên máy. Mở **•••** trên bản ghi, đánh dấu **Thu hồi** hoặc **Đã xóa** rồi dùng **Hiện lại bản đã lưu**. Đây là thao tác thủ công. Không thể lấy lại tin chưa lưu trước đó.
 4. Nếu xóa bản ghi trong sổ, vào **Kho tin → Thùng rác** rồi chọn khôi phục. Kéo thanh lọc sang ngang để thấy các mục còn lại. Xóa vĩnh viễn hoặc xóa toàn bộ hồ sơ khách sẽ bỏ dữ liệu liên quan, kể cả đơn hàng của khách đó.
 5. Vào **Khách hàng** để thêm nhãn, nhân viên phụ trách, ghi chú và lịch hẹn. Cho phép thông báo nếu muốn được nhắc. Trượt lịch hẹn sang trái để hoàn tất. Tên nhân viên là thông tin phân công trên máy, không phải tài khoản đăng nhập.
-6. Trong hồ sơ khách, mở **Mẫu trả lời** và sao chép nội dung. Mẫu có {tên} sẽ điền tên khách. Bạn tự chọn người nhận và gửi trong Zalo. Nút mở Zalo dùng ứng dụng đăng ký liên kết Zalo trên máy. Nếu có nhiều bản cài, hãy kiểm tra đúng tài khoản trước khi gửi.
+6. Trong hồ sơ khách, mở **Mẫu trả lời** và sao chép nội dung. Mẫu có {tên} sẽ điền tên khách. Bạn tự chọn người nhận và gửi trong Zalo. Nút mở Zalo ưu tiên Zalo PV bằng liên kết riêng, sau đó mới chuyển sang Zalo thông thường. Không chuyển thông tin khách qua liên kết này. Nếu có nhiều bản cài, hãy kiểm tra đúng tài khoản trước khi gửi.
 7. Tạo đơn bằng tiền đồng. Đổi trạng thái thành **Đã thu tiền** khi thanh toán. Báo cáo chỉ cộng các đơn đã thu, theo ngày tạo. Có thể lọc tháng này hoặc tất cả và tìm theo nhân viên.
 
 ## Gửi ảnh, video giữ nguyên tệp

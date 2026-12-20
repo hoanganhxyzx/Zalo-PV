@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>com.iosvn.zalopv</string>
-<key>CFBundleDisplayName</key><string>Zalo PV</string>
+<key>CFBundleIdentifier</key><string>com.iosvn.zalopv.business</string>
+<key>CFBundleDisplayName</key><string>PV Sổ khách</string>
 <key>CFBundleExecutable</key><string>ZaloPV</string>
 <key>CFBundleName</key><string>ZaloPV</string>
 <key>CFBundleDevelopmentRegion</key><string>vi</string>
 <key>CFBundleLocalizations</key><array><string>vi</string></array>
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>1</string>
-<key>CFBundleShortVersionString</key><string>1.0.0</string>
+<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>1.1.0</string>
 <key>MinimumOSVersion</key><string>16.0</string>
 <key>LSRequiresIPhoneOS</key><true/>
 <key>UIDeviceFamily</key><array><integer>1</integer></array>

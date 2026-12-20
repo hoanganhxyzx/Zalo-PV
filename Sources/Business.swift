@@ -15,7 +15,7 @@ struct OrderLine: View {
                 Spacer()
                 VStack(alignment:.trailing,spacing:5) {
                     Text(money(order.amount)).font(.subheadline.bold())
-                    Text(order.state.rawValue).foregroundColor(order.state == .paid ? mint : blue).font(.caption)
+                    Text(order.state.rawValue).foregroundColor(order.state == .paid ? mint : brand).font(.caption)
                 }
             }.padding(.vertical,4)
         }.buttonStyle(.plain)
@@ -39,7 +39,7 @@ struct Sales: View {
                 Text("Tất cả").tag(false)
             }.pickerStyle(.segmented).listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
             Section("Doanh thu theo ngày tạo đơn") {
-                Text(money(s.book.revenue(items))).font(.title.bold()).foregroundColor(blue)
+                Text(money(s.book.revenue(items))).font(.title.bold()).foregroundColor(brand)
                 ForEach(StateOfOrder.allCases,id:\.self) { state in
                     let subset = items.filter { $0.state == state }
                     HStack { Text(state.rawValue);Spacer();Text("\(subset.count) đơn").foregroundStyle(.secondary) }
@@ -155,7 +155,7 @@ struct ToolsView: View {
                 Text("Để bàn giao công việc, xuất tệp mã hóa trước khi gỡ ứng dụng hoặc đổi điện thoại. Gửi mật khẩu qua kênh riêng.")
             }.font(.subheadline)
             Section {
-                Text("Zalo PV 1.0 · Sổ khách độc lập").font(.headline)
+                Text("iOSVN · PV Sổ khách 1.1").font(.headline)
                 Text("Dữ liệu lưu trên iPhone. Ứng dụng không đăng nhập, đọc thông báo, tự đồng bộ tin hoặc theo dõi thao tác thu hồi trong Zalo.").foregroundStyle(.secondary).font(.footnote)
             }
         }.navigationTitle("Tiện ích")

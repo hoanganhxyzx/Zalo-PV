@@ -2,7 +2,37 @@ import SwiftUI
 import UserNotifications
 import LocalAuthentication
 
-let blue = Color(red:0.09,green:0.34,blue:0.86)
+let brand = Color(uiColor:UIColor { trait in
+    trait.userInterfaceStyle == .dark ? UIColor(red:1,green:0.46,blue:0.09,alpha:1) : UIColor(red:0.78,green:0.26,blue:0.015,alpha:1)
+})
+let sun = Color(red:1.0,green:0.43,blue:0.06)
+struct PVBadge:View {
+    var body:some View {
+        HStack(spacing:9) {
+            Image("PVMark").resizable().frame(width:32,height:32).clipShape(RoundedRectangle(cornerRadius:8,style:.continuous))
+            Text("Zalo PV").font(.system(size:19,weight:.bold,design:.rounded))
+            Text("iOSVN").font(.system(size:10,weight:.bold,design:.rounded)).tracking(0.8).foregroundStyle(brand)
+                .padding(.horizontal,8).padding(.vertical,4).background(brand.opacity(0.12),in:Capsule())
+        }
+    }
+}
+struct PVBalance:View {
+    var body:some View {
+        ZStack {
+            LinearGradient(colors:[Color(red:0.23,green:0.16,blue:0.14),Color(red:0.105,green:0.10,blue:0.115)],startPoint:.topLeading,endPoint:.bottomTrailing)
+            GeometryReader { geo in
+                let x = geo.size.width*0.94
+                let y = geo.size.height*0.05
+                Circle().fill(RadialGradient(colors:[sun.opacity(0.52),sun.opacity(0)],center:.center,startRadius:0,endRadius:150))
+                    .frame(width:330,height:330).position(x:x,y:y)
+                ForEach(0..<7,id:\.self) { n in
+                    let d = CGFloat(104 + n*25)
+                    Circle().stroke(sun.opacity(0.38-Double(n)*0.045),lineWidth:1.2).frame(width:d,height:d).position(x:x,y:y)
+                }
+            }
+        }.clipped()
+    }
+}
 let mint = Color(red:0.02,green:0.59,blue:0.48)
 func money(_ value: Int64) -> String {
     value.formatted(.number.locale(Locale(identifier:"vi_VN"))) + " ₫"
@@ -10,8 +40,12 @@ func money(_ value: Int64) -> String {
 func openZalo(_ channel: Channel) {
     let app = UIApplication.shared
     if channel == .oa { app.open(URL(string:"https://oa.zalo.me/manage/")!); return }
-    app.open(URL(string:"zalo://")!) { ok in
-        if !ok { app.open(URL(string:"https://zalo.me/")!) }
+    app.open(URL(string:"iosvn-zalopv://")!) { opened in
+        if !opened {
+            app.open(URL(string:"zalo://")!) { ok in
+                if !ok { app.open(URL(string:"https://zalo.me/")!) }
+            }
+        }
     }
 }
 @MainActor final class Store: ObservableObject {
@@ -115,7 +149,7 @@ struct Alerts: ViewModifier {
             ZStack {
                 if s.locked {
                     VStack(spacing:18) {
-                        Image(systemName:"lock.shield.fill").font(.system(size:56)).foregroundStyle(blue)
+                        Image(systemName:"lock.shield.fill").font(.system(size:56)).foregroundStyle(brand)
                         Text("Sổ khách đã khóa").font(.title2.bold())
                         Button("Mở khóa") { s.authenticate { s.locked = false } }.buttonStyle(.borderedProminent)
                     }
@@ -134,7 +168,7 @@ struct Alerts: ViewModifier {
                         .blur(radius:phase == .active ? 0 : 25)
                     }.blur(radius:phase == .active ? 0 : 25)
                 }
-            }.modifier(Alerts()).environmentObject(s).tint(blue)
+            }.modifier(Alerts()).environmentObject(s).tint(brand)
             .environment(\.locale,Locale(identifier:"vi_VN"))
             .onChange(of:phase) { p in
                 if p == .background && UserDefaults.standard.bool(forKey:"protect") {
@@ -169,14 +203,15 @@ struct Person: View {
     var body: some View {
         HStack(spacing:12) {
             Text(c.name.prefix(1).uppercased()).font(.title3.bold()).frame(width:44,height:44)
-                .background((c.channel == .oa ? mint : blue).opacity(0.12),in:Circle())
-                .foregroundColor(c.channel == .oa ? mint : blue)
+                .background((c.channel == .oa ? mint : brand).opacity(0.12),in:Circle())
+                .foregroundColor(c.channel == .oa ? mint : brand)
             VStack(alignment:.leading,spacing:4) {
                 Text(c.name).font(.headline)
                 Text([c.channel.rawValue,c.owner,c.tag].filter{!$0.isEmpty}.joined(separator:" · ")).lineLimit(1).font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            Text(c.stage.rawValue).font(.caption.weight(.medium)).foregroundColor(blue)
+            Text(c.stage.rawValue).font(.caption.weight(.medium)).foregroundColor(brand)
+                .padding(.horizontal,9).padding(.vertical,5).background(brand.opacity(0.10),in:Capsule())
         }.padding(.vertical,3)
     }
 }
@@ -188,7 +223,12 @@ struct Home: View {
         List {
             Section {
                 VStack(alignment:.leading,spacing:16) {
-                    HStack { Label("Đã thu trong tháng",systemImage:"chart.line.uptrend.xyaxis").font(.subheadline); Spacer(); Image(systemName:"arrow.up.right") }
+                    HStack(spacing:9) {
+                        Image(systemName:"chart.line.uptrend.xyaxis").foregroundStyle(sun)
+                        Text("Đã thu trong tháng").font(.subheadline.weight(.medium))
+                        Spacer()
+                        Image(systemName:"arrow.up.right").font(.subheadline.bold()).frame(width:28,height:28).background(.white.opacity(0.15),in:Circle())
+                    }
                     let period = s.book.orders.filter { Calendar.current.isDate($0.date,equalTo:Date(),toGranularity:.month) }
                     Text(money(s.book.revenue(period))).font(.system(size:34,weight:.bold,design:.rounded)).minimumScaleFactor(0.6).lineLimit(1)
                     Divider().overlay(.white.opacity(0.35))
@@ -200,19 +240,19 @@ struct Home: View {
                         metric(reminders.count,"Lịch hẹn")
                     }
                 }.foregroundColor(.white).padding(20).frame(maxWidth:.infinity,alignment:.leading)
-                  .background(LinearGradient(colors:[blue,Color(red:0.08,green:0.16,blue:0.55)],startPoint:.topLeading,endPoint:.bottomTrailing))
+                  .background(PVBalance()).clipShape(RoundedRectangle(cornerRadius:20,style:.continuous)).listRowBackground(Color.clear)
                   .contentShape(Rectangle()).onTapGesture { tab = 3 }.listRowInsets(EdgeInsets())
             }
             Section {
                 HStack {
-                    quick("Thêm khách","person.badge.plus",blue){ s.route = .client(Client()) }
-                    quick("Lưu tin","tray.and.arrow.down.fill",mint){ s.route = .message(nil) }
-                    quick("Tạo đơn","bag.badge.plus",.orange){ s.route = .order(Order(client:s.book.customers.first?.id ?? UUID())) }
+                    quick("Thêm khách","person.badge.plus",brand){ s.route = .client(Client()) }
+                    quick("Lưu tin","tray.and.arrow.down.fill",brand){ s.route = .message(nil) }
+                    quick("Tạo đơn","bag.badge.plus",brand){ s.route = .order(Order(client:UUID())) }
                 }.buttonStyle(.plain)
             }
             Section {
                 NavigationLink { MediaView() } label:{
-                    Label("Gửi ảnh và video gốc",systemImage:"paperplane.fill").foregroundColor(blue)
+                    Label("Gửi ảnh và video gốc",systemImage:"paperplane.fill").foregroundColor(brand)
                 }
             }
             Section("Lịch chăm sóc") {
@@ -221,7 +261,7 @@ struct Home: View {
                     NavigationLink { Profile(id:c.id) } label: {
                         VStack(alignment:.leading,spacing:5) {
                             Text(c.name).font(.headline)
-                            if let t = c.reminder { Text(t.formatted(date:.abbreviated,time:.shortened)).font(.subheadline).foregroundColor(t < Date() ? .red : blue) }
+                            if let t = c.reminder { Text(t.formatted(date:.abbreviated,time:.shortened)).font(.subheadline).foregroundColor(t < Date() ? .red : brand) }
                         }
                     }.swipeActions {
                         Button("Hoàn tất") {
@@ -243,7 +283,8 @@ struct Home: View {
                     }
                 }
             }
-        }.navigationTitle("Tổng quan").toolbar {
+        }.navigationTitle("Sổ khách").navigationBarTitleDisplayMode(.inline).toolbar {
+            ToolbarItem(placement:.navigationBarLeading) { PVBadge() }
             ToolbarItem(placement:.navigationBarTrailing) {
                 Menu {
                     Button("Mở Zalo") { openZalo(.personal) }
@@ -259,7 +300,8 @@ struct Home: View {
     func quick(_ text:String,_ icon:String,_ color:Color,_ action:@escaping ()->Void) -> some View {
         Button(action:action) {
             VStack(spacing:7) {
-                Image(systemName:icon).font(.title3).foregroundColor(color).frame(width:42,height:42).background(color.opacity(0.11),in:Circle())
+                Image(systemName:icon).font(.title3.weight(.medium)).foregroundColor(color).frame(width:46,height:46)
+                    .background(color.opacity(0.11),in:RoundedRectangle(cornerRadius:15,style:.continuous))
                 Text(text).font(.caption.weight(.medium))
             }.frame(maxWidth:.infinity)
         }

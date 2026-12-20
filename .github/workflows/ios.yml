@@ -17,10 +17,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           test "$(gh repo view --json visibility --jq .visibility)" = PRIVATE
-          gh release create "test-$GITHUB_RUN_ID" build/*.ipa build/SHA256.txt --draft --target "$GITHUB_SHA" --title "Zalo PV 1.0.0" --notes "iPhone iOS 16+. Ký lại trước khi cài. Lưu nội dung chủ động trên thiết bị."
+          gh release create "test-$GITHUB_RUN_ID" build/*.ipa build/SHA256.txt --draft --target "$GITHUB_SHA" --title "PV Sổ khách 1.1.0" --notes "iPhone iOS 16+. Ký lại trước khi cài. Lưu nội dung chủ động trên thiết bị."
       - name: Test on simulator
         run: bash Scripts/sim.sh
       - name: Save simulator previews
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "test-$GITHUB_RUN_ID" build/home.png build/archive.png build/audio.png
+        run: gh release upload "test-$GITHUB_RUN_ID" build/home.png build/dark.png build/archive.png build/audio.png

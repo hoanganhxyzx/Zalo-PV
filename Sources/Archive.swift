@@ -20,7 +20,7 @@ struct Archive: View {
                     ForEach(["Tất cả"]+Flag.allCases.map(\.rawValue)+["Thùng rác"],id:\.self) { t in
                         Button(t) {filter = t}.font(.subheadline.weight(.medium)).padding(.vertical,9).padding(.horizontal,13)
                             .foregroundColor(filter == t ? .white : .primary)
-                            .background(filter == t ? blue : Color(uiColor:.secondarySystemGroupedBackground),in:Capsule())
+                            .background(filter == t ? brand : Color(uiColor:.secondarySystemGroupedBackground),in:Capsule())
                     }
                 }.buttonStyle(.plain)
             }.listRowBackground(Color.clear).listRowInsets(EdgeInsets())

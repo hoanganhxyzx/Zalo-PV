@@ -10,10 +10,15 @@ xcrun --sdk iphonesimulator swiftc -swift-version 5 -sdk "$(xcrun --sdk iphonesi
 codesign --force --sign - --timestamp=none "$app"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
-for screen in home archive audio; do
- xcrun simctl launch "$device" com.iosvn.zalopv -preview "-$screen"
+for screen in home dark archive audio; do
+ if [ "$screen" = "home" ]; then
+  xcrun simctl ui "$device" appearance light
+ else
+  xcrun simctl ui "$device" appearance dark
+ fi
+ xcrun simctl launch "$device" com.iosvn.zalopv.business -preview "-$screen"
  sleep 6
  xcrun simctl io "$device" screenshot "build/$screen.png"
- xcrun simctl terminate "$device" com.iosvn.zalopv
+ xcrun simctl terminate "$device" com.iosvn.zalopv.business
 done
 echo SIMULATOR_PASS
