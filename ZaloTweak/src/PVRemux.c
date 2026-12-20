@@ -36,6 +36,12 @@ int PVRemuxTS(const char *src, const char *dst) {
         if (id >= 0 && (unsigned)id < streams && map[id] >= 0) {
             if (pkt->flags & AV_PKT_FLAG_CORRUPT) goto done;
             AVStream *stream = out->streams[map[id]];
+            // MPEG-TS frequently starts above zero. Preserve the relative A/V offset.
+            if (in->start_time != AV_NOPTS_VALUE) {
+                int64_t origin = av_rescale_q(in->start_time,AV_TIME_BASE_Q,in->streams[id]->time_base);
+                if (pkt->pts != AV_NOPTS_VALUE) pkt->pts -= origin;
+                if (pkt->dts != AV_NOPTS_VALUE) pkt->dts -= origin;
+            }
             av_packet_rescale_ts(pkt,in->streams[id]->time_base,stream->time_base);
             pkt->stream_index = stream->index;
             pkt->pos = -1;

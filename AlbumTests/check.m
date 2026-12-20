@@ -13,6 +13,7 @@ int main(int argc,char **argv) {
             PVPrepareLocalMovie(file, ^(NSURL *ready, NSString *error) {
                 if (good && ready && !error) {
                     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:ready options:nil];
+                    NSLog(@"%@ video=%lu audio=%lu duration=%.3f",name,(unsigned long)[asset tracksWithMediaType:AVMediaTypeVideo].count,(unsigned long)[asset tracksWithMediaType:AVMediaTypeAudio].count,CMTimeGetSeconds(asset.duration));
                     pass = [asset tracksWithMediaType:AVMediaTypeVideo].count == 1 &&
                             [asset tracksWithMediaType:AVMediaTypeAudio].count == 1 &&
                             CMTimeGetSeconds(asset.duration) > 1.8 && CMTimeGetSeconds(asset.duration) < 2.3;
