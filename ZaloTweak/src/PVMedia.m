@@ -8,15 +8,13 @@
 // version. See the LICENSE file at the root of this repository.
 
 #import "PVMedia.h"
-#import "PVCallUI.h"
+#import "PVAlbum.h"
 @interface PVMedia (HLS)
 - (void)saveHLS:(NSURL *)url from:(UIButton *)button;
 @end
 @interface PVMedia (Private)
 - (void)saveVideo:(NSURL *)url from:(UIButton *)button;
 @end
-#include <malloc/malloc.h>
-#include <CommonCrypto/CommonCryptor.h>
 #import "PVBookUI.h"
 #import "PVLog.h"
 #import <Photos/Photos.h>
@@ -79,7 +77,7 @@ static CGPoint PVDownloadSpot(UIView *host) {
     NSSet<Class> *_adClasses;
     NSMutableArray<NSDictionary *> *_videos;
     BOOL _block, _save, _anon, _original, _safari;
-    NSURL *_zchURL; NSDate *_zchAt;   // what Zalo Video is playing now
+
 }
 
 + (UIViewController *)videosController { return [NSClassFromString(@"PVVideosController") new]; }
@@ -241,41 +239,31 @@ static NSURL *PVBestURL(NSArray<NSURL *> *urls) {
             return;
         }
     }
-    void (^toPhotos)(NSURL *) = ^(NSURL *file) {
-        [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelReadWrite handler:^(PHAuthorizationStatus st) {
-            if (st != PHAuthorizationStatusAuthorized && st != PHAuthorizationStatusLimited) {
-                PVDownloadFinished(button, NO, @"Hãy cho Zalo quyền truy cập Ảnh trong Cài đặt");
-                return;
-            }
-            [PHPhotoLibrary.sharedPhotoLibrary performChanges:^{
-                [PHAssetChangeRequest creationRequestForAssetFromVideoAtFileURL:file];
-            } completionHandler:^(BOOL ok, NSError *e) {
-                if (!ok) PVLog(@"video: save failed %@", e);
-                if (![file isEqual:url]) [NSFileManager.defaultManager removeItemAtURL:file error:nil];
-                PVDownloadFinished(button, ok, ok ? @"Đã lưu video vào Ảnh" : @"Không lưu được video này");
-            }];
-        }];
+    void (^toPhotos)(NSURL *,BOOL) = ^(NSURL *file, BOOL temporary) {
+        PVSaveLocalMovie(file,temporary,^(BOOL ok,NSString *message) {
+            PVLog(@"album: %@",ok ? @"saved" : message);
+            PVDownloadFinished(button,ok,message);
+        });
     };
-    if (url.isFileURL) {
-        if ([@[ @"mp4", @"mov", @"m4v" ] containsObject:url.pathExtension.lowercaseString]) { toPhotos(url); return; }
-        NSURL *dst = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:[NSString stringWithFormat:@"ZaloPV-%@.mp4", NSUUID.UUID.UUIDString]];
-        NSError *e = nil;
-        if (![NSFileManager.defaultManager copyItemAtURL:url toURL:dst error:&e]) { PVLog(@"video: copy failed %@", e); PVDownloadFinished(button, NO, @"Không đọc được tệp video"); return; }
-        toPhotos(dst);
-        return;
-    }
+    if (url.isFileURL) { toPhotos(url,NO); return; }
     [[NSURLSession.sharedSession downloadTaskWithURL:url completionHandler:^(NSURL *tmp, NSURLResponse *resp, NSError *err) {
-        NSString *type = [(NSHTTPURLResponse *)resp MIMEType] ?: @"";
+        NSString *type = resp.MIMEType.lowercaseString ?: @"";
+        NSInteger code = [resp isKindOfClass:NSHTTPURLResponse.class] ? [(NSHTTPURLResponse *)resp statusCode] : 0;
+        if (code < 200 || code >= 300) {
+            PVDownloadFinished(button,NO,@"Không tải được video. Kiểm tra mạng và mở lại video."); return;
+        }
         if (!tmp || err || [type containsString:@"mpegurl"] || [type hasPrefix:@"text/"]) {
-            PVLog(@"video: download failed %@ %@", err, type);
+            PVLog(@"video: download failed %ld", (long)err.code);
             PVDownloadFinished(button, NO, @"Không tải được video này");
             return;
         }
         NSString *ext = [type containsString:@"quicktime"] ? @"mov" : @"mp4";
         NSURL *dst = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:
                       [NSString stringWithFormat:@"ZaloPV-%@.%@", NSUUID.UUID.UUIDString, ext]];
-        [NSFileManager.defaultManager moveItemAtURL:tmp toURL:dst error:nil];
-        toPhotos(dst);
+        if (![NSFileManager.defaultManager moveItemAtURL:tmp toURL:dst error:nil]) {
+            PVDownloadFinished(button,NO,@"Không đủ chỗ hoặc không ghi được tệp video."); return;
+        }
+        toPhotos(dst,YES);
     }] resume];
 }
 @end
@@ -350,48 +338,50 @@ static NSData *PVAESDecrypt(NSData *d, NSData *key, NSData *iv) {
             if (![body hasPrefix:@"#EXTM3U"]) { PVDownloadFinished(button, NO, @"Không tải được video"); return; }
         }
         NSMutableArray<NSURL *> *segs = [NSMutableArray array];
-        NSURL *initURL = nil, *keyURL = nil; NSString *ivHex = nil; long long seq = 0;
+        NSURL *initURL = nil;
         for (NSString *raw in [body componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
             NSString *line = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
             if (!line.length) continue;
-            if ([line hasPrefix:@"#EXT-X-MEDIA-SEQUENCE:"]) seq = [[line substringFromIndex:22] longLongValue];
-            else if ([line hasPrefix:@"#EXT-X-MAP:"]) { NSString *u = PVAttr(line, @"URI"); if (u) initURL = [NSURL URLWithString:u relativeToURL:list].absoluteURL; }
-            else if ([line hasPrefix:@"#EXT-X-KEY:"]) {
-                NSString *method = PVAttr(line, @"METHOD");
-                if ([method isEqualToString:@"AES-128"]) { NSString *u = PVAttr(line, @"URI"); keyURL = u ? [NSURL URLWithString:u relativeToURL:list].absoluteURL : nil; ivHex = PVAttr(line, @"IV"); }
-                else if (method && ![method isEqualToString:@"NONE"]) { PVLog(@"zch: protected stream %@", method); PVDownloadFinished(button, NO, @"Video này được bảo vệ, không tải được"); return; }
-            } else if (![line hasPrefix:@"#"]) [segs addObject:[NSURL URLWithString:line relativeToURL:list].absoluteURL];
+            if ([line hasPrefix:@"#EXT-X-MAP:"]) {
+                NSString *part = PVAttr(line,@"URI");
+                initURL = part ? [NSURL URLWithString:part relativeToURL:list].absoluteURL : nil;
+                if (![initURL.scheme.lowercaseString isEqualToString:@"https"]) {
+                    PVDownloadFinished(button,NO,@"Dữ liệu đầu video không hợp lệ."); return;
+                }
+            } else if ([line hasPrefix:@"#EXT-X-KEY:"]) {
+                if (![PVAttr(line,@"METHOD") isEqualToString:@"NONE"]) {
+                    PVDownloadFinished(button,NO,@"Không lưu được video có bảo vệ."); return;
+                }
+            } else if (![line hasPrefix:@"#"]) {
+                NSURL *part = [NSURL URLWithString:line relativeToURL:list].absoluteURL;
+                if (![part.scheme.lowercaseString isEqualToString:@"https"] || segs.count >= 4096) {
+                    PVDownloadFinished(button,NO,@"Danh sách video không hợp lệ."); return;
+                }
+                [segs addObject:part];
+            }
         }
         if (!segs.count) { PVDownloadFinished(button, NO, @"Không đọc được video"); return; }
-        NSData *key = keyURL ? PVFetchSync(keyURL, NULL) : nil;
-        if (keyURL && key.length != 16) { PVDownloadFinished(button, NO, @"Không lấy được khoá video"); return; }
         BOOL fmp4 = initURL != nil || [@[ @"m4s", @"mp4" ] containsObject:segs.firstObject.pathExtension.lowercaseString];
         NSURL *dst = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:[NSString stringWithFormat:@"ZaloVideo-%@.%@", NSUUID.UUID.UUIDString, fmp4 ? @"mp4" : @"ts"]];
         [NSFileManager.defaultManager createFileAtPath:dst.path contents:nil attributes:nil];
         NSFileHandle *fh = [NSFileHandle fileHandleForWritingToURL:dst error:nil];
-        if (initURL) { NSData *d = PVFetchSync(initURL, NULL); if (!d) { PVDownloadFinished(button, NO, @"Không tải được video"); return; } [fh writeData:d]; }
-        PVLog(@"zch: downloading %lu parts (%@%@)", (unsigned long)segs.count, fmp4 ? @"fMP4" : @"TS", key ? @", AES" : @"");
-        for (NSUInteger i = 0; i < segs.count; i++) {
-            NSData *d = nil;
-            for (int tryN = 0; tryN < 3 && !d; tryN++) d = PVFetchSync(segs[i], NULL);
-            if (!d) { [fh closeFile]; [NSFileManager.defaultManager removeItemAtURL:dst error:nil]; PVDownloadFinished(button, NO, @"Mạng yếu, tải video bị gián đoạn"); return; }
-            if (key) {
-                NSMutableData *iv = [NSMutableData dataWithLength:16];
-                if (ivHex.length >= 34) {
-                    NSString *hex = [ivHex substringFromIndex:2];
-                    for (int b = 0; b < 16; b++) { unsigned v = 0; sscanf(hex.UTF8String + b * 2, "%2x", &v); ((uint8_t *)iv.mutableBytes)[b] = (uint8_t)v; }
-                } else { uint64_t n = CFSwapInt64HostToBig((uint64_t)(seq + (long long)i)); memcpy((uint8_t *)iv.mutableBytes + 8, &n, 8); }
-                d = PVAESDecrypt(d, key, iv);
-                if (!d) { [fh closeFile]; PVDownloadFinished(button, NO, @"Không giải mã được video"); return; }
+        if (!fh) { PVDownloadFinished(button,NO,@"Không tạo được tệp video."); return; }
+        if (initURL) [segs insertObject:initURL atIndex:0];
+        BOOL complete = YES;
+        for (NSURL *segment in segs) {
+            @autoreleasepool {
+                NSData *data = PVFetchSync(segment,NULL);
+                if (!data.length || ![fh writeData:data error:nil]) { complete = NO; break; }
             }
-            [fh writeData:d];
+        }
+        if (!complete) {
+            [fh closeFile]; [NSFileManager.defaultManager removeItemAtURL:dst error:nil];
+            PVDownloadFinished(button,NO,@"Không lưu đủ video. Kiểm tra mạng và dung lượng."); return;
         }
         [fh closeFile];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (fmp4) { [self saveVideo:dst from:button]; return; }
-            // MPEG-TS cannot go into Photos; offer it as a file (VLC, Files...).
-            PVDownloadFinished(button, YES, @"Đã tải xong, chọn nơi lưu video");
-            PVPresentDetached([[UIActivityViewController alloc] initWithActivityItems:@[ dst ] applicationActivities:nil], nil);
+        PVSaveLocalMovie(dst,YES,^(BOOL ok,NSString *message) {
+            PVLog(@"album: %@",ok ? @"saved" : message);
+            PVDownloadFinished(button,ok,message);
         });
     });
 }
@@ -474,7 +464,7 @@ static char kDLKey;
         if (!u) { id item = PVKVm(viewer, @"playerView.player.contentVideo"); if (item) u = PVBestURL(PVURLsOfItem(item)); }
         if (u) media = @{ @"video": u };
     }
-    PVLog(@"download: viewer=%@ page=%@ media=%@", NSStringFromClass(viewer.class), NSStringFromClass(page.class), media);
+    PVLog(@"download: video=%d photo=%d", media[@"video"] != nil, media[@"photo"] != nil);
     if (media[@"video"]) { [self saveVideo:media[@"video"] from:b]; return; }
     if (media[@"photo"]) { [self savePhoto:media[@"photo"] from:b]; return; }
     // Fall back to Zalo's own savers (Zalo shows its own progress then).
@@ -486,8 +476,6 @@ static char kDLKey;
         ((void (*)(id, SEL))objc_msgSend)(page, NSSelectorFromString(@"saveStoryToCameraRoll"));
         return;
     }
-    NSDictionary *recent = self.recentVideos.firstObject;
-    if (recent && [recent[@"at"] timeIntervalSinceNow] > -120) { [self saveVideo:recent[@"url"] from:b]; return; }
     PVDownloadFinished(b, NO, @"Chưa lấy được ảnh/video này, đợi tải xong rồi bấm lại");
 }
 
@@ -548,26 +536,8 @@ static NSURL *PVURLFromPlayerLayers(CALayer *layer, int depth) {
 }
 
 
-#pragma mark - Zalo Video (ZChannel)
-
-// Zalo Video plays through its own Swift player, not AVPlayer, so its URL never
-// passes our AVFoundation hooks. When the player reports "ready"/"first frame",
-// look through the objects it hands us for the media URL.
-static uintptr_t *gClassPtrs; static unsigned gClassCount;
-static int PVCmpPtr(const void *a, const void *b) { uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b; return x < y ? -1 : x > y; }
-static BOOL PVIsObjCObject(void *p) {
-    if (!p || ((uintptr_t)p & 7) || (intptr_t)p < 0 || malloc_size(p) < 16) return NO;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        Class *list = objc_copyClassList(&gClassCount);
-        gClassPtrs = malloc(sizeof(uintptr_t) * (gClassCount + 1));
-        for (unsigned i = 0; i < gClassCount; i++) gClassPtrs[i] = (uintptr_t)(__bridge void *)list[i];
-        free(list);
-        qsort(gClassPtrs, gClassCount, sizeof(uintptr_t), PVCmpPtr);
-    });
-    uintptr_t c = (uintptr_t)(__bridge void *)object_getClass((__bridge id)p);
-    return c && bsearch(&c, gClassPtrs, gClassCount, sizeof(uintptr_t), PVCmpPtr) != NULL;
-}
+#pragma mark - Current player only
+// Do not walk arbitrary objects or Swift memory on a tap.
 static NSURL *PVHTTP(id v) {
     NSURL *u = nil;
     if ([v isKindOfClass:NSURL.class]) u = v;
@@ -577,146 +547,16 @@ static NSURL *PVHTTP(id v) {
     if ([@[ @"jpg", @"jpeg", @"png", @"webp", @"gif", @"json", @"js", @"css", @"html" ] containsObject:ext]) return nil;
     return u;
 }
-static NSURL *PVScanForURL(id o, int depth, NSMutableSet *seen) {
-    if (!o || depth > 3) return nil;
-    NSValue *key = [NSValue valueWithPointer:(__bridge void *)o];
-    if ([seen containsObject:key]) return nil;
-    [seen addObject:key];
-    NSURL *u = PVHTTP(o); if (u) return u;
-    if ([o isKindOfClass:NSString.class] || [o isKindOfClass:NSNumber.class] || [o isKindOfClass:NSData.class] ||
-        [o isKindOfClass:UIView.class] || [o isKindOfClass:UIViewController.class] || [o isKindOfClass:UIImage.class] || [o isKindOfClass:CALayer.class]) return nil;
-    if ([o isKindOfClass:NSNotification.class]) {
-        NSNotification *n = o;
-        return PVScanForURL(n.object, depth + 1, seen) ?: PVScanForURL(n.userInfo, depth + 1, seen);
-    }
-    if ([o isKindOfClass:NSArray.class] || [o isKindOfClass:NSSet.class]) {
-        int i = 0;
-        for (id x in o) { if (i++ > 12) break; u = PVScanForURL(x, depth + 1, seen); if (u) return u; }
-        return nil;
-    }
-    if ([o isKindOfClass:NSDictionary.class]) {
-        int i = 0;
-        for (id k in o) { if (i++ > 40) break; u = PVScanForURL([(NSDictionary *)o objectForKey:k], depth + 1, seen); if (u) return u; }
-        return nil;
-    }
-    if ([o isKindOfClass:AVPlayer.class]) o = ((AVPlayer *)o).currentItem;
-    if ([o isKindOfClass:AVPlayerItem.class]) o = ((AVPlayerItem *)o).asset;
-    if ([o isKindOfClass:AVURLAsset.class]) return PVHTTP(((AVURLAsset *)o).URL);
-    for (NSString *k in @[ @"contentURL", @"url", @"URL", @"assetURL", @"currentURL", @"playURL", @"playingURL", @"mediaURL", @"sourceURL", @"dataSource", @"source", @"currentItem", @"playerItem", @"item", @"asset" ]) {
-        SEL s = NSSelectorFromString(k);
-        if (![o respondsToSelector:s]) continue;
-        Method mt = class_getInstanceMethod(object_getClass(o), s);
-        char rt[8] = {0}; if (mt) method_getReturnType(mt, rt, sizeof rt);
-        if (rt[0] != '@') continue;
-        id v = ((id (*)(id, SEL))objc_msgSend)(o, s);
-        u = PVScanForURL(v, depth + 1, seen); if (u) return u;
-    }
-    for (Class c = object_getClass(o); c && c != NSObject.class; c = class_getSuperclass(c)) {
-        const char *cn = class_getName(c);
-        if (!strncmp(cn, "NS", 2) || !strncmp(cn, "UI", 2) || !strncmp(cn, "CA", 2) || !strncmp(cn, "_NS", 3)) break;
-        unsigned n = 0; Ivar *iv = class_copyIvarList(c, &n);
-        for (unsigned i = 0; i < n && !u; i++) {
-            const char *t = ivar_getTypeEncoding(iv[i]);
-            void *p = NULL;
-            if (t && t[0] == '@') p = (__bridge void *)object_getIvar(o, iv[i]);
-            else if (!t || !t[0]) {   // Swift stored property: a class reference keeps the object pointer in its first word
-                p = *(void **)((uint8_t *)(__bridge void *)o + ivar_getOffset(iv[i]));
-                if (!PVIsObjCObject(p)) p = NULL;
-            }
-            if (p) u = PVScanForURL((__bridge id)p, depth + 1, seen);
-        }
-        free(iv);
-        if (u) return u;
-    }
-    return nil;
-}
-
-
-// --- Reading Swift stored properties (Zalo Video's models are Swift) ---
-static BOOL PVReadable(const void *p, size_t n) {
-    if (!p || (intptr_t)p < 0x100000000LL) return NO;
-    size_t sz = malloc_size(p);
-    return sz >= n;
-}
-// A Swift String is two words. Long native strings keep their UTF-8 bytes 32
-// bytes into a heap object; bridged ones hold an NSString.
-static NSString *PVSwiftString(const uint8_t *at) {
-    uint64_t count = ((const uint64_t *)at)[0], obj = ((const uint64_t *)at)[1];
-    if (obj & (1ULL << 61)) return nil;                 // small (≤15 bytes): never a URL
-    uint64_t ptr = obj & 0x0FFFFFFFFFFFFFFFULL;
-    if (!ptr) return nil;
-    if (obj & (1ULL << 62)) {                           // bridged NSString
-        return PVIsObjCObject((void *)ptr) && [(__bridge id)(void *)ptr isKindOfClass:NSString.class] ? (__bridge NSString *)(void *)ptr : nil;
-    }
-    uint64_t len = count & 0x0000FFFFFFFFFFFFULL;
-    if (len < 12 || len > 4096 || !PVReadable((void *)ptr, (size_t)len + 32)) return nil;
-    NSString *s = [[NSString alloc] initWithBytes:(const void *)(ptr + 32) length:(NSUInteger)len encoding:NSUTF8StringEncoding];
-    return [s hasPrefix:@"http"] ? s : nil;
-}
-static void PVSwiftCollect(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMutableSet *seen) {
-    if (!obj || depth > 3 || out.count > 20 || !PVIsObjCObject(obj)) return;
-    NSValue *k = [NSValue valueWithPointer:obj];
-    if ([seen containsObject:k]) return;
-    [seen addObject:k];
-    id o = (__bridge id)obj;
-    if ([o isKindOfClass:NSString.class] || [o isKindOfClass:NSURL.class]) { NSURL *u = PVHTTP(o); if (u) [out addObject:u]; return; }
-    if ([o isKindOfClass:UIView.class] || [o isKindOfClass:UIViewController.class] || [o isKindOfClass:CALayer.class] || [o isKindOfClass:UIImage.class]) return;
-    const char *cn = class_getName(object_getClass(o));
-    if (strstr(cn, "ContiguousArrayStorage")) {          // Swift array: count at +16, elements from +32
-        size_t n = malloc_size(obj);
-        uint64_t cnt = *(uint64_t *)((uint8_t *)obj + 16);
-        for (uint64_t i = 0; i < cnt && i < 8 && 32 + (i + 1) * 16 <= n; i++) {
-            NSString *s = PVSwiftString((uint8_t *)obj + 32 + i * 16);
-            NSURL *u = s ? PVHTTP(s) : nil; if (u) [out addObject:u];
-        }
-        for (uint64_t i = 0; i < cnt && i < 8 && 32 + (i + 1) * 8 <= n; i++) PVSwiftCollect(*(void **)((uint8_t *)obj + 32 + i * 8), depth + 1, out, seen);
-        return;
-    }
-    for (Class c = object_getClass(o); c && c != NSObject.class; c = class_getSuperclass(c)) {
-        const char *name = class_getName(c);
-        if (!strncmp(name, "NS", 2) || !strncmp(name, "UI", 2) || !strncmp(name, "_NS", 3)) break;
-        unsigned n = 0; Ivar *iv = class_copyIvarList(c, &n);
-        size_t size = malloc_size(obj);
-        for (unsigned i = 0; i < n; i++) {
-            ptrdiff_t off = ivar_getOffset(iv[i]);
-            if (off < 8 || (size_t)off + 16 > size) continue;
-            uint8_t *at = (uint8_t *)obj + off;
-            NSString *s = PVSwiftString(at);
-            NSURL *u = s ? PVHTTP(s) : nil;
-            if (u) { [out addObject:u]; continue; }
-            PVSwiftCollect(*(void **)at, depth + 1, out, seen);
-        }
-        free(iv);
-    }
-}
-static NSURL *PVIvarObject(id o, const char *name) {
-    Ivar v = class_getInstanceVariable(object_getClass(o), name);
-    if (!v) return nil;
-    void *p = *(void **)((uint8_t *)(__bridge void *)o + ivar_getOffset(v));
-    return PVIsObjCObject(p) ? (__bridge id)p : nil;
-}
 static NSMutableDictionary<NSString *, NSURL *> *gZchPrecache;
-
 - (void)noteZChannelImpl:(id)impl object:(id)obj from:(NSString *)where {
-    static NSMutableSet *logged; if (!logged) logged = [NSMutableSet set];
-    NSString *cls = obj ? NSStringFromClass([obj class]) : @"-";
-    NSURL *u = nil;
-    @try {
-        NSMutableSet *seen = [NSMutableSet set];
-        u = PVScanForURL(obj, 0, seen) ?: PVScanForURL(impl, 0, seen);
-    } @catch (NSException *e) { PVLog(@"zch: scan error %@", e.reason); }
-    NSString *tag = [NSString stringWithFormat:@"%@|%@|%d", where, cls, u != nil];
-    if (![logged containsObject:tag]) { [logged addObject:tag]; PVLog(@"zch: %@ object=%@ url=%@", where, cls, u ? [NSString stringWithFormat:@"%@://%@%@", u.scheme, u.host, u.path] : @"(none)"); }
-    if (!u) return;
-    @synchronized (self) { _zchURL = u; _zchAt = NSDate.date; }
-    [self noteVideoURL:u];
+    // A previous player's event cannot identify the currently displayed cell.
 }
 
 - (void)noteZChannelPrecache:(id)url {
     static int n;
     NSURL *u = PVHTTP(url);
     if (!u) return;
-    if (n++ < 3) PVLog(@"zch: precache %@://%@%@", u.scheme, u.host, u.path);
+    if (n++ < 3) PVLog(@"zch: precache available");
     @synchronized (self) {
         if (!gZchPrecache) gZchPrecache = [NSMutableDictionary dictionary];
         for (NSString *part in u.pathComponents) if (part.length >= 8) gZchPrecache[part] = u;
@@ -727,23 +567,10 @@ static NSMutableDictionary<NSString *, NSURL *> *gZchPrecache;
 /// The URL of the video shown in a Zalo Video cell: read from its ZCHVideo
 /// model, or matched against what Zalo pre-loaded by the video's id.
 - (NSURL *)zchURLForCell:(UIView *)cell {
-    id video = PVIvarObject(cell, "video");
-    if (!video) { PVLog(@"zch: cell has no video model"); return nil; }
-    NSMutableArray<NSURL *> *found = [NSMutableArray array];
-    @try { PVSwiftCollect((__bridge void *)video, 0, found, [NSMutableSet set]); } @catch (NSException *e) {}
-    NSMutableArray *media = [NSMutableArray array];
-    for (NSURL *u in found) {
-        NSString *ext = u.pathExtension.lowercaseString;
-        if ([@[ @"m3u8", @"mp4", @"mov", @"m4v" ] containsObject:ext]) [media addObject:u];
-    }
+    id video = PVKVm(cell,@"video");
+    if (!video) return nil;
     NSString *vid = nil, *enc = nil;
     @try { vid = [video valueForKey:@"id"]; enc = [video valueForKey:@"encodedId"]; } @catch (NSException *e) {}
-    PVLog(@"zch: cell video id=%@ enc=%@ urls=%lu media=%lu", vid ?: @"-", enc ?: @"-", (unsigned long)found.count, (unsigned long)media.count);
-    for (NSURL *u in media) PVLog(@"zch:   %@://%@%@", u.scheme, u.host, u.path);
-    NSURL *best = nil;
-    for (NSURL *u in media) if ([u.pathExtension.lowercaseString isEqualToString:@"mp4"]) best = best ?: u;
-    if (!best) best = PVBestURL(media);
-    if (best) return best;
     @synchronized (self) {
         for (NSString *key in @[ enc ?: @"", vid ?: @"" ]) if ([key isKindOfClass:NSString.class] && key.length && gZchPrecache[key]) return gZchPrecache[key];
     }
@@ -757,13 +584,8 @@ static NSMutableDictionary<NSString *, NSURL *> *gZchPrecache;
     NSURL *u = [item isKindOfClass:NSURL.class] ? item : (item ? PVBestURL(PVURLsOfItem(item)) : nil);
     if (!u) u = PVURLFromPlayerLayers((cell ?: b.superview).layer, 0);
     if (!u && cell) u = [self zchURLForCell:cell];
-    if (!u) @synchronized (self) { if (_zchURL && [_zchAt timeIntervalSinceNow] > -900) u = _zchURL; }
-    PVLog(@"download: Zalo Video cell item=%@ url=%@", item ? NSStringFromClass([item class]) : @"-", u);
-    if (!u) {
-        NSDictionary *recent = self.recentVideos.firstObject;
-        if (recent && [recent[@"at"] timeIntervalSinceNow] > -120) u = recent[@"url"];
-    }
-    if (u) [self saveVideo:u from:b]; else PVDownloadFinished(b, NO, @"Chưa lấy được video này. Bấm Gửi nhật ký lỗi trong menu Zalỏ Business để báo lại");
+    PVLog(@"download: current clip %@",u ? @"ready" : @"unavailable");
+    if (u) [self saveVideo:u from:b]; else PVDownloadFinished(b, NO, @"Chưa có video để lưu. Đợi video phát rồi thử lại.");
 }
 
 - (void)savePhoto:(NSURL *)url { [self savePhoto:url from:nil]; }

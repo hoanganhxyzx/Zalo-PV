@@ -40,6 +40,7 @@ static NSNumber *PVNow(void) { return @((long long)NSDate.date.timeIntervalSince
 
 @implementation PVBook {
     NSMutableArray *_customers, *_templates;
+    BOOL _loadFailed;
 }
 
 + (instancetype)shared {
@@ -77,6 +78,10 @@ static NSMutableArray *PVDeepMutable(id a) {
 - (void)load {
     NSData *d = [NSData dataWithContentsOfURL:self.file];
     NSDictionary *root = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+    _loadFailed = [NSFileManager.defaultManager fileExistsAtPath:self.file.path] &&
+        (![root isKindOfClass:NSDictionary.class] || ![root[@"customers"] isKindOfClass:NSArray.class] ||
+        ![root[@"templates"] isKindOfClass:NSArray.class]);
+    if (_loadFailed) PVLog(@"book: cannot load, refusing to overwrite");
     if (![root isKindOfClass:NSDictionary.class]) root = @{};
     _customers = PVDeepMutable(root[@"customers"]);
     _templates = PVDeepMutable(root[@"templates"] ?: [self defaultTemplates]);
@@ -86,13 +91,16 @@ static NSMutableArray *PVDeepMutable(id a) {
 - (NSMutableArray *)customers { return _customers; }
 - (NSMutableArray *)templates { return _templates; }
 
-- (void)save {
+- (void)save { [self persistBook]; }
+- (BOOL)persistBook {
+    if (_loadFailed) return NO;
     NSDictionary *root = @{ @"version": @1, @"customers": _customers, @"templates": _templates };
     NSError *e = nil;
     NSData *d = [NSJSONSerialization dataWithJSONObject:root options:NSJSONWritingPrettyPrinted error:&e];
     if (!d || ![d writeToURL:self.file options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:&e])
-        PVLog(@"book: save failed %@", e);
+        { PVLog(@"book: save failed %ld", (long)e.code); return NO; }
     [NSNotificationCenter.defaultCenter postNotificationName:PVBookDidChange object:self];
+    return YES;
 }
 
 - (NSArray *)allTags {
@@ -191,22 +199,36 @@ static NSMutableArray *PVDeepMutable(id a) {
     NSDictionary *root = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
     if (![root isKindOfClass:NSDictionary.class] || ![root[@"customers"] isKindOfClass:NSArray.class])
         return @"Tệp này không phải bản sao lưu Sổ khách của Zalỏ Business.";
+    if (_loadFailed) return @"Sổ cũ không đọc được. Dừng nhập để bảo vệ dữ liệu.";
+    NSMutableArray *oldCustomers = _customers, *oldTemplates = _templates;
+    _customers = [oldCustomers mutableCopy]; _templates = [oldTemplates mutableCopy];
     NSMutableArray *incoming = PVDeepMutable(root[@"customers"]);
     NSMutableSet *have = [NSMutableSet set];
     for (NSDictionary *c in _customers) if (c[@"id"]) [have addObject:c[@"id"]];
     NSUInteger added = 0;
     for (NSMutableDictionary *c in incoming) {
         if (![c isKindOfClass:NSDictionary.class] || [have containsObject:c[@"id"] ?: @""]) continue;
+        if (![c[@"id"] isKindOfClass:NSString.class] || ![c[@"id"] length]) continue;
+        [have addObject:c[@"id"]];
         [_customers addObject:c]; added++;
-        for (NSDictionary *a in c[@"appts"]) [self scheduleReminderFor:a customer:c];
     }
     if ([root[@"templates"] isKindOfClass:NSArray.class]) {
         NSMutableSet *texts = [NSMutableSet set];
         for (NSDictionary *t in _templates) if (t[@"text"]) [texts addObject:t[@"text"]];
         for (NSMutableDictionary *t in PVDeepMutable(root[@"templates"]))
-            if ([t isKindOfClass:NSDictionary.class] && [t[@"text"] length] && ![texts containsObject:t[@"text"]]) [_templates addObject:t];
+            if ([t isKindOfClass:NSDictionary.class] && [t[@"text"] isKindOfClass:NSString.class] && [t[@"text"] length] && ![texts containsObject:t[@"text"]]) {
+                [texts addObject:t[@"text"]]; [_templates addObject:t];
+            }
     }
-    [self save];
+    if (![self persistBook]) {
+        _customers = oldCustomers; _templates = oldTemplates;
+        return @"Không ghi được sổ. Dữ liệu cũ vẫn được giữ.";
+    }
+    for (NSUInteger i = oldCustomers.count; i < _customers.count; i++) {
+        NSDictionary *c = _customers[i];
+        if ([c[@"appts"] isKindOfClass:NSArray.class])
+            for (id a in c[@"appts"]) if ([a isKindOfClass:NSDictionary.class]) [self scheduleReminderFor:a customer:c];
+    }
     PVLog(@"book: imported %lu customers", (unsigned long)added);
     return nil;
 }

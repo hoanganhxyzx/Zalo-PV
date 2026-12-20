@@ -134,16 +134,12 @@ static BOOL gTokenOK, gAuthOK = YES;
     PVLog(@"push: token %@", gToken);
 }
 
-/// YES when Zalo's own push notifications can reach this install, so Zalỏ
-/// does not need to keep Zalo awake (which would also make Zalo's server think
-/// you are online and hold its pushes back).
-+ (BOOL)pushWorks { return gTokenOK && (!gHasProfile || [gApsEnv isEqualToString:@"production"]); }
+// Registration and delivery are distinct. Do not report an unverified delivery.
++ (BOOL)pushWorks { return gAuthOK && gTokenOK && [gApsEnv isEqualToString:@"production"]; }
 
 + (NSString *)pushSummary {
-    NSString *sign = !gHasProfile ? @"không có hồ sơ ký (TrollStore?)" :
-        [gApsEnv isEqualToString:@"production"] ? @"chứng chỉ có thông báo đẩy" :
-        [gApsEnv isEqualToString:@"development"] ? @"chứng chỉ development (không nhận đẩy của Zalo)" : @"chứng chỉ không có thông báo đẩy";
-    return [NSString stringWithFormat:@"Quyền thông báo: %@ · %@ · token %@ · %@", gAuth, sign, gToken, PVAutoReply.pushWorks ? @"dùng thông báo gốc của Zalo" : @"đang dùng thông báo chạy nền của Zalỏ"];
+    NSString *profile = !gHasProfile ? @"chưa rõ hồ sơ" : (gApsEnv ?: @"chưa rõ môi trường");
+    return [NSString stringWithFormat:@"Quyền %@ · %@ · token %@ · chưa xác nhận máy chủ gửi", gAuth, profile, gToken];
 }
 
 + (void)checkPermission {
@@ -260,7 +256,7 @@ static BOOL gTokenOK, gAuthOK = YES;
 // While the app is kept alive in the background its chat connection still
 // delivers messages; show each new one as a local banner instead.
 - (void)bannerFor:(id)chat {
-    if (!chat || !self.notifies || PVAutoReply.pushWorks) return;
+    if (!chat || !self.notifies || !gAuthOK) return;
     NSString *thread = PVGet(chat, @"threadId");
     NSString *from = PVGet(chat, @"fuid");
     if (![thread isKindOfClass:NSString.class] || ![from isKindOfClass:NSString.class] || from.length < 3 || [from hasPrefix:@"-"]) return;
@@ -292,7 +288,7 @@ static BOOL gTokenOK, gAuthOK = YES;
         c.userInfo = @{ @"pv" : @1 };
         UNNotificationRequest *r = [UNNotificationRequest requestWithIdentifier:[@"pv.msg." stringByAppendingString:mkey] content:c trigger:nil];
         [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:r withCompletionHandler:^(NSError *e) {
-            PVLog(@"notify: %@ %@", who, e ? e.localizedDescription : @"shown");
+            PVLog(@"notify: %@", e ? @"failed" : @"scheduled");
         }];
     });
 }

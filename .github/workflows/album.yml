@@ -22,6 +22,8 @@ jobs:
   iphone:
     runs-on: macos-15
     timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -36,3 +38,25 @@ jobs:
       - name: Check PhotoKit integration
         run: |
           xcrun --sdk iphoneos clang -target arm64-apple-ios15.1 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -Wno-deprecated-declarations -fobjc-arc -DPV_LOCAL_TS -Ibuild/iphoneos/include -fsyntax-only ZaloTweak/src/PVAlbum.m ZaloTweak/src/PVRemux.c
+      - uses: actions/checkout@v4
+        with:
+          repository: theos/theos
+          ref: bdd2cd1d2fb7b749d43e4bd97df2e36fa2343bdd
+          submodules: recursive
+          persist-credentials: false
+          path: build/theos
+      - name: Build app component
+        run: |
+          make -C ZaloTweak -j3 THEOS="$PWD/build/theos" FINALPACKAGE=1
+          cp ZaloTweak/.theos/obj/ZaloPV.dylib build/
+          cd build
+          lipo -verify_arch arm64 ZaloPV.dylib
+          otool -L ZaloPV.dylib
+          shasum -a 256 ZaloPV.dylib > component.sha256
+      - name: Upload to existing QA draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="album-$GITHUB_SHA"
+          test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
+          gh release upload "$tag" build/ZaloPV.dylib build/component.sha256
