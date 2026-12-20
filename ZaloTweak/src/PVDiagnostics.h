@@ -17,7 +17,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
                 event = [@"ZaloPV " stringByAppendingString:version];
         } else if ([body hasPrefix:@"album: "]) event = [body isEqualToString:@"album: saved"] ? @"album: saved" : @"album: failed";
         else if ([@[@"clip: preview", @"clip: selected", @"clip: empty", @"clip: player", @"clip: composition", @"clip: file", @"clip: unavailable",
-                     @"clip: ambiguous", @"clip: matched", @"clip: unsupported", @"clip: cancelled"] containsObject:body]) event = body;
+                     @"clip: ambiguous", @"clip: matched", @"clip: unsupported", @"clip: cancelled", @"clip: playlist failed", @"clip: segment failed"] containsObject:body]) event = body;
         else if ([body hasPrefix:@"download: "]) event = ([body containsString:@"(null)"] || [body containsString:@"unavailable"]) ? @"download: unavailable" : @"download: requested";
         else if ([body hasPrefix:@"notify: "]) {
             if ([body hasSuffix:@"shown"] || [body hasSuffix:@"scheduled"]) event = @"notify: scheduled";

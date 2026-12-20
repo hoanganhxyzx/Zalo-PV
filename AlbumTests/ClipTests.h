@@ -51,12 +51,6 @@ void PVLog(NSString *fmt, ...) {
 }
 @end
 
-@interface TestCell : UICollectionViewCell
-@property(nonatomic,strong) NSDictionary *video;
-@end
-@implementation TestCell
-@end
-
 // Drive the real confirm button only when AVKit has rendered the test movie.
 static void selectPreview(PVPreview *preview, NSUInteger tries, void (^finish)(BOOL,NSString *)) {
     UIButton *confirm = nil;
@@ -64,7 +58,7 @@ static void selectPreview(PVPreview *preview, NSUInteger tries, void (^finish)(B
         if ([stack isKindOfClass:UIStackView.class])
             for (UIView *entry in ((UIStackView *)stack).arrangedSubviews)
                 if ([entry isKindOfClass:UIButton.class]) confirm = (UIButton *)entry;
-    if (confirm.enabled && confirm.window && CGRectGetHeight(confirm.bounds) > 0) {
+    if (confirm.enabled && [confirm.currentTitle isEqual:@"Lưu clip này vào Ảnh"] && confirm.window && CGRectGetHeight(confirm.bounds) > 0) {
         [confirm sendActionsForControlEvents:UIControlEventTouchUpInside];
         return;
     }
@@ -80,11 +74,18 @@ static void exerciseClip(UIView *root, NSURL *src, BOOL denied, void (^finish)(B
     if (![filtered containsString:@"clip: preview"] || [filtered containsString:@"private"] || [filtered containsString:@"secret"]) {
         finish(NO,@"diagnostics"); return;
     }
+    NSURL *ts = [src.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"unplayable.ts"];
+    PVPreview *fallback = [[PVPreview alloc] initWithMovies:@[ts] onSelect:^(NSURL *url) {} onBrowse:^{}];
+    [fallback loadViewIfNeeded];
+    UIButton *trySave = [fallback valueForKey:@"save"];
+    if (!trySave.enabled || ![[fallback valueForKey:@"unverified"] boolValue]) {
+        finish(NO,@"TS fallback disabled"); return;
+    }
     PVMedia *media = PVMedia.shared;
     [media start];
     UIScrollView *host = [[UIScrollView alloc] initWithFrame:root.bounds];
     [root addSubview:host];
-    TestCell *cell = [[TestCell alloc] initWithFrame:host.bounds];
+    UICollectionViewCell *cell = [[UICollectionViewCell alloc] initWithFrame:host.bounds];
     [host addSubview:cell];
     [media attachDownloadButtonToCell:cell];
     UIButton *button = (UIButton *)cell.contentView.subviews.lastObject;
@@ -105,10 +106,15 @@ static void exerciseClip(UIView *root, NSURL *src, BOOL denied, void (^finish)(B
     presented = nil;
     NSURL *master = [NSURL URLWithString:@"https://video.invalid/12345678/master.m3u8"];
     [media noteZChannelPrecache:master];
+    [media noteZChannelPrecache:master];
     tap();
     if (![presented isKindOfClass:UINavigationController.class] ||
         ![((UINavigationController *)presented).topViewController isKindOfClass:PVPreview.class]) {
         finish(NO,@"no explicit preview"); return;
+    }
+    NSArray *merged = [((UINavigationController *)presented).topViewController valueForKey:@"urls"];
+    if (merged.count != 3 || ![merged[1] isEqual:src] || ![merged.lastObject isEqual:master]) {
+        finish(NO,@"recent and preload merge order"); return;
     }
     presented = nil;
     AVPlayerLayer *layer = [AVPlayerLayer playerLayerWithPlayer:[AVPlayer playerWithURL:src]];
@@ -126,8 +132,14 @@ static void exerciseClip(UIView *root, NSURL *src, BOOL denied, void (^finish)(B
         if (saved == denied) { finish(NO,step ? @"playlist write" : @"direct write"); return; }
         if (step++ == 0) {
             [layer removeFromSuperlayer];
-            cell.video = @{@"id":@12345678,@"encodedId":@""};
-            dispatch_async(dispatch_get_main_queue(),^{ tap(); if (presented) finish(NO,@"id match"); });
+            UIViewController *bound = [UIViewController new];
+            bound.view.frame = cell.contentView.bounds;
+            [cell.contentView insertSubview:bound.view atIndex:0];
+            [media notePlayer:bound item:master];
+            dispatch_async(dispatch_get_main_queue(),^{
+                if (!bound.view.window) { finish(NO,@"playback view"); return; }
+                tap(); if (presented) finish(NO,@"visible item");
+            });
         } else if (step == 2) {
             dispatch_async(dispatch_get_main_queue(),^{
                 [root.window.rootViewController presentViewController:recent animated:NO completion:^{
@@ -137,7 +149,7 @@ static void exerciseClip(UIView *root, NSURL *src, BOOL denied, void (^finish)(B
         } else {
             albumEvent = nil;
             if (root.window.rootViewController.presentedViewController) { finish(NO,@"preview still on screen"); return; }
-            finish(YES,@"direct + playlist + unknown + ambiguous + log filter + AVKit confirmation and dismissal");
+            finish(YES,@"direct + playlist + merge + TS fallback + ambiguous + log filter + AVKit confirmation and dismissal");
         }
     };
     tap();

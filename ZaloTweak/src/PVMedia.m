@@ -259,12 +259,10 @@ static NSURL *PVBestURL(NSArray<NSURL *> *urls) {
     // A preloaded source is never proof of identity. Require explicit confirmation.
     NSMutableOrderedSet<NSURL *> *options = [NSMutableOrderedSet orderedSet];
     @synchronized (self) {
+        for (NSDictionary *entry in _videos)
+            if ([entry[@"at"] timeIntervalSinceNow] >= -120) [options addObject:entry[@"url"]];
         for (NSDictionary *entry in _clipChoices)
             if ([entry[@"at"] timeIntervalSinceNow] >= -300) [options addObject:entry[@"url"]];
-    }
-    if (!options.count) {
-        for (NSDictionary *entry in self.recentVideos)
-            if ([entry[@"at"] timeIntervalSinceNow] >= -120) [options addObject:entry[@"url"]];
     }
     if (options.count) {
         PVLog(@"clip: preview");
@@ -363,7 +361,7 @@ static NSString *PVAttr(NSString *line, NSString *name) {
         NSInteger code = 0;
         NSData *text = PVFetchSync(list, &code);
         NSString *body = text ? [[NSString alloc] initWithData:text encoding:NSUTF8StringEncoding] : nil;
-        if (![body hasPrefix:@"#EXTM3U"]) { PVLog(@"zch: playlist failed HTTP %ld", (long)code); PVDownloadFinished(button, NO, @"Không tải được danh sách video"); return; }
+        if (![body hasPrefix:@"#EXTM3U"]) { PVLog(@"clip: playlist failed"); PVDownloadFinished(button, NO, @"Không tải được danh sách video"); return; }
         if ([body containsString:@"#EXT-X-SESSION-KEY:"] || [body containsString:@"TYPE=AUDIO"]) {
             PVDownloadFinished(button,NO,@"Video được bảo vệ hoặc có âm thanh tách riêng. Hãy chọn tệp gốc."); return;
         }
@@ -428,6 +426,7 @@ static NSString *PVAttr(NSString *line, NSString *name) {
             }
         }
         if (!complete) {
+            PVLog(@"clip: segment failed");
             [fh closeFile]; [NSFileManager.defaultManager removeItemAtURL:dst error:nil];
             PVDownloadFinished(button,NO,@"Không lưu đủ video. Kiểm tra mạng và dung lượng."); return;
         }
@@ -540,9 +539,10 @@ static char kDLKey;
 }
 
 static id PVFindItemIn(UIView *v, int depth) {
-    if (!v || v.hidden || v.alpha < 0.01) return nil;
+    if (!v.window || v.hidden || v.alpha < 0.01) return nil;
+    if (depth && ([v isKindOfClass:UICollectionViewCell.class] || [v isKindOfClass:UITableViewCell.class])) return nil;
     id item = objc_getAssociatedObject(v, &kItemKey2);
-    if (item) return item;
+    if (item && CGRectIntersectsRect([v convertRect:v.bounds toView:v.window],v.window.bounds)) return item;
     if (depth > 8) return nil;
     for (UIView *s in v.subviews) { id i = PVFindItemIn(s, depth + 1); if (i) return i; }
     return nil;
@@ -608,34 +608,6 @@ static NSURL *PVHTTP(id v) {
     }
 }
 
-/// The URL of the video shown in a Zalo Video cell: read from its ZCHVideo
-/// model, or matched against what Zalo pre-loaded by the video's id.
-- (NSURL *)zchURLForCell:(UIView *)cell {
-    id video = PVKVm(cell,@"video");
-    if (!video) return nil;
-    id vid = nil, enc = nil;
-    @try { vid = [video valueForKey:@"id"]; enc = [video valueForKey:@"encodedId"]; } @catch (NSException *e) {}
-    NSMutableArray<NSString *> *keys = [NSMutableArray array];
-    for (id raw in @[ enc ?: @"", vid ?: @"" ]) {
-        if ([raw isKindOfClass:NSString.class] && [raw length]) [keys addObject:raw];
-        else if ([raw isKindOfClass:NSNumber.class]) [keys addObject:[raw stringValue]];
-    }
-    NSSet *skip = [NSSet setWithArray:@[@"playlist", @"manifest", @"download", @"streaming", @"master.m3u8", @"index.m3u8", @"playlist.m3u8"]];
-    NSURL *match = nil;
-    @synchronized (self) {
-        for (NSDictionary *entry in _clipChoices) {
-            if ([entry[@"at"] timeIntervalSinceNow] < -300) continue;
-            NSURL *url = entry[@"url"];
-            for (NSString *key in keys) {
-                if (key.length < 8 || [skip containsObject:key.lowercaseString] || ![url.pathComponents containsObject:key]) continue;
-                if (match && ![match isEqual:url]) return nil;
-                match = url;
-            }
-        }
-    }
-    return match;
-}
-
 - (void)cellDownloadTapped:(UIButton *)b {
     UIView *cell = b.superview;
     while (cell && ![cell isKindOfClass:UICollectionViewCell.class] && ![cell isKindOfClass:UITableViewCell.class]) cell = cell.superview;
@@ -656,11 +628,10 @@ static NSURL *PVHTTP(id v) {
     NSURL *u = [asset isKindOfClass:AVURLAsset.class] ? ((AVURLAsset *)asset).URL : nil;
     if (asset && !PVUsableMovieURL(u)) { PVLog(@"clip: unsupported"); [self chooseClipFrom:b]; return; }
     if (u) { PVLog(@"clip: player"); [self saveVideo:u from:b]; return; }
-    if (cell) u = [self zchURLForCell:cell];
-    if (!u) {
-        id item = PVFindItemIn(cell ?: b.superview,0);
-        u = [item isKindOfClass:NSURL.class] ? item : (item ? PVBestURL(PVURLsOfItem(item)) : nil);
-    }
+    // Use the playback item already associated with the visible view.
+    // Never depend on Swift field layout or infer identity from URL components.
+    id item = PVFindItemIn(cell ?: b.superview,0);
+    u = [item isKindOfClass:NSURL.class] ? item : (item ? PVBestURL(PVURLsOfItem(item)) : nil);
     if (PVUsableMovieURL(u)) { PVLog(@"clip: matched"); [self saveVideo:u from:b]; return; }
     PVLog(@"clip: unavailable");
     [self chooseClipFrom:b];
