@@ -41,6 +41,7 @@ xcrun simctl launch "$device" com.apple.Preferences
 await_share AWAY
 xcrun simctl launch "$device" "$id"
 await_share PASS
+tail -25 build/share-err || true
 xcrun simctl terminate "$device" "$id"
 # The ephemeral test device contains only the generated test movie.
 count_movies() {
