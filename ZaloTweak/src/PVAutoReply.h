@@ -13,6 +13,7 @@ extern NSString *const PVReplyKeyEnabled;   // BOOL, default NO
 extern NSString *const PVReplyKeyAway;      // default away text
 extern NSString *const PVReplyKeyRules;     // [{keywords, text}]
 extern NSString *const PVReplyKeyCooldown;
+extern NSString *const PVNotifyKeyBackground; // BOOL, local banners for new messages while Zalo runs in the background (default YES)
 extern NSString *const PVReplyKeyAlways;   // BOOL, reply even while Zalo is open (default NO)  // minutes between replies to one person (default 120)
 
 /// Replies to new 1-1 messages while Zalo runs in the background.

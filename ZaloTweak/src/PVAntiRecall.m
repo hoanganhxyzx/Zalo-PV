@@ -111,6 +111,7 @@ static BOOL PVIsRecalled(id e) {
 }
 
 - (BOOL)enabled { return [NSUserDefaults.standardUserDefaults boolForKey:PVRecallKeyEnabled]; }
+- (NSString *)myUid { return gMyUid; }
 
 - (void)prune {
     double cutoff = NSDate.date.timeIntervalSince1970 - kCacheAge;

@@ -54,6 +54,64 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 }
 %end
 
+// Gửi tệp từ máy: Zalo keeps only a bookmark to the file the picker returned
+// and opens it again later to upload. In a re-signed Zalo that bookmark to a
+// file outside the app often cannot be opened, so the file never sends. Copy
+// the picked files into Zalo's own storage first and hand Zalo those copies.
+static NSURL *PVImportDir(void) {
+    NSURL *dir = [[NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject URLByAppendingPathComponent:@"PVImport" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+static void PVPruneImports(void) {
+    NSDate *cut = [NSDate dateWithTimeIntervalSinceNow:-3 * 86400];
+    for (NSURL *u in [NSFileManager.defaultManager contentsOfDirectoryAtURL:PVImportDir() includingPropertiesForKeys:@[ NSURLContentModificationDateKey ] options:0 error:nil]) {
+        NSDate *m = nil; [u getResourceValue:&m forKey:NSURLContentModificationDateKey error:nil];
+        if (m && [m compare:cut] == NSOrderedAscending) [NSFileManager.defaultManager removeItemAtURL:u error:nil];
+    }
+}
+static NSArray<NSURL *> *PVLocalCopies(NSArray<NSURL *> *urls) {
+    NSMutableArray *out = [NSMutableArray array];
+    NSString *home = NSHomeDirectory();
+    for (NSURL *u in urls) {
+        if (![u isKindOfClass:NSURL.class] || !u.isFileURL || [u.path hasPrefix:home] || [u.path hasPrefix:[@"/private" stringByAppendingString:home]]) { if (u) [out addObject:u]; continue; }
+        NSURL *dir = [PVImportDir() URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+        [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        NSURL *dst = [dir URLByAppendingPathComponent:u.lastPathComponent];
+        BOOL scoped = [u startAccessingSecurityScopedResource];
+        __block NSError *err = nil;
+        NSError *cerr = nil;
+        [[NSFileCoordinator new] coordinateReadingItemAtURL:u options:NSFileCoordinatorReadingWithoutChanges error:&cerr byAccessor:^(NSURL *src) {
+            [NSFileManager.defaultManager copyItemAtURL:src toURL:dst error:&err];
+        }];
+        if (scoped) [u stopAccessingSecurityScopedResource];
+        if (!err && !cerr && [NSFileManager.defaultManager fileExistsAtPath:dst.path]) { [out addObject:dst]; PVLog(@"file: copied %@ for sending", u.lastPathComponent); }
+        else { [out addObject:u]; PVLog(@"file: copy failed %@: %@", u.lastPathComponent, (err ?: cerr).localizedDescription); }
+    }
+    return out;
+}
+
+%hook ZaloTableViewController
+- (void)didPickDocumentAtURLs:(NSArray *)urls {
+    if (![urls isKindOfClass:NSArray.class] || !urls.count) { %orig; return; }
+    PVLog(@"file: picked %lu", (unsigned long)urls.count);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray *local = PVLocalCopies(urls);
+        dispatch_async(dispatch_get_main_queue(), ^{ %orig(local); });
+    });
+}
+%end
+
+%hook MyCloudViewController
+- (void)documentPicker:(id)picker didPickDocumentsAtURLs:(NSArray *)urls {
+    if (![urls isKindOfClass:NSArray.class] || !urls.count) { %orig; return; }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray *local = PVLocalCopies(urls);
+        dispatch_async(dispatch_get_main_queue(), ^{ %orig(picker, local); });
+    });
+}
+%end
+
 %hook InsertDataChatProcessor
 - (void)preInsertChatWithIncomingChatData:(id)data chatEntity:(id)chat receiveMessage:(id)receive {
     [PVAntiRecall.shared noteIncoming:chat];
@@ -586,6 +644,7 @@ static void PVIntroduceOnce(void) {
     [PVAutoReply.shared start];
     [PVAntiRecall.shared start];
     [PVMedia.shared start];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{ PVPruneImports(); });
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
                                                      queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
         PVIntroduceOnce();

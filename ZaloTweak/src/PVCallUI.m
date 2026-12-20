@@ -8,6 +8,7 @@
 // version. See the LICENSE file at the root of this repository.
 
 #import "PVCallUI.h"
+#import <UserNotifications/UserNotifications.h>
 #import "PVLog.h"
 #import "PVRecorder.h"
 #import "PVAutoReply.h"
@@ -16,7 +17,7 @@
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
 
-NSString *PVVersion(void) { return @"2.5"; }
+NSString *PVVersion(void) { return @"2.6"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -423,7 +424,7 @@ static UIViewController *PVTopController(void) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return _chat ? 4 : 3; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
-    return k == 0 ? (PVChat.isGroup ? 1 : 2) : k == 1 ? 5 : k == 2 ? 6 : 3;
+    return k == 0 ? (PVChat.isGroup ? 1 : 2) : k == 1 ? 5 : k == 2 ? 7 : 3;
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
@@ -484,6 +485,14 @@ static UIViewController *PVTopController(void) {
         sw.on = PVMedia.shared.blockAds;
         [sw addTarget:self action:@selector(adsToggled:) forControlEvents:UIControlEventValueChanged];
         c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if (ip.row == 6) {
+        c.textLabel.text = @"Thông báo khi chạy nền";
+        c.detailTextLabel.text = @"Hiện tin nhắn mới khi Zalo ở nền (không cần mở app)";
+        icon = @"bell.badge.fill";
+        UISwitch *sw = [UISwitch new]; sw.onTintColor = PVOrange();
+        sw.on = [d boolForKey:PVNotifyKeyBackground];
+        [sw addTarget:self action:@selector(notifyToggled:) forControlEvents:UIControlEventValueChanged];
+        c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (ip.row == 5) {
         c.textLabel.text = @"Gửi nhật ký lỗi";
         c.detailTextLabel.text = @"Gửi tệp pvzalo.log qua Telegram, Zalo...";
@@ -510,6 +519,10 @@ static UIViewController *PVTopController(void) {
     c.imageView.image = [UIImage systemImageNamed:icon];
     c.imageView.tintColor = PVOrange();
     return c;
+}
+- (void)notifyToggled:(UISwitch *)sw {
+    [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVNotifyKeyBackground];
+    if (sw.on) [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge completionHandler:^(BOOL g, NSError *e) {}];
 }
 - (void)adsToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVAdsKeyBlock]; }
 - (void)quickToggled:(UISwitch *)sw {

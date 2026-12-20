@@ -13,12 +13,15 @@
 #import <AVFoundation/AVFoundation.h>
 #import <CallKit/CallKit.h>
 #import <objc/message.h>
+#import <UserNotifications/UserNotifications.h>
+#import "PVAntiRecall.h"
 
 NSString *const PVReplyKeyEnabled = @"pvar.enabled";
 NSString *const PVReplyKeyAway = @"pvar.away";
 NSString *const PVReplyKeyRules = @"pvar.rules";
 NSString *const PVReplyKeyCooldown = @"pvar.cooldown";
 NSString *const PVReplyKeyAlways = @"pvar.always";
+NSString *const PVNotifyKeyBackground = @"pvnotify.bg";
 static NSString *const kLastReplied = @"pvar.last";
 
 static id PVGet(id obj, NSString *key) {
@@ -51,6 +54,7 @@ static NSString *PVFold(NSString *s) {
     NSMutableArray<NSString *> *_log;
     NSMutableSet<NSString *> *_pending;
     NSMutableOrderedSet<NSString *> *_handled;   // messages already looked at
+    NSMutableOrderedSet<NSString *> *_notified;  // messages already shown as a banner
 }
 
 + (instancetype)shared {
@@ -63,6 +67,7 @@ static NSString *PVFold(NSString *s) {
     [NSUserDefaults.standardUserDefaults registerDefaults:@{
         PVReplyKeyEnabled : @NO,
         PVReplyKeyAlways : @NO,
+        PVNotifyKeyBackground : @YES,
         PVReplyKeyCooldown : @120,
         PVReplyKeyAway : @"Chào bạn, mình đang bận và sẽ trả lời sớm nhất có thể nhé.",
         PVReplyKeyRules : @[
@@ -74,6 +79,7 @@ static NSString *PVFold(NSString *s) {
     _log = [NSMutableArray array];
     _pending = [NSMutableSet set];
     _handled = [NSMutableOrderedSet orderedSet];
+    _notified = [NSMutableOrderedSet orderedSet];
     _calls = [CXCallObserver new];
     [_calls setDelegate:self queue:dispatch_get_main_queue()];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
@@ -83,6 +89,9 @@ static NSString *PVFold(NSString *s) {
 }
 
 - (BOOL)enabled { return [NSUserDefaults.standardUserDefaults boolForKey:PVReplyKeyEnabled]; }
+- (BOOL)notifies { return [NSUserDefaults.standardUserDefaults boolForKey:PVNotifyKeyBackground]; }
+/// Zalo has to stay alive in the background for auto-reply or for banners.
+- (BOOL)keepAlive { return self.enabled || self.notifies; }
 - (BOOL)always { return [NSUserDefaults.standardUserDefaults boolForKey:PVReplyKeyAlways]; }
 - (BOOL)shouldStayQuiet { return UIApplication.sharedApplication.applicationState == UIApplicationStateActive && !self.always; }
 - (NSArray<NSString *> *)recentLog { return [_log copy]; }
@@ -100,13 +109,13 @@ static NSString *PVFold(NSString *s) {
 // connection) alive while it is in the background. Music in other apps keeps
 // playing; nothing shows on the lock screen.
 - (void)enteredBackground {
-    if (!self.enabled || [self inCall]) return;
+    if (!self.keepAlive || [self inCall]) return;
     [self startSilence];
     // Zalo's own audio code may switch the session off as it goes to the
     // background; check again shortly after.
     for (NSNumber *d in @[ @1.5, @5, @15 ]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (self.enabled && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground && ![self inCall] && !self->_silence.isPlaying)
+            if (self.keepAlive && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground && ![self inCall] && !self->_silence.isPlaying)
                 [self startSilence];
         });
     }
@@ -114,14 +123,23 @@ static NSString *PVFold(NSString *s) {
 
 - (void)interrupted:(NSNotification *)n {
     if ([n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] != AVAudioSessionInterruptionTypeEnded) return;
-    if (self.enabled && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground && ![self inCall]) {
+    if (self.keepAlive && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground && ![self inCall]) {
         [_silence stop];
         [self startSilence];
     }
 }
 
-- (BOOL)keepsSocket { return self.enabled; }
-- (void)becameActive { [self stopSilence]; }
+- (BOOL)keepsSocket { return self.keepAlive; }
+- (void)becameActive {
+    [self stopSilence];
+    // Our banners are only a stand-in while Zalo was away; clear them once it is open.
+    UNUserNotificationCenter *nc = UNUserNotificationCenter.currentNotificationCenter;
+    [nc getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *list) {
+        NSMutableArray *ids = [NSMutableArray array];
+        for (UNNotification *n in list) if ([n.request.identifier hasPrefix:@"pv.msg."]) [ids addObject:n.request.identifier];
+        if (ids.count) [nc removeDeliveredNotificationsWithIdentifiers:ids];
+    }];
+}
 
 - (BOOL)inCall {
     for (CXCall *c in _calls.calls) if (!c.hasEnded) return YES;
@@ -129,7 +147,7 @@ static NSString *PVFold(NSString *s) {
 }
 - (void)callObserver:(CXCallObserver *)o callChanged:(CXCall *)call {
     if (!call.hasEnded) [self stopSilence];
-    else if (self.enabled && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground && ![self inCall])
+    else if (self.keepAlive && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground && ![self inCall])
         [self startSilence];
 }
 
@@ -182,7 +200,49 @@ static NSString *PVFold(NSString *s) {
     return best ?: [NSUserDefaults.standardUserDefaults stringForKey:PVReplyKeyAway];
 }
 
+// Push notifications are tied to VNG's signing, so a re-signed Zalo gets none.
+// While the app is kept alive in the background its chat connection still
+// delivers messages; show each new one as a local banner instead.
+- (void)bannerFor:(id)chat {
+    if (!chat || !self.notifies) return;
+    NSString *thread = PVGet(chat, @"threadId");
+    NSString *from = PVGet(chat, @"fuid");
+    if (![thread isKindOfClass:NSString.class] || ![from isKindOfClass:NSString.class] || from.length < 3 || [from hasPrefix:@"-"]) return;
+    NSString *me = PVAntiRecall.shared.myUid;
+    if (me.length && [from isEqualToString:me]) return;                       // sent by me
+    BOOL group = [PVGet(chat, @"isGroup") boolValue];
+    if (!group && ![thread isEqualToString:from]) return;                      // my own message in a 1-1 chat
+    double ts = [PVGet(chat, @"ts") doubleValue];
+    double secs = ts > 1e12 ? ts / 1000.0 : ts;
+    if (secs > 0 && NSDate.date.timeIntervalSince1970 - secs > 180) return;   // backlog
+    NSString *mkey = [NSString stringWithFormat:@"%@|%lld|%lld", thread, [PVGet(chat, @"globalId") longLongValue], [PVGet(chat, @"clientId") longLongValue]];
+    @synchronized (self) {
+        if ([_notified containsObject:mkey]) return;
+        [_notified addObject:mkey];
+        if (_notified.count > 300) [_notified removeObjectAtIndex:0];
+    }
+    NSString *who = PVGet(chat, @"displayname");
+    if (![who isKindOfClass:NSString.class] || !who.length) who = @"Zalo";
+    NSString *text = PVGet(chat, @"message");
+    if (![text isKindOfClass:NSString.class] || !text.length) text = @"Đã gửi tin nhắn mới (ảnh, tệp, sticker…)";
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) return;
+        UNMutableNotificationContent *c = [UNMutableNotificationContent new];
+        c.title = who;
+        if (group) c.subtitle = @"Tin nhắn nhóm";
+        c.body = text.length > 400 ? [[text substringToIndex:400] stringByAppendingString:@"…"] : text;
+        c.sound = UNNotificationSound.defaultSound;
+        c.threadIdentifier = thread;
+        c.userInfo = @{ @"pv" : @1 };
+        UNNotificationRequest *r = [UNNotificationRequest requestWithIdentifier:[@"pv.msg." stringByAppendingString:mkey] content:c trigger:nil];
+        [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:r withCompletionHandler:^(NSError *e) {
+            PVLog(@"notify: %@ %@", who, e ? e.localizedDescription : @"shown");
+        }];
+    });
+}
+
 - (void)incomingChat:(id)chat {
+    [self bannerFor:chat];
     if (!self.enabled || !chat) return;
     NSString *thread = PVGet(chat, @"threadId");
     NSString *from = PVGet(chat, @"fuid");

@@ -21,6 +21,8 @@ extern NSString *const PVRecallDidChange;
 + (instancetype)shared;
 - (void)start;
 @property (nonatomic, readonly) BOOL enabled;
+/// The signed-in user's Zalo id, once learned (nil before).
+@property (nonatomic, readonly) NSString *myUid;
 
 /// Hook entry points, all called before Zalo's own code runs.
 - (void)noteIncoming:(id)chatEntity;                       // a message arrived
