@@ -19,3 +19,20 @@ jobs:
             build/macosx/include
           key: pv-local-macos-7.1.6-1
       - run: bash AlbumTests/media.sh macosx
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/cache@v4
+        with:
+          path: |
+            build/iphoneos/lib
+            build/iphoneos/include
+          key: pv-local-ios-7.1.6-1
+      - run: bash AlbumTests/media.sh iphoneos
+      - name: Check PhotoKit integration
+        run: |
+          xcrun --sdk iphoneos clang -target arm64-apple-ios15.1 -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -Wno-deprecated-declarations -fobjc-arc -DPV_LOCAL_TS -Ibuild/iphoneos/include -fsyntax-only ZaloTweak/src/PVAlbum.m ZaloTweak/src/PVRemux.c

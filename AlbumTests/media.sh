@@ -15,7 +15,7 @@ for platform in "$@"; do
   sdk=$(xcrun --sdk "$platform" --show-sdk-path)
   if [[ $platform == macosx ]]; then
     flags="-arch $(uname -m) -isysroot $sdk"
-    extra=()
+    extra=(--target-os=darwin)
   else
     flags="-target arm64-apple-ios15.1 -isysroot $sdk"
     extra=(--enable-cross-compile --target-os=darwin --arch=aarch64)
