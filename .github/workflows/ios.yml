@@ -1,0 +1,26 @@
+name: Zalo PV iPhone
+on: [workflow_dispatch]
+permissions:
+  contents: write
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check data and compile
+        run: bash Scripts/build.sh
+      - name: Save private IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh repo view --json visibility --jq .visibility)" = PRIVATE
+          gh release create "test-$GITHUB_RUN_ID" build/*.ipa build/SHA256.txt --draft --target "$GITHUB_SHA" --title "Zalo PV 1.0.0" --notes "iPhone iOS 16+. Ký lại trước khi cài. Lưu nội dung chủ động trên thiết bị."
+      - name: Test on simulator
+        run: bash Scripts/sim.sh
+      - name: Save simulator previews
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "test-$GITHUB_RUN_ID" build/home.png build/archive.png
