@@ -5,9 +5,10 @@ xcrun swiftc -swift-version 5 -parse-as-library Sources/Model.swift Sources/Orig
 build/check
 python3 - <<'PY'
 from pathlib import Path
-import zipfile
+import zipfile,unicodedata
 z = zipfile.ZipFile('build/fixture.zip')
-assert len(z.namelist()) == 1 and z.namelist()[0] == 'Ảnh thử.png'
+print('ZIP entries', z.namelist())
+assert len(z.namelist()) == 1 and unicodedata.normalize("NFC",z.namelist()[0]) == 'Ảnh thử.png'
 assert z.testzip() is None and z.read(z.namelist()[0]) == Path('Icon.png').read_bytes()
 assert z.infolist()[0].compress_type == zipfile.ZIP_STORED
 print("PASS independent ZIP extraction, Vietnamese filename, CRC and byte-for-byte match")

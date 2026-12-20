@@ -70,7 +70,7 @@ struct OriginalFile: Identifiable {
     func container() throws -> URL {
         let archive = file.appendingPathExtension("zip")
         if FileManager.default.fileExists(atPath:archive.path) {return archive}
-        let name = Data(file.lastPathComponent.utf8)
+        let name = Data(file.lastPathComponent.precomposedStringWithCanonicalMapping.utf8)
         var common = Data()
         common.u16(20); common.u16(0x800); common.u16(0)
         common.u16(0); common.u16(33)
