@@ -20,6 +20,15 @@ jobs:
           key: pv-local-macos-7.1.6-1
       - run: bash AlbumTests/media.sh macosx
       - run: bash AlbumTests/sim.sh
+      - name: Preview of the generated audio fixture
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: listen-check
+          path: build/listen.png
+          retention-days: 1
+          if-no-files-found: ignore
   iphone:
     if: "!startsWith(github.event.head_commit.message, 'Simulator only')"
     runs-on: macos-15

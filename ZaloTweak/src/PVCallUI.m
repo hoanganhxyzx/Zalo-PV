@@ -12,13 +12,14 @@
 #import "PVLog.h"
 #import "PVDiagnostics.h"
 #import "PVRecorder.h"
+#import "PVListen.h"
 #import "PVAutoReply.h"
 #import "PVBook.h"
 #import "PVBookUI.h"
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
 
-NSString *PVVersion(void) { return @"3.0"; }
+NSString *PVVersion(void) { return @"3.1"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -76,74 +77,6 @@ static UIViewController *PVTopController(void) {
 }
 
 #pragma mark - List
-
-/// Dedicated player controller for call recordings: guarantees Playback category
-/// so audio routes to the main loudspeaker (instead of the earpiece left over
-/// by WebRTC/VoiceChat calls) and ignores the silent switch.
-@interface PVRecordPlayerController : AVPlayerViewController
-@end
-@implementation PVRecordPlayerController {
-    AVAudioSessionCategory _prevCategory;
-    AVAudioSessionMode _prevMode;
-    AVAudioSessionCategoryOptions _prevOptions;
-    BOOL _savedSession;
-}
-- (void)activateSpeakerRoute {
-    if (PVRecorder.shared.recording) return;
-    AVAudioSession *s = AVAudioSession.sharedInstance;
-    if (!_savedSession) {
-        _prevCategory = s.category;
-        _prevMode = s.mode;
-        _prevOptions = s.categoryOptions;
-        _savedSession = YES;
-    }
-    NSError *err = nil;
-    [s setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:&err];
-    [s setActive:YES error:&err];
-    AVAudioSessionPortDescription *out = s.currentRoute.outputs.firstObject;
-    if ([out.portType isEqualToString:AVAudioSessionPortBuiltInReceiver]) {
-        [s setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
-        [s setActive:YES error:nil];
-        out = s.currentRoute.outputs.firstObject;
-    }
-    NSString *kind = @"other";
-    if ([out.portType isEqualToString:AVAudioSessionPortBuiltInSpeaker]) kind = @"speaker";
-    else if ([out.portType isEqualToString:AVAudioSessionPortBuiltInReceiver]) kind = @"receiver";
-    else if ([out.portType isEqualToString:AVAudioSessionPortHeadphones]) kind = @"headphones";
-    else if ([out.portType hasPrefix:@"Bluetooth"]) kind = @"bluetooth";
-    PVLog(@"record: route=%@", kind);
-    self.player.volume = 1.0f;
-}
-- (void)restoreSession {
-    if (!_savedSession || PVRecorder.shared.recording) return;
-    _savedSession = NO;
-    AVAudioSession *s = AVAudioSession.sharedInstance;
-    [s setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
-    if (_prevCategory.length && _prevMode.length) {
-        [s setCategory:_prevCategory mode:_prevMode options:_prevOptions error:nil];
-    }
-}
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    [self activateSpeakerRoute];
-}
-- (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];
-    [self activateSpeakerRoute];
-    [self.player play];
-}
-- (void)viewDidDisappear:(BOOL)animated {
-    [super viewDidDisappear:animated];
-    if (self.isBeingDismissed || self.isMovingFromParentViewController || !self.presentingViewController) {
-        [self.player pause];
-        [self restoreSession];
-    }
-}
-- (void)dealloc {
-    [self.player pause];
-    [self restoreSession];
-}
-@end
 
 @interface PVRecordsController : UITableViewController
 @end
@@ -300,14 +233,11 @@ static UIViewController *PVTopController(void) {
     PVRecording *r = _items[ip.row];
     UIAlertController *s = [UIAlertController alertControllerWithTitle:r.name message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     [s addAction:[UIAlertAction actionWithTitle:@"Nghe" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-        PVRecordPlayerController *p = [PVRecordPlayerController new];
-        p.player = [AVPlayer playerWithURL:r.file];
-        p.player.volume = 1.0f;
-        [p activateSpeakerRoute];
-        [self presentViewController:p animated:YES completion:^{
-            [p activateSpeakerRoute];
-            [p.player play];
+        if (PVRecorder.shared.recording) { [PVBookUI toast:@"Không phát khi đang ghi âm."]; return; }
+        PVListen *player = [[PVListen alloc] initWithFile:r.file name:r.name date:r.date canPlay:^BOOL{
+            return !PVRecorder.shared.recording;
         }];
+        PVPresentDetached(player,nil);
     }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Lưu vào Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         PVPresentDetached([[UIDocumentPickerViewController alloc] initForExportingURLs:@[ r.file ] asCopy:YES], nil);

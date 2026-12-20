@@ -3,6 +3,7 @@
 #import <Photos/Photos.h>
 #import "PVAlbum.h"
 #import "ClipTests.h"
+#import "ListenTests.h"
 
 @interface AlbumCheck : UIResponder <UIApplicationDelegate>
 @property (strong,nonatomic) UIWindow *window;
@@ -32,11 +33,18 @@ static void state(NSString *label) {
         if (status == PHAuthorizationStatusNotDetermined) {
             [@"FAIL unconfigured simulator" writeToURL:result atomically:YES encoding:NSUTF8StringEncoding error:nil]; return;
         }
-        exerciseClip(self.window.rootViewController.view,src,denied,^(BOOL ok,NSString *message) {
+        void (^finish)(BOOL, NSString *) = ^(BOOL ok,NSString *message) {
             state(message);
             BOOL correct = ok && (denied ? status == PHAuthorizationStatusDenied : status == PHAuthorizationStatusAuthorized);
             NSString *log = [NSString stringWithFormat:@"%@ denied=%d status=%ld %@",correct?@"PASS":@"FAIL",denied,(long)status,message];
             [log writeToURL:result atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        };
+        exerciseListen(self.window.rootViewController,^(BOOL audio,NSString *details) {
+            if (!audio) { finish(NO,details); return; }
+            state(details);
+            exerciseClip(self.window.rootViewController.view,src,denied,^(BOOL ok,NSString *message) {
+                finish(ok,[NSString stringWithFormat:@"%@ / %@",details,message]);
+            });
         });
     });
     return YES;
