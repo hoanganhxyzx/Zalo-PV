@@ -1,0 +1,26 @@
+#import <Foundation/Foundation.h>
+
+extern NSString *const PVRecKeyEnabled;   // auto-record calls (default NO)
+extern NSString *const PVRecKeyOutgoing;  // include calls you start (default YES)
+extern NSString *const PVRecorderDidChange; // posted on main when state or the list changes
+
+@interface PVRecording : NSObject
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, copy) NSString *direction; // "in" or "out"
+@property (nonatomic, strong) NSDate *date;
+@property (nonatomic) NSTimeInterval duration;
+@property (nonatomic, strong) NSURL *file;
+@end
+
+@interface PVRecorder : NSObject
++ (instancetype)shared;
+- (void)start;                       // installs taps and the call observer
+@property (nonatomic, readonly) BOOL recording;
+@property (nonatomic, readonly) NSDate *recordingSince;
+@property (nonatomic, readonly) NSString *currentName;
+- (void)noteCall:(NSUUID *)uuid name:(NSString *)name; // CallKit caller name
+- (void)stopCurrent;                 // stop this call's recording early (keeps what was captured)
+- (NSArray<PVRecording *> *)recordings;
+- (void)deleteRecording:(PVRecording *)r;
++ (NSURL *)folder;
+@end

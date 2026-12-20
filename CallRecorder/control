@@ -1,0 +1,9 @@
+Package: com.iosvn.pvcallrecorder
+Name: PV Call Recorder
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: Tự ghi âm cuộc gọi Zalo, có tiếng bíp báo đầu bên kia.
+Maintainer: iOSVN
+Author: iOSVN
+Section: Tweaks
+Depends: firmware (>= 15.0)

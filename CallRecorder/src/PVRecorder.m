@@ -1,0 +1,317 @@
+#import "PVRecorder.h"
+#import "PVAudioTap.h"
+#import <AVFoundation/AVFoundation.h>
+#import <AudioToolbox/AudioToolbox.h>
+#import <CallKit/CallKit.h>
+#import <UIKit/UIKit.h>
+#include <mach/mach_time.h>
+
+NSString *const PVRecKeyEnabled = @"pvcr.enabled";
+NSString *const PVRecKeyOutgoing = @"pvcr.outgoing";
+NSString *const PVRecorderDidChange = @"PVRecorderDidChange";
+
+static void PVLog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
+static void PVLog(NSString *fmt, ...) {
+    va_list ap; va_start(ap, fmt);
+    NSString *line = [[NSString alloc] initWithFormat:fmt arguments:ap];
+    va_end(ap);
+    NSLog(@"[PVCall] %@", line);
+    NSURL *log = [[PVRecorder folder] URLByAppendingPathComponent:@"pvcall.log"];
+    NSString *stamped = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], line];
+    NSFileHandle *h = [NSFileHandle fileHandleForWritingAtPath:log.path];
+    if (!h) { [stamped writeToURL:log atomically:NO encoding:NSUTF8StringEncoding error:nil]; return; }
+    [h seekToEndOfFile];
+    [h writeData:[stamped dataUsingEncoding:NSUTF8StringEncoding]];
+    [h closeFile];
+}
+
+static double PVSeconds(uint64_t machDelta) {
+    static mach_timebase_info_data_t tb;
+    if (!tb.denom) mach_timebase_info(&tb);
+    return (double)machDelta * tb.numer / tb.denom / 1e9;
+}
+
+@implementation PVRecording
+@end
+
+#pragma mark - One stream written to AAC parts
+
+@interface PVPart : NSObject
+@property (nonatomic, strong) NSURL *url;
+@property (nonatomic) uint64_t start;   // mach time of its first sample
+@property (nonatomic) double rate;
+@property (nonatomic) int64_t frames;
+@end
+@implementation PVPart
+@end
+
+@interface PVStreamWriter : NSObject
+- (instancetype)initWithStream:(PVStream)s folder:(NSURL *)folder;
+- (void)drain;
+- (void)close;
+@property (nonatomic, readonly) NSMutableArray<PVPart *> *parts;
+@end
+
+@implementation PVStreamWriter {
+    PVStream _stream;
+    NSURL *_folder;
+    ExtAudioFileRef _file;
+    PVPart *_part;
+    int16_t *_buf;
+}
+- (instancetype)initWithStream:(PVStream)s folder:(NSURL *)folder {
+    if ((self = [super init])) {
+        _stream = s; _folder = folder; _parts = [NSMutableArray array];
+        _buf = malloc(sizeof(int16_t) * 96000);
+    }
+    return self;
+}
+- (void)dealloc { [self close]; free(_buf); }
+
+- (BOOL)openPartAtRate:(double)rate {
+    [self closeFile];
+    PVPart *p = [PVPart new];
+    p.rate = rate;
+    PVPart *prev = _parts.lastObject;
+    if (prev) {
+        static mach_timebase_info_data_t tb;
+        if (!tb.denom) mach_timebase_info(&tb);
+        double secs = prev.frames / prev.rate;
+        p.start = prev.start + (uint64_t)(secs * 1e9 * tb.denom / tb.numer);
+    } else {
+        p.start = PVAudioTapStartTime(_stream);
+    }
+    p.url = [_folder URLByAppendingPathComponent:[NSString stringWithFormat:@"%d-%lu.m4a", (int)_stream, (unsigned long)_parts.count]];
+    AudioStreamBasicDescription aac = {0};
+    aac.mFormatID = kAudioFormatMPEG4AAC;
+    aac.mSampleRate = rate;
+    aac.mChannelsPerFrame = 1;
+    OSStatus st = ExtAudioFileCreateWithURL((__bridge CFURLRef)p.url, kAudioFileM4AType, &aac, NULL,
+                                            kAudioFileFlags_EraseFile, &_file);
+    if (st != noErr) { PVLog(@"stream %d: cannot create AAC part (%d) at %.0f Hz", (int)_stream, (int)st, rate); _file = NULL; return NO; }
+    AudioStreamBasicDescription pcm = {0};
+    pcm.mFormatID = kAudioFormatLinearPCM;
+    pcm.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
+    pcm.mSampleRate = rate;
+    pcm.mChannelsPerFrame = 1;
+    pcm.mBitsPerChannel = 16;
+    pcm.mBytesPerFrame = pcm.mBytesPerPacket = 2;
+    pcm.mFramesPerPacket = 1;
+    st = ExtAudioFileSetProperty(_file, kExtAudioFileProperty_ClientDataFormat, sizeof pcm, &pcm);
+    if (st != noErr) { PVLog(@"stream %d: client format refused (%d)", (int)_stream, (int)st); ExtAudioFileDispose(_file); _file = NULL; return NO; }
+    _part = p;
+    [_parts addObject:p];
+    PVLog(@"stream %d: part %lu at %.0f Hz", (int)_stream, (unsigned long)_parts.count, rate);
+    return YES;
+}
+
+- (void)drain {
+    for (;;) {
+        size_t n = PVAudioTapRead(_stream, _buf, 96000);
+        if (!n) return;
+        double rate = PVAudioTapRate(_stream);
+        if (rate <= 0) rate = 48000;
+        if (!_file || fabs(_part.rate - rate) > 1) { if (![self openPartAtRate:rate]) return; }
+        AudioBufferList list;
+        list.mNumberBuffers = 1;
+        list.mBuffers[0].mNumberChannels = 1;
+        list.mBuffers[0].mDataByteSize = (UInt32)(n * 2);
+        list.mBuffers[0].mData = _buf;
+        OSStatus st = ExtAudioFileWrite(_file, (UInt32)n, &list);
+        if (st != noErr) PVLog(@"stream %d: write failed (%d)", (int)_stream, (int)st);
+        else _part.frames += (int64_t)n;
+    }
+}
+- (void)closeFile { if (_file) { ExtAudioFileDispose(_file); _file = NULL; } }
+- (void)close { [self drain]; [self closeFile]; }
+@end
+
+#pragma mark - Recorder
+
+@interface PVRecorder () <CXCallObserverDelegate>
+@end
+
+@implementation PVRecorder {
+    CXCallObserver *_observer;
+    NSMutableDictionary<NSUUID *, NSString *> *_names;
+    NSUUID *_call;
+    BOOL _outgoing;
+    NSThread *_writer;
+    NSURL *_work;
+    PVStreamWriter *_mic, *_remote;
+    dispatch_semaphore_t _stopped;
+}
+
++ (instancetype)shared {
+    static PVRecorder *r; static dispatch_once_t once;
+    dispatch_once(&once, ^{ r = [PVRecorder new]; });
+    return r;
+}
+
++ (NSURL *)folder {
+    NSURL *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *dir = [docs URLByAppendingPathComponent:@"PVCallRecords" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return dir;
+}
+
+- (void)start {
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVRecKeyEnabled : @NO, PVRecKeyOutgoing : @YES }];
+    _names = [NSMutableDictionary dictionary];
+    PVAudioTapInstall();
+    _observer = [CXCallObserver new];
+    [_observer setDelegate:self queue:dispatch_get_main_queue()];
+    PVLog(@"ready, auto-record %@", [NSUserDefaults.standardUserDefaults boolForKey:PVRecKeyEnabled] ? @"on" : @"off");
+}
+
+- (void)noteCall:(NSUUID *)uuid name:(NSString *)name {
+    if (!uuid || name.length == 0) return;
+    dispatch_async(dispatch_get_main_queue(), ^{ self->_names[uuid] = name; });
+}
+
+- (BOOL)recording { return _call != nil; }
+- (NSString *)currentName { return _call ? (_names[_call] ?: @"Cuộc gọi Zalo") : nil; }
+
+- (void)callObserver:(CXCallObserver *)observer callChanged:(CXCall *)call {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    if (call.hasEnded) {
+        if ([call.UUID isEqual:_call]) [self finish];
+        return;
+    }
+    if (!call.hasConnected || _call) return;
+    if (![d boolForKey:PVRecKeyEnabled]) return;
+    if (call.isOutgoing && ![d boolForKey:PVRecKeyOutgoing]) return;
+    [self beginCall:call];
+}
+
+- (void)beginCall:(CXCall *)call {
+    _call = call.UUID;
+    _outgoing = call.isOutgoing;
+    _recordingSince = [NSDate date];
+    _work = [[NSFileManager.defaultManager temporaryDirectory] URLByAppendingPathComponent:
+             [@"pvcall-" stringByAppendingString:NSUUID.UUID.UUIDString] isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:_work withIntermediateDirectories:YES attributes:nil error:nil];
+    _mic = [[PVStreamWriter alloc] initWithStream:PVStreamMic folder:_work];
+    _remote = [[PVStreamWriter alloc] initWithStream:PVStreamRemote folder:_work];
+    _stopped = dispatch_semaphore_create(0);
+    PVAudioTapBegin();
+    PVStreamWriter *mic = _mic, *remote = _remote;
+    dispatch_semaphore_t stopped = _stopped;
+    _writer = [[NSThread alloc] initWithBlock:^{
+        while (!NSThread.currentThread.isCancelled) {
+            @autoreleasepool { [mic drain]; [remote drain]; }
+            [NSThread sleepForTimeInterval:0.1];
+        }
+        [mic close]; [remote close];
+        dispatch_semaphore_signal(stopped);
+    }];
+    _writer.qualityOfService = NSQualityOfServiceUserInitiated;
+    [_writer start];
+    PVLog(@"recording %@ call %@ (unit seen: %d)", _outgoing ? @"outgoing" : @"incoming", self.currentName, PVAudioTapSeenCallUnit());
+    [NSNotificationCenter.defaultCenter postNotificationName:PVRecorderDidChange object:self];
+}
+
+- (void)stopCurrent { if (_call) [self finish]; }
+
+- (void)finish {
+    NSString *name = self.currentName;
+    NSDate *date = _recordingSince;
+    BOOL outgoing = _outgoing;
+    NSURL *work = _work;
+    PVStreamWriter *mic = _mic, *remote = _remote;
+    dispatch_semaphore_t stopped = _stopped;
+    PVAudioTapEnd();
+    [_writer cancel];
+    _call = nil; _writer = nil; _mic = _remote = nil; _recordingSince = nil;
+    [NSNotificationCenter.defaultCenter postNotificationName:PVRecorderDidChange object:self];
+
+    // The export can outlive the app's time in the foreground after a call.
+    __block UIBackgroundTaskIdentifier task = [UIApplication.sharedApplication beginBackgroundTaskWithExpirationHandler:^{
+        [UIApplication.sharedApplication endBackgroundTask:task]; task = UIBackgroundTaskInvalid;
+    }];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        dispatch_semaphore_wait(stopped, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        PVLog(@"call ended: mic parts %lu (dropped %llu), remote parts %lu (dropped %llu)",
+              (unsigned long)mic.parts.count, PVAudioTapDropped(PVStreamMic),
+              (unsigned long)remote.parts.count, PVAudioTapDropped(PVStreamRemote));
+        [self exportMic:mic.parts remote:remote.parts name:name date:date outgoing:outgoing];
+        [NSFileManager.defaultManager removeItemAtURL:work error:nil];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSNotificationCenter.defaultCenter postNotificationName:PVRecorderDidChange object:self];
+            if (task != UIBackgroundTaskInvalid) [UIApplication.sharedApplication endBackgroundTask:task];
+        });
+    });
+}
+
+- (void)exportMic:(NSArray<PVPart *> *)mic remote:(NSArray<PVPart *> *)remote
+             name:(NSString *)name date:(NSDate *)date outgoing:(BOOL)outgoing {
+    NSArray<PVPart *> *all = [mic arrayByAddingObjectsFromArray:remote];
+    uint64_t base = UINT64_MAX;
+    for (PVPart *p in all) if (p.frames > 0 && p.start && p.start < base) base = p.start;
+    if (base == UINT64_MAX) { PVLog(@"nothing captured, no file saved"); return; }
+
+    AVMutableComposition *mix = [AVMutableComposition composition];
+    for (NSArray<PVPart *> *parts in @[ mic, remote ]) {
+        AVMutableCompositionTrack *track = nil;
+        for (PVPart *p in parts) {
+            if (p.frames <= 0) continue;
+            AVURLAsset *asset = [AVURLAsset URLAssetWithURL:p.url options:@{ AVURLAssetPreferPreciseDurationAndTimingKey : @YES }];
+            AVAssetTrack *src = [asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
+            if (!src) continue;
+            if (!track) track = [mix addMutableTrackWithMediaType:AVMediaTypeAudio preferredTrackID:kCMPersistentTrackID_Invalid];
+            CMTime at = CMTimeMakeWithSeconds(PVSeconds(p.start - base), 48000);
+            NSError *err = nil;
+            [track insertTimeRange:CMTimeRangeMake(kCMTimeZero, asset.duration) ofTrack:src atTime:at error:&err];
+            if (err) PVLog(@"insert failed: %@", err.localizedDescription);
+        }
+    }
+    if (CMTimeGetSeconds(mix.duration) < 1) { PVLog(@"recording shorter than 1 s, discarded"); return; }
+
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.dateFormat = @"yyyy-MM-dd HH.mm.ss";
+    NSString *safe = [[name componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/\\:?*\"<>|"]] componentsJoinedByString:@"_"];
+    NSString *base_ = [NSString stringWithFormat:@"%@ %@", safe.length ? safe : @"Cuoc goi", [f stringFromDate:date ?: [NSDate date]]];
+    NSURL *out = [[PVRecorder folder] URLByAppendingPathComponent:[base_ stringByAppendingPathExtension:@"m4a"]];
+    [NSFileManager.defaultManager removeItemAtURL:out error:nil];
+
+    AVAssetExportSession *ex = [[AVAssetExportSession alloc] initWithAsset:mix presetName:AVAssetExportPresetAppleM4A];
+    ex.outputURL = out;
+    ex.outputFileType = AVFileTypeAppleM4A;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [ex exportAsynchronouslyWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    if (ex.status != AVAssetExportSessionStatusCompleted) { PVLog(@"export failed: %@", ex.error.localizedDescription); return; }
+
+    NSDictionary *meta = @{ @"name" : name ?: @"", @"direction" : outgoing ? @"out" : @"in",
+                            @"date" : @((date ?: [NSDate date]).timeIntervalSince1970),
+                            @"duration" : @(CMTimeGetSeconds(mix.duration)) };
+    NSData *json = [NSJSONSerialization dataWithJSONObject:meta options:0 error:nil];
+    [json writeToURL:[out URLByAppendingPathExtension:@"json"] atomically:YES];
+    PVLog(@"saved %@ (%.0f s)", out.lastPathComponent, CMTimeGetSeconds(mix.duration));
+}
+
+- (NSArray<PVRecording *> *)recordings {
+    NSArray<NSURL *> *files = [NSFileManager.defaultManager contentsOfDirectoryAtURL:[PVRecorder folder]
+                                                          includingPropertiesForKeys:nil options:0 error:nil];
+    NSMutableArray *list = [NSMutableArray array];
+    for (NSURL *u in files) {
+        if (![u.pathExtension isEqualToString:@"m4a"]) continue;
+        PVRecording *r = [PVRecording new];
+        r.file = u;
+        NSDictionary *meta = [NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfURL:[u URLByAppendingPathExtension:@"json"]] ?: [NSData data] options:0 error:nil];
+        r.name = [meta[@"name"] length] ? meta[@"name"] : u.URLByDeletingPathExtension.lastPathComponent;
+        r.direction = meta[@"direction"] ?: @"in";
+        r.date = meta[@"date"] ? [NSDate dateWithTimeIntervalSince1970:[meta[@"date"] doubleValue]] : nil;
+        r.duration = [meta[@"duration"] doubleValue];
+        [list addObject:r];
+    }
+    [list sortUsingComparator:^NSComparisonResult(PVRecording *a, PVRecording *b) { return [b.date ?: NSDate.distantPast compare:a.date ?: NSDate.distantPast]; }];
+    return list;
+}
+
+- (void)deleteRecording:(PVRecording *)r {
+    [NSFileManager.defaultManager removeItemAtURL:r.file error:nil];
+    [NSFileManager.defaultManager removeItemAtURL:[r.file URLByAppendingPathExtension:@"json"] error:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:PVRecorderDidChange object:self];
+}
+@end
