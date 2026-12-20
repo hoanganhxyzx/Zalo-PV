@@ -9,6 +9,8 @@ extern NSString *const PVReplyKeyCooldown;  // minutes between replies to one pe
 @interface PVAutoReply : NSObject
 + (instancetype)shared;
 - (void)start;
+/// YES while auto-reply needs Zalo's connection kept open in the background.
+@property (nonatomic, readonly) BOOL keepsSocket;
 /// Called from the incoming-message hook with Zalo's ChatEntity.
 - (void)incomingChat:(id)chat;
 /// Text the rules would send for a message (for the in-app tester).

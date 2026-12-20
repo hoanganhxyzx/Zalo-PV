@@ -14,6 +14,9 @@
 #import "PVBookUI.h"
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
+extern "C" {
+#import "PVLog.h"
+}
 #import <AVFoundation/AVFoundation.h>
 
 static NSString *PVNameFromUpdate(CXCallUpdate *u) {
@@ -29,6 +32,15 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 }
 - (void)reportCallWithUUID:(NSUUID *)uuid updated:(CXCallUpdate *)update {
     [PVRecorder.shared noteCall:uuid name:PVNameFromUpdate(update)];
+    %orig;
+}
+%end
+
+// Zalo pauses its chat connection when it goes to the background (it relies
+// on push notifications instead). Auto-reply needs the connection, so keep it.
+%hook ContextFlowManager
+- (void)pauseSocket {
+    if (PVAutoReply.shared.keepsSocket) { PVLog(@"autoreply: giữ kết nối chat khi chạy nền"); return; }
     %orig;
 }
 %end

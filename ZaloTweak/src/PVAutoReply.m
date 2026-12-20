@@ -66,6 +66,7 @@ static NSString *PVFold(NSString *s) {
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserver:self selector:@selector(enteredBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [nc addObserver:self selector:@selector(becameActive) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [nc addObserver:self selector:@selector(interrupted:) name:AVAudioSessionInterruptionNotification object:nil];
 }
 
 - (BOOL)enabled { return [NSUserDefaults.standardUserDefaults boolForKey:PVReplyKeyEnabled]; }
@@ -86,7 +87,25 @@ static NSString *PVFold(NSString *s) {
 - (void)enteredBackground {
     if (!self.enabled || [self inCall]) return;
     [self startSilence];
+    // Zalo's own audio code may switch the session off as it goes to the
+    // background; check again shortly after.
+    for (NSNumber *d in @[ @1.5, @5, @15 ]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (self.enabled && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground && ![self inCall] && !self->_silence.isPlaying)
+                [self startSilence];
+        });
+    }
 }
+
+- (void)interrupted:(NSNotification *)n {
+    if ([n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] != AVAudioSessionInterruptionTypeEnded) return;
+    if (self.enabled && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground && ![self inCall]) {
+        [_silence stop];
+        [self startSilence];
+    }
+}
+
+- (BOOL)keepsSocket { return self.enabled; }
 - (void)becameActive { [self stopSilence]; }
 
 - (BOOL)inCall {
@@ -153,11 +172,19 @@ static NSString *PVFold(NSString *s) {
     NSString *thread = PVGet(chat, @"threadId");
     NSString *from = PVGet(chat, @"fuid");
     BOOL group = [PVGet(chat, @"isGroup") boolValue];
-    if (group || ![thread isKindOfClass:NSString.class] || ![from isKindOfClass:NSString.class] || ![thread isEqualToString:from]) return;
+    NSString *who = PVGet(chat, @"displayname");
+    if (![who isKindOfClass:NSString.class] || !who.length) who = [from isKindOfClass:NSString.class] ? from : @"?";
+    BOOL background = UIApplication.sharedApplication.applicationState != UIApplicationStateActive;
+    if (background) [self note:[NSString stringWithFormat:@"có tin mới từ %@", who]];
+    if (group) { if (background) [self note:@"  bỏ qua: tin nhóm"]; return; }
+    if (![thread isKindOfClass:NSString.class] || ![from isKindOfClass:NSString.class] || ![thread isEqualToString:from]) {
+        if (background) [self note:@"  bỏ qua: tin của mình hoặc không phải chat 1-1"];
+        return;
+    }
     if (from.length < 3 || [from hasPrefix:@"-"]) return;           // system threads
     double ts = [PVGet(chat, @"ts") doubleValue];
     double secs = ts > 1e12 ? ts / 1000.0 : ts;
-    if (secs > 0 && [NSDate date].timeIntervalSince1970 - secs > 300) return; // old/offline backlog
+    if (secs > 0 && [NSDate date].timeIntervalSince1970 - secs > 300) { if (background) [self note:@"  bỏ qua: tin cũ"]; return; } // old/offline backlog
     NSString *text = PVGet(chat, @"message");
     if (![text isKindOfClass:NSString.class]) text = @"";
 
@@ -167,7 +194,7 @@ static NSString *PVFold(NSString *s) {
         NSMutableDictionary *last = [[NSUserDefaults.standardUserDefaults dictionaryForKey:kLastReplied] mutableCopy] ?: [NSMutableDictionary dictionary];
         double cooldown = [NSUserDefaults.standardUserDefaults doubleForKey:PVReplyKeyCooldown] * 60.0;
         double prev = [last[thread] doubleValue];
-        if (prev > 0 && [NSDate date].timeIntervalSince1970 - prev < cooldown) return;
+        if (prev > 0 && [NSDate date].timeIntervalSince1970 - prev < cooldown) { [self note:@"  bỏ qua: đã trả lời người này gần đây"]; return; }
         NSString *reply = [self replyForText:text];
         if (!reply.length) return;
         [self->_pending addObject:thread];
