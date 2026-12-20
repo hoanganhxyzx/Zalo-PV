@@ -12,12 +12,13 @@ jobs:
           persist-credentials: false
       - name: Check data and compile
         run: bash Scripts/build.sh
-      - name: Save private IPA
+      - name: Stage the business IPA for review
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(gh repo view --json visibility --jq .visibility)" = PRIVATE
-          gh release create "test-$GITHUB_RUN_ID" build/*.ipa build/SHA256.txt --draft --target "$GITHUB_SHA" --title "PV Sổ khách 1.1.0" --notes "iPhone iOS 16+. Ký lại trước khi cài. Lưu nội dung chủ động trên thiết bị."
+          test "$GITHUB_REPOSITORY" = iOSVNNews/Zalo-PV
+          test "$(plutil -extract CFBundleIdentifier raw build/Payload/ZaloPV.app/Info.plist)" = com.iosvn.zalopv.business
+          gh release create "test-$GITHUB_RUN_ID" build/ZaloPV-Business-1.1.0.ipa build/SHA256.txt --draft --target "$GITHUB_SHA" --title "PV Sổ khách 1.1.0" --notes "iPhone iOS 16+. Ký lại trước khi cài. Lưu nội dung chủ động trên thiết bị."
       - name: Test on simulator
         run: bash Scripts/sim.sh
       - name: Save simulator previews

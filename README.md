@@ -1,6 +1,6 @@
 # iOSVN · PV Sổ khách 1.1
 
-Sổ khách độc lập cho iPhone chạy iOS 16 trở lên. Dùng chung với Zalo cá nhân và OA Manager. Ứng dụng không liên kết với nhà cung cấp Zalo, không yêu cầu tài khoản Zalo và không tự đọc cuộc trò chuyện, thiết bị khác hoặc thông báo.
+Sổ khách độc lập cho iPhone chạy iOS 16 trở lên. Mã ứng dụng là `com.iosvn.zalopv.business`. Gói phát hành chỉ chứa ứng dụng quản lý khách hàng. Dùng chung với Zalo cá nhân và OA Manager. Ứng dụng không liên kết với nhà cung cấp Zalo, không yêu cầu tài khoản Zalo và không tự đọc cuộc trò chuyện, thiết bị khác hoặc thông báo.
 
 ## Bắt đầu
 
