@@ -93,7 +93,7 @@ static NSString *PVFold(NSString *s) {
 - (BOOL)enabled { return [NSUserDefaults.standardUserDefaults boolForKey:PVReplyKeyEnabled]; }
 - (BOOL)notifies { return [NSUserDefaults.standardUserDefaults boolForKey:PVNotifyKeyBackground]; }
 /// Zalo has to stay alive in the background for auto-reply or for banners.
-- (BOOL)keepAlive { return self.enabled || self.notifies; }
+- (BOOL)keepAlive { return self.enabled || (self.notifies && !PVAutoReply.pushWorks); }
 - (BOOL)always { return [NSUserDefaults.standardUserDefaults boolForKey:PVReplyKeyAlways]; }
 - (BOOL)shouldStayQuiet { return UIApplication.sharedApplication.applicationState == UIApplicationStateActive && !self.always; }
 - (NSArray<NSString *> *)recentLog { return [_log copy]; }
@@ -112,6 +112,7 @@ static NSString *gApsEnv;          // aps-environment of the signing profile, ni
 static BOOL gHasProfile;
 static NSString *gAuth = @"?";
 static NSString *gToken = @"chưa đăng ký";
+static BOOL gTokenOK, gAuthOK = YES;
 
 + (void)readSigning {
     NSString *path = [NSBundle.mainBundle pathForResource:@"embedded" ofType:@"mobileprovision"];
@@ -128,22 +129,28 @@ static NSString *gToken = @"chưa đăng ký";
 }
 
 + (void)notePushToken:(BOOL)ok error:(NSError *)error {
+    gTokenOK = ok;
     gToken = ok ? @"đã đăng ký" : [NSString stringWithFormat:@"lỗi: %@", error.localizedDescription ?: @"?"];
     PVLog(@"push: token %@", gToken);
 }
+
+/// YES when Zalo's own push notifications can reach this install, so Zalỏ
+/// does not need to keep Zalo awake (which would also make Zalo's server think
+/// you are online and hold its pushes back).
++ (BOOL)pushWorks { return gTokenOK && (!gHasProfile || [gApsEnv isEqualToString:@"production"]); }
 
 + (NSString *)pushSummary {
     NSString *sign = !gHasProfile ? @"không có hồ sơ ký (TrollStore?)" :
         [gApsEnv isEqualToString:@"production"] ? @"chứng chỉ có thông báo đẩy" :
         [gApsEnv isEqualToString:@"development"] ? @"chứng chỉ development (không nhận đẩy của Zalo)" : @"chứng chỉ không có thông báo đẩy";
-    return [NSString stringWithFormat:@"Quyền thông báo: %@ · %@ · token %@", gAuth, sign, gToken];
+    return [NSString stringWithFormat:@"Quyền thông báo: %@ · %@ · token %@ · %@", gAuth, sign, gToken, PVAutoReply.pushWorks ? @"dùng thông báo gốc của Zalo" : @"đang dùng thông báo chạy nền của Zalỏ"];
 }
 
 + (void)checkPermission {
     [UNUserNotificationCenter.currentNotificationCenter getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *s) {
         switch (s.authorizationStatus) {
-            case UNAuthorizationStatusAuthorized: gAuth = @"bật"; break;
-            case UNAuthorizationStatusDenied: gAuth = @"TẮT"; break;
+            case UNAuthorizationStatusAuthorized: gAuth = @"bật"; gAuthOK = YES; break;
+            case UNAuthorizationStatusDenied: gAuth = @"TẮT"; gAuthOK = NO; break;
             case UNAuthorizationStatusNotDetermined: gAuth = @"chưa hỏi"; break;
             default: gAuth = @"tạm thời"; break;
         }
@@ -253,7 +260,7 @@ static NSString *gToken = @"chưa đăng ký";
 // While the app is kept alive in the background its chat connection still
 // delivers messages; show each new one as a local banner instead.
 - (void)bannerFor:(id)chat {
-    if (!chat || !self.notifies) return;
+    if (!chat || !self.notifies || PVAutoReply.pushWorks) return;
     NSString *thread = PVGet(chat, @"threadId");
     NSString *from = PVGet(chat, @"fuid");
     if (![thread isKindOfClass:NSString.class] || ![from isKindOfClass:NSString.class] || from.length < 3 || [from hasPrefix:@"-"]) return;

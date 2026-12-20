@@ -29,6 +29,7 @@ extern NSString *const PVReplyKeyAlways;   // BOOL, reply even while Zalo is ope
 - (void)note:(NSString *)line;
 /// One line on whether this install can get Zalo's push notifications (shown in the menu).
 + (NSString *)pushSummary;
++ (BOOL)pushWorks;
 + (void)notePushToken:(BOOL)ok error:(NSError *)error;
 @property (nonatomic, readonly) NSArray<NSString *> *recentLog;
 /// Sends a text into a thread through Zalo's own send path.
