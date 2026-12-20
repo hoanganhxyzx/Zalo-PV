@@ -24,4 +24,4 @@ jobs:
       - name: Save simulator previews
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "test-$GITHUB_RUN_ID" build/home.png build/dark.png build/archive.png build/audio.png
+        run: gh release upload "test-$GITHUB_RUN_ID" build/home.png build/dark.png build/archive.png build/audio.png build/tools.png

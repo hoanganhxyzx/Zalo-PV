@@ -10,7 +10,7 @@ xcrun --sdk iphonesimulator swiftc -swift-version 5 -sdk "$(xcrun --sdk iphonesi
 codesign --force --sign - --timestamp=none "$app"
 xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" "$app"
-for screen in home dark archive audio; do
+for screen in home dark archive audio tools; do
  if [ "$screen" = "home" ]; then
   xcrun simctl ui "$device" appearance light
  else

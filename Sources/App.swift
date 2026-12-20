@@ -37,6 +37,13 @@ let mint = Color(red:0.02,green:0.59,blue:0.48)
 func money(_ value: Int64) -> String {
     value.formatted(.number.locale(Locale(identifier:"vi_VN"))) + " ₫"
 }
+struct ZaloWebLink: View {
+    var body: some View {
+        Link(destination: URL(string:"https://chat.zalo.me/")!) {
+            Label("Mở Zalo Web",systemImage:"globe")
+        }
+    }
+}
 func openZalo(_ channel: Channel) {
     let app = UIApplication.shared
     if channel == .oa { app.open(URL(string:"https://oa.zalo.me/manage/")!); return }
@@ -192,6 +199,7 @@ struct Dashboard: View {
         }
         #if targetEnvironment(simulator)
         .onAppear { if CommandLine.arguments.contains("-archive") { tab = 2 }
+            if CommandLine.arguments.contains("-tools") { tab = 4 }
             if CommandLine.arguments.contains("-audio"), let c = s.book.customers.first {
                 DispatchQueue.main.asyncAfter(deadline:.now()+0.5) {s.route = .audio(c)}
             } }
@@ -288,6 +296,7 @@ struct Home: View {
             ToolbarItem(placement:.navigationBarTrailing) {
                 Menu {
                     Button("Mở Zalo") { openZalo(.personal) }
+                    ZaloWebLink()
                     Button("Mở OA Manager") { openZalo(.oa) }
                     Button("Bàn giao dữ liệu") { s.route = .backup }
                 } label: { Label("Kênh",systemImage:"arrow.up.forward.app") }

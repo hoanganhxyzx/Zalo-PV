@@ -146,9 +146,12 @@ struct ToolsView: View {
                     Label("Khóa khi rời ứng dụng",systemImage:"lock.shield")
                 }
             }
-            Section("Kênh liên hệ") {
-                Button("Mở Zalo"){openZalo(.personal)}
-                Button("Mở OA Manager"){openZalo(.oa)}
+            Section {
+                Button {openZalo(.personal)} label: {Label("Mở Zalo",systemImage:"message")}
+                ZaloWebLink()
+                Button {openZalo(.oa)} label: {Label("Mở OA Manager",systemImage:"briefcase")}
+            } header: { Text("Kênh liên hệ") } footer: {
+                Text("Zalo Web mở trang chat.zalo.me. Nếu có mã QR, dùng điện thoại chính quét và kiểm tra yêu cầu trước khi xác nhận. Sổ khách không nhận mã đăng nhập.")
             }
             Section("Cách dùng") {
                 Text("Sao chép nội dung được phép lưu, vào Kho tin, bấm + và dán. Nếu tin gốc bị thu hồi hoặc xóa, mở ••• để đánh dấu rồi chọn Hiện lại bản đã lưu.")
