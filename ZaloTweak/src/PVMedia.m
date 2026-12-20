@@ -18,6 +18,7 @@ NSString *const PVAdsKeyBlock = @"pvads.block";
 NSString *const PVMediaKeySave = @"pvmedia.save";
 NSString *const PVStoryKeyAnon = @"pvstory.anon";
 NSString *const PVMediaKeyOriginal = @"pvmedia.original";
+NSString *const PVLinkKeySafari = @"pvlink.safari";
 
 
 #pragma mark - Download feedback (like Facebook PV: no progress UI, a tick when done)
@@ -65,7 +66,7 @@ static CGPoint PVDownloadSpot(UIView *host) {
 @implementation PVMedia {
     NSSet<Class> *_adClasses;
     NSMutableArray<NSDictionary *> *_videos;
-    BOOL _block, _save, _anon, _original;
+    BOOL _block, _save, _anon, _original, _safari;
 }
 
 + (UIViewController *)videosController { return [NSClassFromString(@"PVVideosController") new]; }
@@ -77,17 +78,19 @@ static CGPoint PVDownloadSpot(UIView *host) {
 }
 
 - (void)start {
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVAdsKeyBlock: @YES, PVMediaKeySave: @YES, PVStoryKeyAnon: @YES, PVMediaKeyOriginal: @YES }];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVAdsKeyBlock: @YES, PVMediaKeySave: @YES, PVStoryKeyAnon: @YES, PVMediaKeyOriginal: @YES, PVLinkKeySafari: @YES }];
     _videos = [NSMutableArray array];
     _block = [NSUserDefaults.standardUserDefaults boolForKey:PVAdsKeyBlock];
     _save = [NSUserDefaults.standardUserDefaults boolForKey:PVMediaKeySave];
     _anon = [NSUserDefaults.standardUserDefaults boolForKey:PVStoryKeyAnon];
     _original = [NSUserDefaults.standardUserDefaults boolForKey:PVMediaKeyOriginal];
+    _safari = [NSUserDefaults.standardUserDefaults boolForKey:PVLinkKeySafari];
     [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
         self->_block = [NSUserDefaults.standardUserDefaults boolForKey:PVAdsKeyBlock];
         self->_save = [NSUserDefaults.standardUserDefaults boolForKey:PVMediaKeySave];
         self->_anon = [NSUserDefaults.standardUserDefaults boolForKey:PVStoryKeyAnon];
         self->_original = [NSUserDefaults.standardUserDefaults boolForKey:PVMediaKeyOriginal];
+        self->_safari = [NSUserDefaults.standardUserDefaults boolForKey:PVLinkKeySafari];
     }];
     // Ad and promotion views in Zalo 26.12 (chat list banners, Nhật ký / Khám phá
     // feed ads, Video channel ads and sponsored comments).
@@ -110,6 +113,27 @@ static CGPoint PVDownloadSpot(UIView *host) {
 - (BOOL)allowSave { return _save; }
 - (BOOL)anonStory { return _anon; }
 - (BOOL)sendOriginal { return _original; }
+- (BOOL)linksInSafari { return _safari; }
+
+/// Zalo / VNG pages stay inside Zalo (log-in checks, Zalo Pay, mini apps, OA).
+static BOOL PVIsZaloHost(NSString *host) {
+    host = host.lowercaseString;
+    if (!host.length) return YES;
+    for (NSString *s in @[ @"zalo.me", @"zaloapp.com", @"zalo.vn", @"zalopay.vn", @"zalopay.com.vn", @"zadn.vn", @"zdn.vn",
+                           @"zingmp3.vn", @"zing.vn", @"vng.com.vn", @"zaloweb.me", @"zalo.cloud", @"zaloplatforms.com", @"zalo.ai" ])
+        if ([host isEqualToString:s] || [host hasSuffix:[@"." stringByAppendingString:s]]) return YES;
+    return NO;
+}
+
+- (BOOL)openInSafariIfExternal:(id)u {
+    if (!_safari || !u) return NO;
+    NSURL *url = [u isKindOfClass:NSURL.class] ? u : ([u isKindOfClass:NSString.class] ? [NSURL URLWithString:[(NSString *)u stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]] : nil);
+    NSString *scheme = url.scheme.lowercaseString;
+    if (!([scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"]) || PVIsZaloHost(url.host)) return NO;
+    PVLog(@"links: open in Safari %@", url.host);
+    dispatch_async(dispatch_get_main_queue(), ^{ [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil]; });
+    return YES;
+}
 
 - (BOOL)isAdView:(UIView *)v {
     if (!_adClasses.count) return NO;
@@ -397,12 +421,13 @@ static id PVFindItemIn(UIView *v, int depth) {
 - (void)viewDidLoad { [super viewDidLoad]; self.title = @"Tải video & Story"; self.view.tintColor = PVBizOrange(); }
 - (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; _items = PVMedia.shared.recentVideos; [self.tableView reloadData]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 3 : MAX(1, (NSInteger)_items.count); }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 4 : MAX(1, (NSInteger)_items.count); }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 0 ? @"Story, ảnh, video Nhật ký" : @"Video vừa xem trong Zalo"; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     if (s == 0) return @"Gửi nguyên độ phân giải: ảnh và video gửi đi ở chất lượng gốc (Zalo vẫn có thể giới hạn dung lượng hoặc độ dài video). Khi xem Story, ảnh hay video toàn màn hình sẽ có nút ⬇︎ để tải về Ảnh. Xem Story ẩn danh: người đăng không thấy bạn trong danh sách đã xem (bật trước khi mở Story; lượt xem đã gửi trước đó không gỡ được).";
     return @"Cách khác: mở video ở Nhật ký, Khám phá, Story hoặc trong chat cho chạy vài giây, rồi vào đây chạm vào video mới nhất để lưu vào Ảnh.";
 }
+- (void)safariToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVLinkKeySafari]; }
 - (void)originalToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVMediaKeyOriginal]; }
 - (void)anonToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVStoryKeyAnon]; }
 - (void)saveToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVMediaKeySave]; }
@@ -412,6 +437,16 @@ static id PVFindItemIn(UIView *v, int depth) {
     c.detailTextLabel.font = [UIFont systemFontOfSize:14];
     c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     c.imageView.tintColor = PVBizOrange();
+    if (ip.section == 0 && ip.row == 3) {
+        c.textLabel.text = @"Mở link bằng Safari";
+        c.detailTextLabel.text = @"Link web ngoài mở ra Safari, trang của Zalo vẫn mở trong app";
+        c.imageView.image = [UIImage systemImageNamed:@"safari.fill"];
+        UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
+        sw.on = PVMedia.shared.linksInSafari;
+        [sw addTarget:self action:@selector(safariToggled:) forControlEvents:UIControlEventValueChanged];
+        c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+        return c;
+    }
     if (ip.section == 0 && ip.row == 2) {
         c.textLabel.text = @"Gửi ảnh, video nguyên độ phân giải";
         c.detailTextLabel.text = @"Không để Zalo nén khi gửi";

@@ -30,6 +30,7 @@ Mở menu: nút cam "Zalo PV" ở tab Cá nhân (`ZSTabMeViewController`), giữ
 - Zalo Video (kênh Video, `ZCHPlayerCell`): nút ⬇︎ góc trên phải mỗi video; lấy `ZVideoItem` gắn với `ZMoviePlayerView` trong ô, chọn URL chất lượng cao nhất (ưu tiên tệp trên máy, 1080/FHD, tránh HLS).
 - Ảnh chat ưu tiên `localHDImageURL` / `remoteHDImageURL` trước bản thường.
 - Gửi ảnh/video nguyên độ phân giải: mức chất lượng của bộ chọn Zalo (0 thường, 1 HD, 2 gốc) ép về 2 (`UXMediaPickerUnities`, `BaseChatTVC getCurrentPhotoPickerQuality`, `setPickerQuality:`, `ResourceExportUploader preUploadForAsset:pickerQuality:…`), bật `ZCFPickerConfig enableOriginalPicker / canUploadOriginalQuality`, `isHighQuality` = YES cho ảnh và `ZAChatVideoExporter`.
+- Mở link bằng Safari: chặn ở mọi biến thể `+[UrlHelper openURL:withSourceId:…]`, `+[ZCFChatActionHelper openURL:sourceId:]` và lần tải đầu của `-[UXWebViewController loadRequest:]`; trang thuộc Zalo/VNG (zalo.me, zaloapp.com, zalopay.vn…) vẫn mở trong app.
 - Xem Story ẩn danh: `-[StorySeenManager didSeenStory:ofUser:fromSrc:]` trả NO, `-[RetryRequestManager sendRequestIncreaseStoryView:ofUser:fromSrc:]` không gửi.
 - Ghi lại video trình phát riêng của Zalo nhận (`-[ZMoviePlayerController setContentVideo:]`, `ZVideoItem.mediaURLs`).
 - Ghi lại URL video Zalo vừa phát (`AVPlayerItem initWithAsset:…` / `initWithURL:`), tải về và lưu vào Ảnh. Không tải được video HLS (.m3u8).

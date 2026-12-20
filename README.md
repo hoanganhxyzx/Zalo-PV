@@ -15,6 +15,7 @@ Bản quyền © 2026 iOSVN ([iosvn.com.vn](https://iosvn.com.vn)). Phát hành 
 - **Chặn quảng cáo:** không tải tin "Được tài trợ" ở danh sách chat, quảng cáo Nhật ký và Story quảng cáo; ẩn banner khuyến mãi, quảng cáo kênh Video.
 - **Tải Story, ảnh, video:** nút ⬇︎ trên màn xem toàn màn hình; mở khoá nút Lưu có sẵn của Zalo cho Story/Nhật ký của người khác.
 - **Gửi ảnh, video nguyên độ phân giải:** không để Zalo nén khi gửi.
+- **Mở link bằng Safari:** link web ngoài mở thẳng bằng Safari thay vì trình duyệt trong Zalo.
 - **Xem Story ẩn danh:** không gửi lượt xem.
 - **Ghi âm cuộc gọi:** tự ghi khi cuộc gọi kết nối, có 2 tiếng bíp báo cho đầu bên kia; nghe, chia sẻ, vuốt để xoá nhanh.
 - **Tự trả lời khi vắng:** trả lời tin 1-1 khi Zalo chạy nền, theo từ khoá hoặc tin vắng mặt, mỗi người một lần trong khoảng chờ.

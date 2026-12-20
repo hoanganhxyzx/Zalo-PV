@@ -389,6 +389,47 @@ static const long long kPVQualityOriginal = 2;
 + (id)createVideoIdWithAssetUrl:(id)url isHighQuality:(BOOL)hq { return %orig(url, PV_ORIG ? YES : hq); }
 %end
 
+// Mở link bằng Safari (như Facebook PV): outside web links skip Zalo's
+// in-app browser. Every overload of UrlHelper is covered, since callers use
+// different ones; the in-app browser itself is the last net.
+#define PV_SAFARI(u) if ([PVMedia.shared openInSafariIfExternal:(u)]) return
+%hook UrlHelper
++ (void)openURL:(id)u withSourceId:(long long)a { PV_SAFARI(u); %orig; }
++ (void)openURL:(id)u withSourceId:(long long)a navigationMode:(long long)n { PV_SAFARI(u); %orig; }
++ (void)openURL:(id)u withSourceId:(long long)a withFeatureId:(long long)f navigationMode:(long long)n { PV_SAFARI(u); %orig; }
++ (void)openURL:(id)u withSourceId:(long long)a sourceOpen:(long long)s { PV_SAFARI(u); %orig; }
++ (void)openURL:(id)u withSourceId:(long long)a sourceOpen:(long long)s navigationMode:(long long)n { PV_SAFARI(u); %orig; }
++ (void)openURL:(id)u withSourceId:(long long)a sourceOpen:(long long)s withFeatureId:(long long)f navigationMode:(long long)n { PV_SAFARI(u); %orig; }
++ (void)openURL:(id)u withSourceId:(long long)a sourceOpen:(long long)s withFeatureId:(long long)f navigationMode:(long long)n showWebViewHandler:(id)h { PV_SAFARI(u); %orig; }
++ (void)openURL:(id)u withSourceId:(long long)a navigationMode:(long long)n query:(id)q showWebViewHandler:(id)h { PV_SAFARI(u); %orig; }
++ (void)openURL:(id)u withSourceId:(long long)a query:(id)q { PV_SAFARI(u); %orig; }
++ (void)openURL:(id)u withSourceId:(long long)a navigationMode:(long long)n query:(id)q { PV_SAFARI(u); %orig; }
+%end
+
+%hook ZCFChatActionHelper
++ (void)openURL:(id)u sourceId:(long long)a { PV_SAFARI(u); %orig; }
+%end
+
+static char kPVWebFirstLoad;
+%hook UXWebViewController
+- (void)loadRequest:(NSURLRequest *)request {
+    UIViewController *vc = (UIViewController *)self;
+    if (!objc_getAssociatedObject(vc, &kPVWebFirstLoad)) {
+        objc_setAssociatedObject(vc, &kPVWebFirstLoad, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if ([request isKindOfClass:NSURLRequest.class] && [PVMedia.shared openInSafariIfExternal:request.URL]) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UINavigationController *nav = vc.navigationController;
+                if (nav && nav.viewControllers.count > 1 && nav.topViewController == vc) [nav popViewControllerAnimated:NO];
+                else if (vc.presentingViewController) [vc dismissViewControllerAnimated:NO completion:nil];
+                else if (nav.presentingViewController) [nav dismissViewControllerAnimated:NO completion:nil];
+            });
+            return;
+        }
+    }
+    %orig;
+}
+%end
+
 // Tải video: remember what Zalo plays.
 %hook AVPlayerItem
 - (instancetype)initWithAsset:(AVAsset *)asset automaticallyLoadedAssetKeys:(NSArray *)keys {
