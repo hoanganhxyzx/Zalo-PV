@@ -18,6 +18,49 @@ NSString *const PVAdsKeyBlock = @"pvads.block";
 NSString *const PVMediaKeySave = @"pvmedia.save";
 NSString *const PVStoryKeyAnon = @"pvstory.anon";
 
+
+#pragma mark - Download feedback (like Facebook PV: no progress UI, a tick when done)
+
+static void PVDownloadStarted(UIButton *b) {
+    dispatch_async(dispatch_get_main_queue(), ^{ b.enabled = NO; b.alpha = 0.45; });
+}
+
+static void PVDownloadFinished(UIButton *b, BOOL ok, NSString *message) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        b.enabled = YES; b.alpha = 1;
+        UINotificationFeedbackGenerator *h = [UINotificationFeedbackGenerator new];
+        [h notificationOccurred:ok ? UINotificationFeedbackTypeSuccess : UINotificationFeedbackTypeError];
+        if (b) {
+            UIImage *old = [b imageForState:UIControlStateNormal];
+            [b setImage:[UIImage systemImageNamed:ok ? @"checkmark" : @"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightBold]] forState:UIControlStateNormal];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [b setImage:old forState:UIControlStateNormal]; });
+        }
+        if (message.length) [PVBookUI toast:message];
+    });
+}
+
+/// Download button styled like Facebook PV's: a white glyph with a soft shadow,
+/// no background, sized like the viewer's own header controls.
+static UIButton *PVMakeDownloadButton(Class cls) {
+    UIButton *b = [cls buttonWithType:UIButtonTypeCustom];
+    b.frame = CGRectMake(0, 0, 40, 40);
+    b.backgroundColor = UIColor.clearColor;
+    b.tintColor = UIColor.whiteColor;
+    [b setImage:[UIImage systemImageNamed:@"arrow.down.to.line" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
+    b.imageView.contentMode = UIViewContentModeScaleAspectFit;
+    b.layer.shadowColor = UIColor.blackColor.CGColor;
+    b.layer.shadowOpacity = 0.55; b.layer.shadowRadius = 3; b.layer.shadowOffset = CGSizeZero;
+    b.exclusiveTouch = YES;
+    b.accessibilityLabel = @"Tải về";
+    return b;
+}
+
+/// Right-hand header column, one row under the viewer's own top-right control.
+static CGPoint PVDownloadSpot(UIView *host) {
+    UIEdgeInsets s = host.window ? host.window.safeAreaInsets : host.safeAreaInsets;
+    return CGPointMake(host.bounds.size.width - s.right - 26, MAX(s.top, 20) + 41 + 44);
+}
+
 @implementation PVMedia {
     NSSet<Class> *_adClasses;
     NSMutableArray<NSDictionary *> *_videos;
@@ -130,16 +173,18 @@ static NSURL *PVBestURL(NSArray<NSURL *> *urls) {
 
 - (NSArray *)recentVideos { @synchronized (self) { return [_videos copy]; } }
 
-- (void)saveVideo:(NSURL *)url {
+- (void)saveVideo:(NSURL *)url { [self saveVideo:url from:nil]; }
+
+- (void)saveVideo:(NSURL *)url from:(UIButton *)button {
     if ([url.pathExtension.lowercaseString isEqualToString:@"m3u8"]) {
-        [PVBookUI toast:@"Video này phát trực tuyến từng đoạn, chưa tải về được"];
+        PVDownloadFinished(button, NO, @"Video phát trực tuyến từng đoạn, chưa tải được");
         return;
     }
-    [PVBookUI toast:@"Đang tải video…"];
+    PVDownloadStarted(button);
     void (^toPhotos)(NSURL *) = ^(NSURL *file) {
         [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelReadWrite handler:^(PHAuthorizationStatus st) {
             if (st != PHAuthorizationStatusAuthorized && st != PHAuthorizationStatusLimited) {
-                dispatch_async(dispatch_get_main_queue(), ^{ [PVBookUI toast:@"Hãy cho Zalo quyền truy cập Ảnh trong Cài đặt"]; });
+                PVDownloadFinished(button, NO, @"Hãy cho Zalo quyền truy cập Ảnh trong Cài đặt");
                 return;
             }
             [PHPhotoLibrary.sharedPhotoLibrary performChanges:^{
@@ -147,7 +192,7 @@ static NSURL *PVBestURL(NSArray<NSURL *> *urls) {
             } completionHandler:^(BOOL ok, NSError *e) {
                 if (!ok) PVLog(@"video: save failed %@", e);
                 if (![file isEqual:url]) [NSFileManager.defaultManager removeItemAtURL:file error:nil];
-                dispatch_async(dispatch_get_main_queue(), ^{ [PVBookUI toast:ok ? @"Đã lưu video vào Ảnh" : @"Không lưu được video này"]; });
+                PVDownloadFinished(button, ok, ok ? @"Đã lưu video vào Ảnh" : @"Không lưu được video này");
             }];
         }];
     };
@@ -155,7 +200,7 @@ static NSURL *PVBestURL(NSArray<NSURL *> *urls) {
         if ([@[ @"mp4", @"mov", @"m4v" ] containsObject:url.pathExtension.lowercaseString]) { toPhotos(url); return; }
         NSURL *dst = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:[NSString stringWithFormat:@"ZaloPV-%@.mp4", NSUUID.UUID.UUIDString]];
         NSError *e = nil;
-        if (![NSFileManager.defaultManager copyItemAtURL:url toURL:dst error:&e]) { PVLog(@"video: copy failed %@", e); [PVBookUI toast:@"Không đọc được tệp video"]; return; }
+        if (![NSFileManager.defaultManager copyItemAtURL:url toURL:dst error:&e]) { PVLog(@"video: copy failed %@", e); PVDownloadFinished(button, NO, @"Không đọc được tệp video"); return; }
         toPhotos(dst);
         return;
     }
@@ -163,7 +208,7 @@ static NSURL *PVBestURL(NSArray<NSURL *> *urls) {
         NSString *type = [(NSHTTPURLResponse *)resp MIMEType] ?: @"";
         if (!tmp || err || [type containsString:@"mpegurl"] || [type hasPrefix:@"text/"]) {
             PVLog(@"video: download failed %@ %@", err, type);
-            dispatch_async(dispatch_get_main_queue(), ^{ [PVBookUI toast:@"Không tải được video này"]; });
+            PVDownloadFinished(button, NO, @"Không tải được video này");
             return;
         }
         NSString *ext = [type containsString:@"quicktime"] ? @"mov" : @"mp4";
@@ -231,22 +276,14 @@ static char kDLKey;
     if (!viewer.viewIfLoaded.window) return;
     PVDownloadButton *b = objc_getAssociatedObject(viewer, &kDLKey);
     if (!b) {
-        b = [PVDownloadButton buttonWithType:UIButtonTypeCustom];
+        b = (PVDownloadButton *)PVMakeDownloadButton(PVDownloadButton.class);
         b.viewer = viewer;
-        b.frame = CGRectMake(0, 0, 40, 40);
-        b.layer.cornerRadius = 20;
-        b.backgroundColor = [PVBizOrange() colorWithAlphaComponent:0.92];
-        b.tintColor = UIColor.whiteColor;
-        [b setImage:[UIImage systemImageNamed:@"arrow.down.to.line" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
-        b.accessibilityLabel = @"Tải về";
-        b.layer.shadowColor = UIColor.blackColor.CGColor; b.layer.shadowOpacity = 0.2; b.layer.shadowRadius = 4; b.layer.shadowOffset = CGSizeMake(0, 2);
         [b addTarget:self action:@selector(downloadTapped:) forControlEvents:UIControlEventTouchUpInside];
         objc_setAssociatedObject(viewer, &kDLKey, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     UIView *host = viewer.view;
     if (b.superview != host) [host addSubview:b];
-    UIEdgeInsets s = host.safeAreaInsets;
-    b.center = CGPointMake(host.bounds.size.width - s.right - 32, host.bounds.size.height * 0.62);
+    b.center = PVDownloadSpot(host);
     if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
 }
 
@@ -254,30 +291,28 @@ static char kDLKey;
     UIViewController *viewer = b.viewer;
     UIView *page = PVCurrentPage(viewer);
     NSDictionary *media = PVMediaOf(page);
-    PVLog(@"download: viewer=%@ page=%@ media=%@", NSStringFromClass(viewer.class), NSStringFromClass(page.class), media);
-    // Nhật ký video viewer: Zalo's own downloader.
-    if ([viewer respondsToSelector:NSSelectorFromString(@"saveVideo")]) {
-        ((void (*)(id, SEL))objc_msgSend)(viewer, NSSelectorFromString(@"saveVideo"));
-        [PVBookUI toast:@"Đang tải video vào Ảnh…"];
-        return;
-    }
     if (!media) {
-        id urls = PVKVm(viewer, @"playerView.player.contentVideo");
-        if (urls) [self noteVideoItem:urls];
-        NSURL *u = PVURLFrom(PVKVm(viewer, @"fullView.videoURL")) ?: PVURLFrom(PVKVm(viewer, @"_containerView.videoURL"));
+        // Nhật ký video viewer: the post's own video file.
+        NSURL *u = PVURLFrom(PVKVm(viewer, @"feedItem.firstVideoMedia.mediaItemSrcVideo"))
+                ?: PVURLFrom(PVKVm(viewer, @"fullView.videoURL")) ?: PVURLFrom(PVKVm(viewer, @"containerView.videoURL"));
+        if (!u) { id item = PVKVm(viewer, @"playerView.player.contentVideo"); if (item) u = PVBestURL(PVURLsOfItem(item)); }
         if (u) media = @{ @"video": u };
     }
-    // A Story: Zalo's own save keeps the best copy (Zalo PV turns it on for everyone).
-    if ([page respondsToSelector:NSSelectorFromString(@"saveStoryToCameraRoll")] && !media[@"video"]) {
-        ((void (*)(id, SEL))objc_msgSend)(page, NSSelectorFromString(@"saveStoryToCameraRoll"));
-        [PVBookUI toast:@"Đang lưu Story vào Ảnh…"];
+    PVLog(@"download: viewer=%@ page=%@ media=%@", NSStringFromClass(viewer.class), NSStringFromClass(page.class), media);
+    if (media[@"video"]) { [self saveVideo:media[@"video"] from:b]; return; }
+    if (media[@"photo"]) { [self savePhoto:media[@"photo"] from:b]; return; }
+    // Fall back to Zalo's own savers (Zalo shows its own progress then).
+    if ([viewer respondsToSelector:NSSelectorFromString(@"saveVideo")]) {
+        ((void (*)(id, SEL))objc_msgSend)(viewer, NSSelectorFromString(@"saveVideo"));
         return;
     }
-    if (media[@"video"]) { [self saveVideo:media[@"video"]]; return; }
-    if (media[@"photo"]) { [self savePhoto:media[@"photo"]]; return; }
-    NSURL *recent = self.recentVideos.firstObject[@"url"];
-    if (recent && [self.recentVideos.firstObject[@"at"] timeIntervalSinceNow] > -120) { [self saveVideo:recent]; return; }
-    [PVBookUI toast:@"Chưa lấy được ảnh/video này, đợi tải xong rồi bấm lại"];
+    if ([page respondsToSelector:NSSelectorFromString(@"saveStoryToCameraRoll")]) {
+        ((void (*)(id, SEL))objc_msgSend)(page, NSSelectorFromString(@"saveStoryToCameraRoll"));
+        return;
+    }
+    NSDictionary *recent = self.recentVideos.firstObject;
+    if (recent && [recent[@"at"] timeIntervalSinceNow] > -120) { [self saveVideo:recent[@"url"] from:b]; return; }
+    PVDownloadFinished(b, NO, @"Chưa lấy được ảnh/video này, đợi tải xong rồi bấm lại");
 }
 
 static char kItemKey2, kCellDLKey;
@@ -300,21 +335,14 @@ static id PVFindItemIn(UIView *v, int depth) {
     if (!self.allowSave || !cell.window) { [objc_getAssociatedObject(cell, &kCellDLKey) removeFromSuperview]; return; }
     UIButton *b = objc_getAssociatedObject(cell, &kCellDLKey);
     if (!b) {
-        b = [UIButton buttonWithType:UIButtonTypeCustom];
-        b.frame = CGRectMake(0, 0, 40, 40);
-        b.layer.cornerRadius = 20;
-        b.backgroundColor = [PVBizOrange() colorWithAlphaComponent:0.9];
-        b.tintColor = UIColor.whiteColor;
-        [b setImage:[UIImage systemImageNamed:@"arrow.down.to.line" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
+        b = PVMakeDownloadButton(UIButton.class);
         b.accessibilityLabel = @"Tải video";
         [b addTarget:self action:@selector(cellDownloadTapped:) forControlEvents:UIControlEventTouchUpInside];
         objc_setAssociatedObject(cell, &kCellDLKey, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     UIView *host = [cell respondsToSelector:@selector(contentView)] ? [(UICollectionViewCell *)cell contentView] : cell;
     if (b.superview != host) [host addSubview:b];
-    UIEdgeInsets s = cell.window.safeAreaInsets;
-    // top right, clear of the like/comment column on the right edge
-    b.center = CGPointMake(host.bounds.size.width - 32, MAX(s.top, 20) + 76);
+    b.center = PVDownloadSpot(host);
     if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
 }
 
@@ -328,20 +356,26 @@ static id PVFindItemIn(UIView *v, int depth) {
         NSDictionary *recent = self.recentVideos.firstObject;
         if (recent && [recent[@"at"] timeIntervalSinceNow] > -120) u = recent[@"url"];
     }
-    if (u) [self saveVideo:u]; else [PVBookUI toast:@"Chưa lấy được video, cho video chạy vài giây rồi bấm lại"];
+    if (u) [self saveVideo:u from:b]; else PVDownloadFinished(b, NO, @"Chưa lấy được video, cho video chạy vài giây rồi bấm lại");
 }
 
-- (void)savePhoto:(NSURL *)url {
-    [PVBookUI toast:@"Đang lưu ảnh…"];
+- (void)savePhoto:(NSURL *)url { [self savePhoto:url from:nil]; }
+
+- (void)savePhoto:(NSURL *)url from:(UIButton *)button {
+    PVDownloadStarted(button);
     void (^save)(NSData *) = ^(NSData *data) {
         UIImage *img = data ? [UIImage imageWithData:data] : nil;
-        if (!img) { dispatch_async(dispatch_get_main_queue(), ^{ [PVBookUI toast:@"Không tải được ảnh này"]; }); return; }
+        if (!img) { PVDownloadFinished(button, NO, @"Không tải được ảnh này"); return; }
         [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelReadWrite handler:^(PHAuthorizationStatus st) {
+            if (st != PHAuthorizationStatusAuthorized && st != PHAuthorizationStatusLimited) {
+                PVDownloadFinished(button, NO, @"Hãy cho Zalo quyền truy cập Ảnh trong Cài đặt");
+                return;
+            }
             [PHPhotoLibrary.sharedPhotoLibrary performChanges:^{
                 PHAssetCreationRequest *r = [PHAssetCreationRequest creationRequestForAsset];
                 [r addResourceWithType:PHAssetResourceTypePhoto data:data options:nil];
             } completionHandler:^(BOOL ok, NSError *e) {
-                dispatch_async(dispatch_get_main_queue(), ^{ [PVBookUI toast:ok ? @"Đã lưu ảnh vào Ảnh" : @"Không lưu được ảnh"]; });
+                PVDownloadFinished(button, ok, ok ? @"Đã lưu ảnh vào Ảnh" : @"Không lưu được ảnh");
             }];
         }];
     };
