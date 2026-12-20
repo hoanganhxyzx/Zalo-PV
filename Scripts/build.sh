@@ -23,7 +23,8 @@ cp "$app/Icon60@3x.png" "$app/PVMark.png"
 xcrun --sdk iphoneos swiftc -swift-version 5 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios16.0 -parse-as-library -O -module-name ZaloPV Sources/*.swift -o "$app/ZaloPV"
 codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict "$app"
+version=$(plutil -extract CFBundleShortVersionString raw Info.plist)
 cd build
-ditto -c -k --keepParent Payload ZaloPV-Business-1.1.0.ipa
-unzip -tq ZaloPV-Business-1.1.0.ipa
-shasum -a 256 ZaloPV-Business-1.1.0.ipa > SHA256.txt
+ditto -c -k --keepParent Payload "ZaloPV-Business-$version.ipa"
+unzip -tq "ZaloPV-Business-$version.ipa"
+shasum -a 256 "ZaloPV-Business-$version.ipa" > SHA256.txt

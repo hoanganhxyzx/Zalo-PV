@@ -1,27 +1,65 @@
 name: Zalo PV iPhone
-on: [workflow_dispatch]
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Sources/**'
+      - 'Tests/**'
+      - 'Scripts/**'
+      - 'Info.plist'
+      - 'Icon.png'
+      - 'ChatIcon.png'
+      - '.github/workflows/ios.yml'
+  workflow_dispatch:
 permissions:
   contents: write
+concurrency:
+  group: zalo-pv-release
+  cancel-in-progress: false
 jobs:
   ios:
     runs-on: macos-15
-    timeout-minutes: 14
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Read version
+        id: meta
+        run: |
+          v=$(plutil -extract CFBundleShortVersionString raw Info.plist)
+          b=$(plutil -extract CFBundleVersion raw Info.plist)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          echo "build=$b" >> "$GITHUB_OUTPUT"
+          echo "tag=v$v" >> "$GITHUB_OUTPUT"
       - name: Check data and compile
         run: bash Scripts/build.sh
-      - name: Stage the business IPA for review
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Verify bundle
         run: |
           test "$GITHUB_REPOSITORY" = iOSVNNews/Zalo-PV
           test "$(plutil -extract CFBundleIdentifier raw build/Payload/ZaloPV.app/Info.plist)" = com.iosvn.zalopv.business
-          gh release create "test-$GITHUB_RUN_ID" build/ZaloPV-Business-1.1.0.ipa build/SHA256.txt --draft --target "$GITHUB_SHA" --title "PV Sổ khách 1.1.0" --notes "iPhone iOS 16+. Ký lại trước khi cài. Lưu nội dung chủ động trên thiết bị."
       - name: Test on simulator
         run: bash Scripts/sim.sh
-      - name: Save simulator previews
+      # Only a build that passed the simulator test is published.
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "test-$GITHUB_RUN_ID" build/home.png build/dark.png build/archive.png build/audio.png build/tools.png
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          BUILD: ${{ steps.meta.outputs.build }}
+        run: |
+          set -euo pipefail
+          ipa="build/ZaloPV-Business-$VERSION.ipa"
+          assets=("$ipa" build/SHA256.txt)
+          for f in home dark archive audio tools; do
+            [ -f "build/$f.png" ] && assets+=("build/$f.png")
+          done
+          notes="PV Sổ khách $VERSION (build $BUILD) · iPhone iOS 16+. Ký lại trước khi cài. Lưu nội dung chủ động trên thiết bị. Commit: ${GITHUB_SHA::7}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Same version: replace the files and refresh the notes.
+            gh release upload "$TAG" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" --notes "$notes" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" "${assets[@]}" --target "$GITHUB_SHA" \
+              --title "PV Sổ khách $VERSION" --notes "$notes" --latest --repo "$GITHUB_REPOSITORY"
+          fi
