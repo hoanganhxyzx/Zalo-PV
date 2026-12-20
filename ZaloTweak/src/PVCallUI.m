@@ -10,6 +10,7 @@
 #import "PVCallUI.h"
 #import <UserNotifications/UserNotifications.h>
 #import "PVLog.h"
+#import "PVDiagnostics.h"
 #import "PVRecorder.h"
 #import "PVAutoReply.h"
 #import "PVBook.h"
@@ -32,90 +33,37 @@ static UIWindowScene *PVActiveScene(void) {
 }
 
 
-#pragma mark - Detached sheets
+#pragma mark - UIKit owned presentations
 
-// A window that never swallows a tap itself: only what is presented in it
-// (the share sheet) takes touches, so even if it were left on screen Zalo
-// underneath keeps working.
-@interface PVPassWindow : UIWindow
-@end
-@implementation PVPassWindow
-- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
-    UIView *v = [super hitTest:p withEvent:e];
-    return (v == self || v == self.rootViewController.view) ? nil : v;
+static void PVShowSheet(UIViewController *sheet, UIView *anchor, unsigned attempts) {
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    UIViewController *top = PVBizTop();
+    if (!top.viewIfLoaded.window || top.transitionCoordinator || top.isBeingPresented || top.isBeingDismissed ||
+        [top isKindOfClass:UIAlertController.class]) {
+        if (attempts > 0) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 80 * NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+                PVShowSheet(sheet,anchor,attempts-1);
+            });
+        } else [PVBookUI toast:@"Chờ màn hình đóng rồi thử lại."];
+        return;
+    }
+    if ([top isKindOfClass:UIActivityViewController.class] || [top isKindOfClass:UIDocumentPickerViewController.class]) return;
+    UIPopoverPresentationController *pop = sheet.popoverPresentationController;
+    if (pop) {
+        UIView *v = anchor.window == top.view.window && [anchor isDescendantOfView:top.view] ? anchor : top.view;
+        pop.sourceView = v;
+        pop.sourceRect = CGRectMake(CGRectGetMidX(v.bounds),CGRectGetMidY(v.bounds),1,1);
+    }
+    [top presentViewController:sheet animated:YES completion:nil];
 }
-@end
-static NSHashTable<UIWindow *> *gDetachedWindows;
-
-@interface PVDetachedRoot : UIViewController <UIDocumentPickerDelegate>
-@property (nonatomic, strong) UIWindow *ownWindow;
-@property (nonatomic, weak) UIWindow *previousKey;
-@end
-@implementation PVDetachedRoot
-- (void)finish {
-    UIWindow *w = self.ownWindow;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        w.hidden = YES;
-        w.rootViewController = nil;
-        [self.previousKey makeKeyWindow];
-        self.ownWindow = nil;
-    });
-}
-- (void)documentPicker:(UIDocumentPickerViewController *)p didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls { [PVBookUI toast:@"Đã lưu"]; [self finish]; }
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)p { [self finish]; }
-@end
 
 void PVPresentDetached(UIViewController *vc, UIView *source) {
-    UIWindowScene *scene = nil;
-    for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
-        if ([s isKindOfClass:UIWindowScene.class] && s.activationState == UISceneActivationStateForegroundActive) scene = (UIWindowScene *)s;
-    if (!scene) return;
-    PVDetachedRoot *root = [PVDetachedRoot new];
-    root.view.backgroundColor = UIColor.clearColor;
-    for (UIWindow *w in scene.windows) if (w.isKeyWindow) root.previousKey = w;
-    UIWindow *win = [[PVPassWindow alloc] initWithWindowScene:scene];
-    if (!gDetachedWindows) gDetachedWindows = [NSHashTable weakObjectsHashTable];
-    [gDetachedWindows addObject:win];
-    win.windowLevel = UIWindowLevelAlert - 1;
-    win.backgroundColor = UIColor.clearColor;
-    win.rootViewController = root;
-    root.ownWindow = win;
-    [win makeKeyAndVisible];
-    if ([vc isKindOfClass:UIActivityViewController.class]) {
-        UIActivityViewController *a = (UIActivityViewController *)vc;
-        a.completionWithItemsHandler = ^(UIActivityType t, BOOL done, NSArray *items, NSError *e) { [root finish]; };
-        a.popoverPresentationController.sourceView = root.view;
-        a.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(root.view.bounds), CGRectGetMaxY(root.view.bounds) - 40, 1, 1);
-    } else if ([vc isKindOfClass:UIDocumentPickerViewController.class]) {
-        ((UIDocumentPickerViewController *)vc).delegate = root;
-    }
-    dispatch_async(dispatch_get_main_queue(), ^{ [root presentViewController:vc animated:YES completion:nil]; });
+    dispatch_async(dispatch_get_main_queue(), ^{ PVShowSheet(vc,source,20); });
 }
 
-void PVUnfreezeIfNeeded(void) {
-    // A share window whose sheet has gone (some share targets never report
-    // back) is taken down here.
-    for (UIWindow *w in gDetachedWindows.allObjects) {
-        if (!w.hidden && !w.rootViewController.presentedViewController) {
-            w.hidden = YES; w.rootViewController = nil;
-            PVLog(@"app: closed a leftover share window");
-        }
-    }
-    for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
-        if (![s isKindOfClass:UIWindowScene.class]) continue;
-        for (UIWindow *w in ((UIWindowScene *)s).windows) {
-            if (w.hidden || w.windowLevel != UIWindowLevelNormal) continue;
-            if (w.rootViewController.presentedViewController) continue;   // something is really on screen
-            if (!w.userInteractionEnabled) { w.userInteractionEnabled = YES; PVLog(@"app: window touches re-enabled"); }
-            for (UIView *v in [w.subviews copy]) {
-                if (![NSStringFromClass(v.class) isEqualToString:@"UITransitionView"]) continue;
-                BOOL empty = YES;
-                for (UIView *x in v.subviews) if (!x.hidden && x.alpha > 0.01 && ![NSStringFromClass(x.class) containsString:@"Dimming"]) { empty = NO; break; }
-                if (empty) { [v removeFromSuperview]; PVLog(@"app: removed a stuck screen layer"); }
-            }
-        }
-    }
-}
+// Callers from previous builds still invoke this when the app becomes active.
+// UIKit now owns dismissal. Never remove a transition view or change the key window.
+void PVUnfreezeIfNeeded(void) {}
 
 static UIViewController *PVTopController(void) {
     UIWindowScene *scene = PVActiveScene();
@@ -128,6 +76,74 @@ static UIViewController *PVTopController(void) {
 }
 
 #pragma mark - List
+
+/// Dedicated player controller for call recordings: guarantees Playback category
+/// so audio routes to the main loudspeaker (instead of the earpiece left over
+/// by WebRTC/VoiceChat calls) and ignores the silent switch.
+@interface PVRecordPlayerController : AVPlayerViewController
+@end
+@implementation PVRecordPlayerController {
+    AVAudioSessionCategory _prevCategory;
+    AVAudioSessionMode _prevMode;
+    AVAudioSessionCategoryOptions _prevOptions;
+    BOOL _savedSession;
+}
+- (void)activateSpeakerRoute {
+    if (PVRecorder.shared.recording) return;
+    AVAudioSession *s = AVAudioSession.sharedInstance;
+    if (!_savedSession) {
+        _prevCategory = s.category;
+        _prevMode = s.mode;
+        _prevOptions = s.categoryOptions;
+        _savedSession = YES;
+    }
+    NSError *err = nil;
+    [s setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:&err];
+    [s setActive:YES error:&err];
+    AVAudioSessionPortDescription *out = s.currentRoute.outputs.firstObject;
+    if ([out.portType isEqualToString:AVAudioSessionPortBuiltInReceiver]) {
+        [s setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback options:0 error:nil];
+        [s setActive:YES error:nil];
+        out = s.currentRoute.outputs.firstObject;
+    }
+    NSString *kind = @"other";
+    if ([out.portType isEqualToString:AVAudioSessionPortBuiltInSpeaker]) kind = @"speaker";
+    else if ([out.portType isEqualToString:AVAudioSessionPortBuiltInReceiver]) kind = @"receiver";
+    else if ([out.portType isEqualToString:AVAudioSessionPortHeadphones]) kind = @"headphones";
+    else if ([out.portType hasPrefix:@"Bluetooth"]) kind = @"bluetooth";
+    PVLog(@"record: route=%@", kind);
+    self.player.volume = 1.0f;
+}
+- (void)restoreSession {
+    if (!_savedSession || PVRecorder.shared.recording) return;
+    _savedSession = NO;
+    AVAudioSession *s = AVAudioSession.sharedInstance;
+    [s setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+    if (_prevCategory.length && _prevMode.length) {
+        [s setCategory:_prevCategory mode:_prevMode options:_prevOptions error:nil];
+    }
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self activateSpeakerRoute];
+}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self activateSpeakerRoute];
+    [self.player play];
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    if (self.isBeingDismissed || self.isMovingFromParentViewController || !self.presentingViewController) {
+        [self.player pause];
+        [self restoreSession];
+    }
+}
+- (void)dealloc {
+    [self.player pause];
+    [self restoreSession];
+}
+@end
 
 @interface PVRecordsController : UITableViewController
 @end
@@ -283,10 +299,18 @@ static UIViewController *PVTopController(void) {
     if (ip.section != 1 || _items.count == 0) return;
     PVRecording *r = _items[ip.row];
     UIAlertController *s = [UIAlertController alertControllerWithTitle:r.name message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    [s addAction:[UIAlertAction actionWithTitle:@"Nghe" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-        AVPlayerViewController *p = [AVPlayerViewController new];
+    [s addAction:[UIAlertAction actionWithTitle:@"Nghe (loa ngoài)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        PVRecordPlayerController *p = [PVRecordPlayerController new];
         p.player = [AVPlayer playerWithURL:r.file];
-        [self presentViewController:p animated:YES completion:^{ [p.player play]; }];
+        p.player.volume = 1.0f;
+        [p activateSpeakerRoute];
+        [self presentViewController:p animated:YES completion:^{
+            [p activateSpeakerRoute];
+            [p.player play];
+        }];
+    }]];
+    [s addAction:[UIAlertAction actionWithTitle:@"Lưu vào Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        PVPresentDetached([[UIDocumentPickerViewController alloc] initForExportingURLs:@[ r.file ] asCopy:YES], nil);
     }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Chia sẻ" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         PVPresentDetached([[UIActivityViewController alloc] initWithActivityItems:@[ r.file ] applicationActivities:nil], nil);
@@ -484,7 +508,7 @@ static UIViewController *PVTopController(void) {
 
 @interface PVRootController : UITableViewController
 @end
-@implementation PVRootController { BOOL _chat; }
+@implementation PVRootController { BOOL _chat, _readingLog; }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -571,16 +595,16 @@ static UIViewController *PVTopController(void) {
         c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (ip.row == 6) {
         c.textLabel.text = @"Thông báo khi chạy nền";
-        c.detailTextLabel.text = [@"Hiện tin mới khi Zalo ở nền. " stringByAppendingString:PVAutoReply.pushSummary];
+        c.detailTextLabel.text = [@"Báo tin khi app đang chạy nền. Chạm dòng này để gửi thông báo thử (3 giây). " stringByAppendingString:PVAutoReply.pushSummary];
         c.detailTextLabel.numberOfLines = 0;
         icon = @"bell.badge.fill";
         UISwitch *sw = [UISwitch new]; sw.onTintColor = PVOrange();
         sw.on = [d boolForKey:PVNotifyKeyBackground];
         [sw addTarget:self action:@selector(notifyToggled:) forControlEvents:UIControlEventValueChanged];
-        c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+        c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (ip.row == 5) {
-        c.textLabel.text = @"Gửi nhật ký lỗi";
-        c.detailTextLabel.text = @"Gửi tệp pvzalo.log qua Telegram, Zalo...";
+        c.textLabel.text = @"Xuất nhật ký lỗi";
+        c.detailTextLabel.text = @"Chép nhật ký hoặc lưu bản đã lọc vào Tệp";
         icon = @"doc.text.magnifyingglass";
     } else if (ip.row == 4) {
         c.textLabel.text = @"Ảnh, video, Story, link Safari";
@@ -607,7 +631,9 @@ static UIViewController *PVTopController(void) {
 }
 - (void)notifyToggled:(UISwitch *)sw {
     [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVNotifyKeyBackground];
-    if (sw.on) [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge completionHandler:^(BOOL g, NSError *e) {}];
+    if (sw.on) [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge completionHandler:^(BOOL g, NSError *e) {
+        [PVAutoReply checkPermission];
+    }];
 }
 - (void)adsToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVAdsKeyBlock]; }
 - (void)quickToggled:(UISwitch *)sw {
@@ -625,39 +651,52 @@ static UIViewController *PVTopController(void) {
     if (k == 0) vc = ip.row == 0 ? [PVBookUI templatesControllerPicking:YES] : [PVBookUI controllerForCurrentChat];
     else if (k == 1) vc = ip.row == 0 ? [PVBookUI customersController] : ip.row == 1 ? [PVBookUI templatesControllerPicking:NO] : ip.row == 2 ? [PVBookUI appointmentsController] : nil;
     else if (k == 2) vc = ip.row == 0 ? [PVRecordsController new] : ip.row == 1 ? [PVAutoReplyController new] : ip.row == 2 ? [PVAntiRecall archiveController] : ip.row == 4 ? [PVMedia videosController] : nil;
+    if (k == 2 && ip.row == 6) {
+        [PVAutoReply sendTestNotification:^(NSString *msg, BOOL ok) {
+            [PVBookUI toast:msg];
+            [self.tableView reloadData];
+        }];
+        return;
+    }
     if (k == 2 && ip.row == 5) {
-        NSURL *f = PVLogFile();
-        NSData *all = [NSData dataWithContentsOfURL:f];
-        if (!all.length) { [PVBookUI toast:@"Chưa có nhật ký"]; return; }
-        // Share a fixed copy (.txt), never the live file Zalỏ keeps writing to:
-        // a file that changes while another app reads it can crash the share.
-        NSMutableData *tail = [(all.length > 120000 ? [all subdataWithRange:NSMakeRange(all.length - 120000, 120000)] : all) mutableCopy];
-        // What Zalo's extensions (notifications, sharing) logged, kept in the
-        // shared container the compat layer maps Zalo's App Group to.
-        NSURL *grp = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:@"group.vn.com.vng.zingalo"];
-        NSData *ext = grp ? [NSData dataWithContentsOfURL:[grp.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"zalopv-compat.log"]] : nil;
-        [tail appendData:[@"\n===== Zalo extensions =====\n" dataUsingEncoding:NSUTF8StringEncoding]];
-        if (ext.length) [tail appendData:ext.length > 30000 ? [ext subdataWithRange:NSMakeRange(ext.length - 30000, 30000)] : ext];
-        else [tail appendData:[@"(no shared log: this certificate may grant no App Group)\n" dataUsingEncoding:NSUTF8StringEncoding]];
-        NSURL *copy = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"Zalo-nhat-ky.txt"];
-        [tail writeToURL:copy atomically:YES];
-        UITableViewCell *cell = [t cellForRowAtIndexPath:ip];
-        UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Gửi nhật ký lỗi" message:@"Chép rồi dán vào tin nhắn là nhanh nhất." preferredStyle:UIAlertControllerStyleActionSheet];
-        [s addAction:[UIAlertAction actionWithTitle:@"Chép nhật ký (dán vào tin nhắn)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            NSData *last = tail.length > 40000 ? [tail subdataWithRange:NSMakeRange(tail.length - 40000, 40000)] : tail;
-            NSString *text = [[NSString alloc] initWithData:last encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:last encoding:NSISOLatin1StringEncoding];
-            UIPasteboard.generalPasteboard.string = text ?: @"";
-            [PVBookUI toast:@"Đã chép nhật ký, mở tin nhắn rồi Dán"];
-        }]];
-        [s addAction:[UIAlertAction actionWithTitle:@"Lưu vào ứng dụng Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            PVPresentDetached([[UIDocumentPickerViewController alloc] initForExportingURLs:@[ copy ] asCopy:YES], nil);
-        }]];
-        [s addAction:[UIAlertAction actionWithTitle:@"Chia sẻ tệp…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            PVPresentDetached([[UIActivityViewController alloc] initWithActivityItems:@[ copy ] applicationActivities:nil], cell);
-        }]];
-        [s addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
-        s.popoverPresentationController.sourceView = cell;
-        [self presentViewController:s animated:YES completion:nil];
+        if (_readingLog) return;
+        _readingLog = YES;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+            @autoreleasepool {
+                NSString *raw = [NSString stringWithContentsOfURL:PVLogFile() encoding:NSUTF8StringEncoding error:nil];
+                // Zalo's extensions (notifications, sharing) log through the
+                // compat layer into the shared container it maps the App Group to.
+                NSURL *grp = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:@"group.vn.com.vng.zingalo"];
+                NSString *ext = grp ? [NSString stringWithContentsOfURL:[grp.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"zalopv-compat.log"] encoding:NSUTF8StringEncoding error:nil] : nil;
+                if (ext.length) raw = [(raw ?: @"") stringByAppendingString:ext];
+                NSString *safe = PVPublicDiagnostics(raw);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    self->_readingLog = NO;
+                    if (!self.viewIfLoaded.window || self.presentedViewController ||
+                        self.navigationController.topViewController != self ||
+                        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+                    if (!safe.length) { [PVBookUI toast:@"Chưa có sự kiện để xuất"]; return; }
+                    UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Xuất nhật ký lỗi"
+                        message:@"Chép rồi dán vào tin nhắn. Muốn gửi tệp, hãy lưu trước rồi mở ứng dụng Tệp để gửi."
+                        preferredStyle:UIAlertControllerStyleActionSheet];
+                    [s addAction:[UIAlertAction actionWithTitle:@"Chép nhật ký" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+                        [UIPasteboard.generalPasteboard setItems:@[@{@"public.utf8-plain-text":safe}]
+                            options:@{UIPasteboardOptionLocalOnly:@YES,UIPasteboardOptionExpirationDate:[NSDate dateWithTimeIntervalSinceNow:180]}];
+                        [PVBookUI toast:@"Đã chép. Dán trong vòng 3 phút."];
+                    }]];
+                    [s addAction:[UIAlertAction actionWithTitle:@"Lưu vào Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+                        NSURL *copy = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:
+                            [NSString stringWithFormat:@"PV-%@.txt",NSUUID.UUID.UUIDString]];
+                        if (![safe writeToURL:copy atomically:YES encoding:NSUTF8StringEncoding error:nil]) {
+                            [PVBookUI toast:@"Không ghi được bản nhật ký"]; return;
+                        }
+                        PVPresentDetached([[UIDocumentPickerViewController alloc] initForExportingURLs:@[copy] asCopy:YES],nil);
+                    }]];
+                    [s addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+                    PVPresentDetached(s,[t cellForRowAtIndexPath:ip]);
+                });
+            }
+        });
         return;
     }
     if (k == 3) {
