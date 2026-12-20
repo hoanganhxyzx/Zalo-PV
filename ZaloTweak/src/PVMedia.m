@@ -8,6 +8,7 @@
 // version. See the LICENSE file at the root of this repository.
 
 #import "PVMedia.h"
+#include <malloc/malloc.h>
 #import "PVAlbum.h"
 #import "PVClip.h"
 #import "PVPreview.h"
@@ -590,6 +591,82 @@ static NSURL *PVHTTP(id v) {
     if ([@[ @"jpg", @"jpeg", @"png", @"webp", @"gif", @"json", @"js", @"css", @"html" ] containsObject:ext]) return nil;
     return u;
 }
+
+#pragma mark - Exact clip of a Zalo Video cell
+
+// The cell keeps the clip it shows in its Swift stored property `video`
+// (a ZCHVideo). Its offset comes from the runtime's ivar list, never a
+// hard-coded layout, and every pointer is checked to be a live Objective-C
+// object before use, so an unexpected layout yields "not found", not a crash.
+static uintptr_t *gZClassPtrs; static unsigned gZClassCount;
+static int PVZCmp(const void *a, const void *b) { uintptr_t x = *(const uintptr_t *)a, y = *(const uintptr_t *)b; return x < y ? -1 : x > y; }
+static BOOL PVIsLiveObject(void *p) {
+    if (!p || ((uintptr_t)p & 7) || (intptr_t)p < 0x100000000LL || malloc_size(p) < 16) return NO;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class *list = objc_copyClassList(&gZClassCount);
+        gZClassPtrs = malloc(sizeof(uintptr_t) * (gZClassCount + 1));
+        for (unsigned i = 0; i < gZClassCount; i++) gZClassPtrs[i] = (uintptr_t)(__bridge void *)list[i];
+        free(list);
+        qsort(gZClassPtrs, gZClassCount, sizeof(uintptr_t), PVZCmp);
+    });
+    uintptr_t c = (uintptr_t)(__bridge void *)object_getClass((__bridge id)p);
+    return c && bsearch(&c, gZClassPtrs, gZClassCount, sizeof(uintptr_t), PVZCmp) != NULL;
+}
+static id PVSwiftIvarObject(id o, const char *name) {
+    for (Class c = object_getClass(o); c; c = class_getSuperclass(c)) {
+        Ivar v = class_getInstanceVariable(c, name);
+        if (!v) continue;
+        ptrdiff_t off = ivar_getOffset(v);
+        if (off < 8 || (size_t)off + 8 > malloc_size((__bridge void *)o)) return nil;
+        void *p = *(void **)((uint8_t *)(__bridge void *)o + off);
+        return PVIsLiveObject(p) ? (__bridge id)p : nil;
+    }
+    return nil;
+}
+// A Swift String is two words; long native strings keep UTF-8 at +32 in a
+// heap object, bridged ones hold an NSString.
+static NSString *PVSwiftString(const uint8_t *at) {
+    uint64_t count = ((const uint64_t *)at)[0], obj = ((const uint64_t *)at)[1];
+    if (obj & (1ULL << 61)) return nil;
+    uint64_t ptr = obj & 0x0FFFFFFFFFFFFFFFULL;
+    if (!ptr) return nil;
+    if (obj & (1ULL << 62)) return PVIsLiveObject((void *)ptr) && [(__bridge id)(void *)ptr isKindOfClass:NSString.class] ? (__bridge NSString *)(void *)ptr : nil;
+    uint64_t len = count & 0x0000FFFFFFFFFFFFULL;
+    if (len < 12 || len > 4096 || ptr < 0x100000000ULL || malloc_size((void *)ptr) < len + 32) return nil;
+    return [[NSString alloc] initWithBytes:(const void *)(ptr + 32) length:(NSUInteger)len encoding:NSUTF8StringEncoding];
+}
+static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMutableSet *seen) {
+    if (!obj || depth > 3 || out.count > 20 || !PVIsLiveObject(obj)) return;
+    NSValue *k = [NSValue valueWithPointer:obj];
+    if ([seen containsObject:k]) return;
+    [seen addObject:k];
+    id o = (__bridge id)obj;
+    if ([o isKindOfClass:NSString.class] || [o isKindOfClass:NSURL.class]) { NSURL *u = PVHTTP(o); if (u) [out addObject:u]; return; }
+    if ([o isKindOfClass:UIView.class] || [o isKindOfClass:UIViewController.class] || [o isKindOfClass:CALayer.class] || [o isKindOfClass:UIImage.class]) return;
+    size_t size = malloc_size(obj);
+    if (strstr(class_getName(object_getClass(o)), "ContiguousArrayStorage")) {
+        uint64_t cnt = *(uint64_t *)((uint8_t *)obj + 16);
+        for (uint64_t i = 0; i < cnt && i < 8 && 32 + (i + 1) * 16 <= size; i++) { NSURL *u = PVHTTP(PVSwiftString((uint8_t *)obj + 32 + i * 16)); if (u) [out addObject:u]; }
+        for (uint64_t i = 0; i < cnt && i < 8 && 32 + (i + 1) * 8 <= size; i++) PVModelURLs(*(void **)((uint8_t *)obj + 32 + i * 8), depth + 1, out, seen);
+        return;
+    }
+    for (Class c = object_getClass(o); c && c != NSObject.class; c = class_getSuperclass(c)) {
+        const char *name = class_getName(c);
+        if (!strncmp(name, "NS", 2) || !strncmp(name, "UI", 2) || !strncmp(name, "_NS", 3)) break;
+        unsigned n = 0; Ivar *iv = class_copyIvarList(c, &n);
+        for (unsigned i = 0; i < n; i++) {
+            ptrdiff_t off = ivar_getOffset(iv[i]);
+            if (off < 8 || (size_t)off + 16 > size) continue;
+            uint8_t *at = (uint8_t *)obj + off;
+            NSURL *u = PVHTTP(PVSwiftString(at));
+            if (u) { [out addObject:u]; continue; }
+            PVModelURLs(*(void **)at, depth + 1, out, seen);
+        }
+        free(iv);
+    }
+}
+
 - (void)noteZChannelImpl:(id)impl object:(id)obj from:(NSString *)where {
     // A previous player's event cannot identify the currently displayed cell.
 }
@@ -608,10 +685,53 @@ static NSURL *PVHTTP(id v) {
     }
 }
 
+
+/// The clip this very cell shows: a playable URL stored in its ZCHVideo, or a
+/// pre-loaded URL whose path carries that video's own id. Nil if unsure.
+- (NSURL *)exactClipForCell:(UIView *)cell {
+    if (!cell) return nil;
+    id video = PVSwiftIvarObject(cell, "video");
+    if (!video) return nil;
+    NSMutableArray<NSURL *> *found = [NSMutableArray array];
+    @try { PVModelURLs((__bridge void *)video, 0, found, [NSMutableSet set]); } @catch (NSException *e) {}
+    NSMutableArray<NSURL *> *media = [NSMutableArray array];
+    for (NSURL *u in found) if (PVUsableMovieURL(u) && [@[ @"m3u8", @"mp4", @"mov", @"m4v" ] containsObject:u.pathExtension.lowercaseString]) [media addObject:u];
+    if (media.count) {
+        // Highest rendition the model lists (paths carry /<height>/).
+        NSURL *best = media.firstObject; NSInteger bestH = -1;
+        for (NSURL *u in media) {
+            NSInteger h = 0;
+            for (NSString *part in u.pathComponents) if (part.integerValue >= 144 && part.integerValue <= 4320 && [part rangeOfCharacterFromSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet].location == NSNotFound) h = part.integerValue;
+            if (h > bestH) { bestH = h; best = u; }
+        }
+        PVLog(@"clip: exact model");
+        return best;
+    }
+    NSMutableArray<NSString *> *ids = [NSMutableArray array];
+    for (NSString *key in @[ @"encodedId", @"id" ]) {
+        @try {
+            if (![video respondsToSelector:NSSelectorFromString(key)]) continue;
+            id v = [video valueForKey:key];
+            NSString *s = [v isKindOfClass:NSNumber.class] ? [v stringValue] : ([v isKindOfClass:NSString.class] ? v : nil);
+            if (s.length >= 6) [ids addObject:s];
+        } @catch (NSException *e) {}
+    }
+    @synchronized (self) {
+        for (NSDictionary *entry in _clipChoices) {
+            NSURL *u = entry[@"url"];
+            for (NSString *part in u.pathComponents)
+                if ([ids containsObject:part] || [ids containsObject:part.stringByDeletingPathExtension]) { PVLog(@"clip: exact id"); return u; }
+        }
+    }
+    return nil;
+}
+
 - (void)cellDownloadTapped:(UIButton *)b {
     UIView *cell = b.superview;
     while (cell && ![cell isKindOfClass:UICollectionViewCell.class] && ![cell isKindOfClass:UITableViewCell.class]) cell = cell.superview;
     if (!b.enabled || !b.window) return;
+    NSURL *exact = [self exactClipForCell:cell];
+    if (exact) { [self saveVideo:exact from:b]; return; }
     BOOL ambiguous = NO;
     AVAsset *asset = PVCurrentAsset(cell ?: b.superview,&ambiguous);
     if (ambiguous) { PVLog(@"clip: ambiguous"); [self chooseClipFrom:b]; return; }
