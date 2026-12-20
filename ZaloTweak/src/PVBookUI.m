@@ -615,9 +615,7 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
 - (void)more:(UIBarButtonItem *)b {
     UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Sao lưu Sổ khách" message:@"Tệp JSON gồm khách, đơn hàng, lịch hẹn và mẫu trả lời." preferredStyle:UIAlertControllerStyleActionSheet];
     [s addAction:[UIAlertAction actionWithTitle:@"Xuất bản sao lưu" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-        UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[ PVBook.shared.exportFile ] applicationActivities:nil];
-        share.popoverPresentationController.barButtonItem = b;
-        [self presentViewController:share animated:YES completion:nil];
+        PVPresentDetached([[UIActivityViewController alloc] initWithActivityItems:@[ PVBook.shared.exportFile ] applicationActivities:nil], nil);
     }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Nhập từ tệp (gộp thêm)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeJSON, UTTypeData ]];

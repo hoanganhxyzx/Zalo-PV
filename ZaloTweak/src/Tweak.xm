@@ -703,6 +703,7 @@ static void PVIntroduceOnce(void) {
             while (top.presentedViewController) top = top.presentedViewController;
             if ([top isKindOfClass:UINavigationController.class]) top = ((UINavigationController *)top).topViewController;
             PVLog(@"app: active again, top=%@", top ? NSStringFromClass(top.class) : @"-");
+            PVUnfreezeIfNeeded();
         });
     }];
 }

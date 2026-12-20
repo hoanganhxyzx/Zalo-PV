@@ -17,7 +17,7 @@
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
 
-NSString *PVVersion(void) { return @"2.7"; }
+NSString *PVVersion(void) { return @"2.8"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -29,6 +29,69 @@ static UIWindowScene *PVActiveScene(void) {
     for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
         if ([s isKindOfClass:UIWindowScene.class]) return (UIWindowScene *)s;
     return nil;
+}
+
+
+#pragma mark - Detached sheets
+
+@interface PVDetachedRoot : UIViewController <UIDocumentPickerDelegate>
+@property (nonatomic, strong) UIWindow *ownWindow;
+@property (nonatomic, weak) UIWindow *previousKey;
+@end
+@implementation PVDetachedRoot
+- (void)finish {
+    UIWindow *w = self.ownWindow;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        w.hidden = YES;
+        w.rootViewController = nil;
+        [self.previousKey makeKeyWindow];
+        self.ownWindow = nil;
+    });
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)p didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls { [PVBookUI toast:@"Đã lưu"]; [self finish]; }
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)p { [self finish]; }
+@end
+
+void PVPresentDetached(UIViewController *vc, UIView *source) {
+    UIWindowScene *scene = nil;
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes)
+        if ([s isKindOfClass:UIWindowScene.class] && s.activationState == UISceneActivationStateForegroundActive) scene = (UIWindowScene *)s;
+    if (!scene) return;
+    PVDetachedRoot *root = [PVDetachedRoot new];
+    root.view.backgroundColor = UIColor.clearColor;
+    for (UIWindow *w in scene.windows) if (w.isKeyWindow) root.previousKey = w;
+    UIWindow *win = [[UIWindow alloc] initWithWindowScene:scene];
+    win.windowLevel = UIWindowLevelAlert - 1;
+    win.backgroundColor = UIColor.clearColor;
+    win.rootViewController = root;
+    root.ownWindow = win;
+    [win makeKeyAndVisible];
+    if ([vc isKindOfClass:UIActivityViewController.class]) {
+        UIActivityViewController *a = (UIActivityViewController *)vc;
+        a.completionWithItemsHandler = ^(UIActivityType t, BOOL done, NSArray *items, NSError *e) { [root finish]; };
+        a.popoverPresentationController.sourceView = root.view;
+        a.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(root.view.bounds), CGRectGetMaxY(root.view.bounds) - 40, 1, 1);
+    } else if ([vc isKindOfClass:UIDocumentPickerViewController.class]) {
+        ((UIDocumentPickerViewController *)vc).delegate = root;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{ [root presentViewController:vc animated:YES completion:nil]; });
+}
+
+void PVUnfreezeIfNeeded(void) {
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes) {
+        if (![s isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *w in ((UIWindowScene *)s).windows) {
+            if (w.hidden || w.windowLevel != UIWindowLevelNormal) continue;
+            if (w.rootViewController.presentedViewController) continue;   // something is really on screen
+            if (!w.userInteractionEnabled) { w.userInteractionEnabled = YES; PVLog(@"app: window touches re-enabled"); }
+            for (UIView *v in [w.subviews copy]) {
+                if (![NSStringFromClass(v.class) isEqualToString:@"UITransitionView"]) continue;
+                BOOL empty = YES;
+                for (UIView *x in v.subviews) if (!x.hidden && x.alpha > 0.01 && ![NSStringFromClass(x.class) containsString:@"Dimming"]) { empty = NO; break; }
+                if (empty) { [v removeFromSuperview]; PVLog(@"app: removed a stuck screen layer"); }
+            }
+        }
+    }
 }
 
 static UIViewController *PVTopController(void) {
@@ -203,9 +266,7 @@ static UIViewController *PVTopController(void) {
         [self presentViewController:p animated:YES completion:^{ [p.player play]; }];
     }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Chia sẻ" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-        UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[ r.file ] applicationActivities:nil];
-        share.popoverPresentationController.sourceView = [t cellForRowAtIndexPath:ip];
-        [self presentViewController:share animated:YES completion:nil];
+        PVPresentDetached([[UIActivityViewController alloc] initWithActivityItems:@[ r.file ] applicationActivities:nil], nil);
     }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Xoá" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
         [PVRecorder.shared deleteRecording:r];
@@ -543,10 +604,30 @@ static UIViewController *PVTopController(void) {
     else if (k == 2) vc = ip.row == 0 ? [PVRecordsController new] : ip.row == 1 ? [PVAutoReplyController new] : ip.row == 2 ? [PVAntiRecall archiveController] : ip.row == 4 ? [PVMedia videosController] : nil;
     if (k == 2 && ip.row == 5) {
         NSURL *f = PVLogFile();
-        if (![NSFileManager.defaultManager fileExistsAtPath:f.path]) { [PVBookUI toast:@"Chưa có nhật ký"]; return; }
-        UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[ f ] applicationActivities:nil];
-        share.popoverPresentationController.sourceView = [t cellForRowAtIndexPath:ip];
-        [self presentViewController:share animated:YES completion:nil];
+        NSData *all = [NSData dataWithContentsOfURL:f];
+        if (!all.length) { [PVBookUI toast:@"Chưa có nhật ký"]; return; }
+        // Share a fixed copy (.txt), never the live file Zalỏ keeps writing to:
+        // a file that changes while another app reads it can crash the share.
+        NSData *tail = all.length > 120000 ? [all subdataWithRange:NSMakeRange(all.length - 120000, 120000)] : all;
+        NSURL *copy = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"Zalo-nhat-ky.txt"];
+        [tail writeToURL:copy atomically:YES];
+        UITableViewCell *cell = [t cellForRowAtIndexPath:ip];
+        UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Gửi nhật ký lỗi" message:@"Chép rồi dán vào tin nhắn là nhanh nhất." preferredStyle:UIAlertControllerStyleActionSheet];
+        [s addAction:[UIAlertAction actionWithTitle:@"Chép nhật ký (dán vào tin nhắn)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            NSData *last = tail.length > 40000 ? [tail subdataWithRange:NSMakeRange(tail.length - 40000, 40000)] : tail;
+            NSString *text = [[NSString alloc] initWithData:last encoding:NSUTF8StringEncoding] ?: [[NSString alloc] initWithData:last encoding:NSISOLatin1StringEncoding];
+            UIPasteboard.generalPasteboard.string = text ?: @"";
+            [PVBookUI toast:@"Đã chép nhật ký, mở tin nhắn rồi Dán"];
+        }]];
+        [s addAction:[UIAlertAction actionWithTitle:@"Lưu vào ứng dụng Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            PVPresentDetached([[UIDocumentPickerViewController alloc] initForExportingURLs:@[ copy ] asCopy:YES], nil);
+        }]];
+        [s addAction:[UIAlertAction actionWithTitle:@"Chia sẻ tệp…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            PVPresentDetached([[UIActivityViewController alloc] initWithActivityItems:@[ copy ] applicationActivities:nil], cell);
+        }]];
+        [s addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+        s.popoverPresentationController.sourceView = cell;
+        [self presentViewController:s animated:YES completion:nil];
         return;
     }
     if (k == 3) {

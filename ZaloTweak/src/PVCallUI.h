@@ -18,3 +18,9 @@
 @end
 
 FOUNDATION_EXPORT NSString *PVVersion(void);
+/// Shows a share sheet / file exporter in Zalỏ's own window, so Zalo tidying
+/// its screens when you come back from another app cannot leave it stuck.
+FOUNDATION_EXPORT void PVPresentDetached(UIViewController *vc, UIView *source);
+/// Removes an empty, invisible transition layer UIKit sometimes leaves over
+/// Zalo after a sheet closes while the app was away (every tap swallowed).
+FOUNDATION_EXPORT void PVUnfreezeIfNeeded(void);
