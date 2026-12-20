@@ -17,5 +17,6 @@
 <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>Icon60</string></array></dict></dict>
 <key>UILaunchScreen</key><dict/>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+<key>NSMicrophoneUsageDescription</key><string>Ghi cuộc trao đổi qua micrô khi các bên đã đồng ý và bạn bấm ghi.</string>
 <key>NSFaceIDUsageDescription</key><string>Xác minh danh tính để mở sổ khách trên iPhone.</string>
 </dict></plist>

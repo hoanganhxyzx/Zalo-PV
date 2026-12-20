@@ -83,6 +83,7 @@ struct Profile: View {
                     if let d = c.reminder { Label(d.formatted(date:.abbreviated,time:.shortened),systemImage:"bell") }
                     Button("Mở \(c.channel == .oa ? "OA Manager" : "Zalo")") { openZalo(c.channel) }
                     NavigationLink("Mẫu trả lời") { Replies(client:c) }
+                    Button { s.route = .audio(c) } label: {Label("Ghi âm và nhập bản ghi",systemImage:"waveform.circle.fill")}
                 }
                 Section("Đơn hàng") {
                     Button("Tạo đơn") { s.route = .order(Order(client:id)) }

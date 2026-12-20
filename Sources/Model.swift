@@ -21,6 +21,7 @@ struct Message: Identifiable, Codable, Equatable {
     var client: UUID
     var text: String
     var image: Data?
+    var audio: Data?
     var date = Date()
     var flag = Flag.saved
     var trashed = false
@@ -92,7 +93,7 @@ struct Book: Codable, Equatable {
               orders.count <= 100000,
               customers.allSatisfy({ !$0.name.clean.isEmpty }),
               orders.allSatisfy({ ids.contains($0.client) && (1...9999999999999).contains($0.amount) && !$0.title.clean.isEmpty }),
-              messages.allSatisfy({ ids.contains($0.client) && (!$0.text.clean.isEmpty || $0.image != nil) && ($0.image?.count ?? 0) <= 5*1024*1024 })
+              messages.allSatisfy({ ids.contains($0.client) && (!$0.text.clean.isEmpty || $0.image != nil) && ($0.image?.count ?? 0) <= 5*1024*1024 && ($0.audio?.count ?? 0) <= 15*1024*1024 })
         else { throw StoreError.malformed }
         return self
     }

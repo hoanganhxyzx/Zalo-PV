@@ -16,6 +16,12 @@ Sổ khách độc lập cho iPhone chạy iOS 16 trở lên. Dùng chung với 
 
 Vào **Tổng quan → Gửi ảnh và video gốc**. Chọn từ Tệp để có đúng tệp nguồn, hoặc chọn một ảnh hay video bằng bộ chọn của iOS. Ứng dụng dùng phiên bản hiện tại mà iOS cung cấp. Với Story, hãy lưu nội dung được phép tải từ Zalo trước. Chọn **Gửi ZIP giữ nguyên tệp** rồi chọn Zalo. Nếu Zalo không có trong danh sách chia sẻ, lưu ZIP vào Tệp và gửi dạng tài liệu. Người nhận giải nén và đối chiếu SHA-256 của tệp bên trong. Ảnh có thể chứa thông tin vị trí. Giới hạn dưới 2 GB mỗi tệp và cần đủ dung lượng cho bản tạm và ZIP. Bản tạm được dọn khi ứng dụng khởi động lại hoặc bấm Xóa bản tạm.
 
+## Ghi âm có thông báo
+
+Vào **Khách hàng → hồ sơ khách → Ghi âm và nhập bản ghi**. Chỉ ghi khi các bên đồng ý. Để tiếng thông báo phát ra loa iPhone, ngắt tai nghe và đặt âm lượng phù hợp. Ứng dụng phát thông báo tại máy rồi đếm ngược 3 giây. Khi dừng, bản ghi được lưu vào hồ sơ khách. Ghi tối đa 30 phút, tự dừng nếu chuyển sang nền hoặc bị ngắt. Khi dừng thủ công, ứng dụng đọc thông báo kết thúc nếu có thể.
+
+Đây là ghi âm micrô trong phòng hoặc cuộc gọi phát loa ngoài trên thiết bị khác. Không tự ghi hoặc thu âm hai chiều từ cuộc gọi đang chạy trên cùng iPhone. Ứng dụng không thể đảm bảo người ở đầu bên kia nghe thấy thông báo. Để lưu bản ghi có sẵn, chọn tệp M4A, MP3 hoặc WAV tối đa 15 MB. Bản ghi nằm trong sổ và đi kèm tệp bàn giao.
+
 ## Bảo vệ và bàn giao
 
 - Trong **Tiện ích**, bật **Khóa khi rời ứng dụng** để yêu cầu Face ID, Touch ID hoặc mật mã thiết bị khi quay lại.

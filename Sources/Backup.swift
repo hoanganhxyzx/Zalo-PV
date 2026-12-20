@@ -31,7 +31,7 @@ struct BackupView:View {
             Section {
                 SecureField("Mật khẩu từ 10 ký tự",text:$pass)
                 SecureField("Nhập lại khi xuất tệp",text:$check)
-            } footer: {Text("Tệp .zpv chứa cả ảnh, tin đã đánh dấu và thùng rác. Mất mật khẩu sẽ không thể mở tệp.")}
+            } footer: {Text("Tệp .zpv chứa cả ảnh, ghi âm, tin đã đánh dấu và thùng rác. Mất mật khẩu sẽ không thể mở tệp.")}
             Section {
                 Button("Xuất bản sao mã hóa") { exportBook() }.disabled(pass.count < 10 || pass != check || busy)
                 Button("Nhập bản sao từ Tệp"){ importing = true }.disabled(pass.count < 10 || busy)

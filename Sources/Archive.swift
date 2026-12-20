@@ -63,6 +63,7 @@ struct MessageRow: View {
             }
             if !message.hidden || shown {
                 if !message.text.isEmpty { Text(message.text).textSelection(.enabled) }
+                if let bytes = message.audio { Playback(data:bytes) }
                 if let bytes = message.image,let pic = UIImage(data:bytes) {
                     Image(uiImage:pic).resizable().scaledToFit().frame(maxHeight:320).clipShape(RoundedRectangle(cornerRadius:12))
                 }

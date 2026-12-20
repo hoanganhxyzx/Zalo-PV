@@ -89,13 +89,14 @@ func openZalo(_ channel: Channel) {
     }
 }
 enum Route: Identifiable {
-    case client(Client), message(UUID?), order(Order), reply(Reply), backup
+    case client(Client), message(UUID?), order(Order), reply(Reply), backup, audio(Client)
     var id: String { switch self {
     case .client: return "client"
     case .message: return "message"
     case .order: return "order"
     case .reply: return "reply"
     case .backup: return "backup"
+    case .audio: return "audio"
     } }
 }
 struct Alerts: ViewModifier {
@@ -127,6 +128,7 @@ struct Alerts: ViewModifier {
                             case .order(let o): OrderForm(order:o)
                             case .reply(let template): ReplyForm(reply:template)
                             case .backup: BackupView()
+                            case .audio(let c): AudioForm(client:c)
                             }
                         }.modifier(Alerts()).privacySensitive()
                         .blur(radius:phase == .active ? 0 : 25)
@@ -155,7 +157,10 @@ struct Dashboard: View {
             NavigationStack { ToolsView() }.tabItem { Label("Tiện ích",systemImage:"slider.horizontal.3") }.tag(4)
         }
         #if targetEnvironment(simulator)
-        .onAppear { if CommandLine.arguments.contains("-archive") { tab = 2 } }
+        .onAppear { if CommandLine.arguments.contains("-archive") { tab = 2 }
+            if CommandLine.arguments.contains("-audio"), let c = s.book.customers.first {
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.5) {s.route = .audio(c)}
+            } }
         #endif
     }
 }

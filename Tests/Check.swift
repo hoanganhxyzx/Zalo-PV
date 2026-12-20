@@ -5,6 +5,7 @@ import Foundation
         var b = Book()
         b.put(c)
         b.add(Message(client:c.id,text:"Đơn áo xanh"))
+        b.messages[0].audio = Data([0,1,2,3,4])
         let original = b.messages[0]
         for flag in [Flag.recalled,.removed] {
             b.messages[0].flag = flag
