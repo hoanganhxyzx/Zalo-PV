@@ -49,3 +49,7 @@ Mở menu: nút cam "Zalo PV" ở tab Cá nhân (`ZSTabMeViewController`), giữ
 Nhật ký: `Documents/PVCallRecords/pvzalo.log` trong Zalo.
 
 Build: `make FINALPACKAGE=1` (Theos), rồi `cyan -i Zalo.ipa -o Zalo-PV.ipa -f .theos/obj/ZaloPV.dylib -n "Zalo PV Biz" -k icon.png -s`.
+
+## Giấy phép
+
+Bản quyền © 2026 iOSVN (iosvn.com.vn). Phát hành theo GNU GPL phiên bản 3 hoặc mới hơn — xem `../LICENSE`. `fishhook.c/.h` giữ giấy phép BSD của Facebook (`src/fishhook-LICENSE`).
