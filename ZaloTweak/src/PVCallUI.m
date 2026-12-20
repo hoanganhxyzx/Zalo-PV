@@ -109,6 +109,24 @@ static UIViewController *PVTopController(void) {
     [self.navigationController setToolbarHidden:!self.editing animated:YES];
 }
 
+- (void)pickLimit:(BOOL)days from:(UIView *)src {
+    UIAlertController *s = [UIAlertController alertControllerWithTitle:days ? @"Tự xoá bản ghi" : @"Dung lượng tối đa"
+        message:days ? nil : @"Khi vượt mức, bản ghi cũ nhất bị ghi đè." preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray *opts = days ? @[ @7, @30, @90, @0 ] : @[ @100, @250, @500, @1000, @2000 ];
+    for (NSNumber *n in opts) {
+        NSString *title = days ? (n.integerValue ? [NSString stringWithFormat:@"Sau %@ ngày", n] : @"Không tự xoá")
+                               : [NSString stringWithFormat:@"%@ MB", n];
+        [s addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            [NSUserDefaults.standardUserDefaults setInteger:n.integerValue forKey:days ? PVRecKeyDays : PVRecKeyMaxMB];
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [PVRecorder.shared tidyRecordings]; });
+            [self reload];
+        }]];
+    }
+    [s addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    s.popoverPresentationController.sourceView = src;
+    [self presentViewController:s animated:YES completion:nil];
+}
+
 - (void)toggleEditing { [self setEditing:!self.editing animated:YES]; [self updateBar]; }
 - (void)viewWillDisappear:(BOOL)a { [super viewWillDisappear:a]; [self.navigationController setToolbarHidden:YES animated:NO]; }
 
@@ -158,10 +176,10 @@ static UIViewController *PVTopController(void) {
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 2 : MAX(1, (NSInteger)_items.count); }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 4 : MAX(1, (NSInteger)_items.count); }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 0 ? @"Cài đặt" : @"Bản ghi trên máy"; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"Khi bật, mỗi cuộc gọi Zalo được ghi lại từ lúc kết nối đến lúc cúp máy. Đầu bên kia nghe hai tiếng bíp báo cuộc gọi đang được ghi. Hãy báo cho người nghe và chỉ dùng bản ghi đúng mục đích.";
+    if (s == 0) return @"Khi bật, mỗi cuộc gọi Zalo được ghi lại từ lúc kết nối đến lúc cúp máy. Đầu bên kia nghe hai tiếng bíp báo cuộc gọi đang được ghi. Hãy báo cho người nghe và chỉ dùng bản ghi đúng mục đích. Bản ghi quá số ngày đã chọn tự bị xoá; khi vượt dung lượng, bản cũ nhất bị ghi đè.";
     return @"Chạm để nghe hoặc chia sẻ. Vuốt sang trái để xoá nhanh, hoặc bấm \"Chọn\" ở góc trên để xoá nhiều bản / xoá hết. Bản ghi chỉ nằm trên iPhone này.";
 }
 
@@ -170,6 +188,27 @@ static UIViewController *PVTopController(void) {
     c.textLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
     c.detailTextLabel.font = [UIFont systemFontOfSize:15];
     c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    if (ip.section == 0 && ip.row >= 2) {
+        UITableViewCell *v = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+        v.textLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+        v.detailTextLabel.font = [UIFont systemFontOfSize:16];
+        NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+        if (ip.row == 2) {
+            NSInteger days = [d integerForKey:PVRecKeyDays];
+            v.textLabel.text = @"Tự xoá";
+            v.detailTextLabel.text = days > 0 ? [NSString stringWithFormat:@"Sau %ld ngày", (long)days] : @"Không tự xoá";
+            v.imageView.image = [UIImage systemImageNamed:@"clock.arrow.circlepath"];
+        } else {
+            v.textLabel.text = @"Dung lượng tối đa";
+            v.detailTextLabel.text = [NSString stringWithFormat:@"%@ / %ld MB",
+                [NSByteCountFormatter stringFromByteCount:(long long)PVRecorder.shared.usedBytes countStyle:NSByteCountFormatterCountStyleFile],
+                (long)[d integerForKey:PVRecKeyMaxMB]];
+            v.imageView.image = [UIImage systemImageNamed:@"internaldrive.fill"];
+        }
+        v.imageView.tintColor = PVOrange();
+        v.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return v;
+    }
     if (ip.section == 0) {
         UISwitch *sw = [UISwitch new];
         sw.onTintColor = PVOrange();
@@ -229,6 +268,7 @@ static UIViewController *PVTopController(void) {
         return;
     }
     [t deselectRowAtIndexPath:ip animated:YES];
+    if (ip.section == 0 && ip.row >= 2) { [self pickLimit:ip.row == 2 from:[t cellForRowAtIndexPath:ip]]; return; }
     if (ip.section != 1 || _items.count == 0) return;
     PVRecording *r = _items[ip.row];
     UIAlertController *s = [UIAlertController alertControllerWithTitle:r.name message:nil preferredStyle:UIAlertControllerStyleActionSheet];

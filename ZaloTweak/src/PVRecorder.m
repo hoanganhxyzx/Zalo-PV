@@ -18,6 +18,8 @@
 
 NSString *const PVRecKeyEnabled = @"pvcr.enabled";
 NSString *const PVRecKeyOutgoing = @"pvcr.outgoing";
+NSString *const PVRecKeyDays = @"pvcr.days";
+NSString *const PVRecKeyMaxMB = @"pvcr.maxmb";
 NSString *const PVRecorderDidChange = @"PVRecorderDidChange";
 
 static double PVSeconds(uint64_t machDelta) {
@@ -151,7 +153,15 @@ static double PVSeconds(uint64_t machDelta) {
 }
 
 - (void)start {
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVRecKeyEnabled : @NO, PVRecKeyOutgoing : @YES }];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVRecKeyEnabled : @NO, PVRecKeyOutgoing : @YES, PVRecKeyDays : @30, PVRecKeyMaxMB : @500 }];
+    // Scheduled clean-up: at launch, whenever Zalo comes back, every few hours.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [self tidyRecordings]; });
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [self tidyRecordings]; });
+    }];
+    [NSTimer scheduledTimerWithTimeInterval:3 * 3600 repeats:YES block:^(NSTimer *t) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [self tidyRecordings]; });
+    }];
     _names = [NSMutableDictionary dictionary];
     PVAudioTapInstall();
     _observer = [CXCallObserver new];
@@ -294,6 +304,7 @@ static double PVSeconds(uint64_t machDelta) {
     NSData *json = [NSJSONSerialization dataWithJSONObject:meta options:0 error:nil];
     [json writeToURL:[out URLByAppendingPathExtension:@"json"] atomically:YES];
     PVLog(@"saved %@ (%.0f s)", out.lastPathComponent, CMTimeGetSeconds(mix.duration));
+    [self tidyRecordings];   // full? the oldest make room for this one
 }
 
 - (NSArray<PVRecording *> *)recordings {
@@ -313,6 +324,48 @@ static double PVSeconds(uint64_t machDelta) {
     }
     [list sortUsingComparator:^NSComparisonResult(PVRecording *a, PVRecording *b) { return [b.date ?: NSDate.distantPast compare:a.date ?: NSDate.distantPast]; }];
     return list;
+}
+
+static unsigned long long PVFileBytes(NSURL *u) {
+    NSNumber *n = nil; [u getResourceValue:&n forKey:NSURLFileSizeKey error:nil];
+    return n.unsignedLongLongValue;
+}
+
+- (unsigned long long)usedBytes {
+    unsigned long long total = 0;
+    for (PVRecording *r in [self recordings]) total += PVFileBytes(r.file) + PVFileBytes([r.file URLByAppendingPathExtension:@"json"]);
+    return total;
+}
+
+- (void)tidyRecordings {
+    @synchronized (self) {
+        if (self.recording) return;                                   // never while a call is being written
+        NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+        NSInteger days = [d integerForKey:PVRecKeyDays];
+        unsigned long long cap = (unsigned long long)MAX([d integerForKey:PVRecKeyMaxMB], 50) * 1024 * 1024;
+        NSMutableArray<PVRecording *> *list = [[self recordings] mutableCopy];   // newest first
+        NSUInteger removed = 0;
+        if (days > 0) {
+            NSDate *cutoff = [NSDate dateWithTimeIntervalSinceNow:-days * 86400.0];
+            for (PVRecording *r in [list copy]) if (r.date && [r.date compare:cutoff] == NSOrderedAscending) {
+                [NSFileManager.defaultManager removeItemAtURL:r.file error:nil];
+                [NSFileManager.defaultManager removeItemAtURL:[r.file URLByAppendingPathExtension:@"json"] error:nil];
+                [list removeObject:r]; removed++;
+            }
+        }
+        unsigned long long total = 0;
+        for (PVRecording *r in list) total += PVFileBytes(r.file);
+        while (total > cap && list.count > 1) {                       // keep at least the newest
+            PVRecording *old = list.lastObject;
+            total -= MIN(total, PVFileBytes(old.file));
+            [NSFileManager.defaultManager removeItemAtURL:old.file error:nil];
+            [NSFileManager.defaultManager removeItemAtURL:[old.file URLByAppendingPathExtension:@"json"] error:nil];
+            [list removeLastObject]; removed++;
+        }
+        if (!removed) return;
+        PVLog(@"record: tidied %lu", (unsigned long)removed);
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:PVRecorderDidChange object:self]; });
 }
 
 - (void)deleteRecording:(PVRecording *)r {

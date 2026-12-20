@@ -11,6 +11,8 @@
 
 extern NSString *const PVRecKeyEnabled;   // auto-record calls (default NO)
 extern NSString *const PVRecKeyOutgoing;  // include calls you start (default YES)
+extern NSString *const PVRecKeyDays;      // delete recordings older than N days (default 30, 0 = never)
+extern NSString *const PVRecKeyMaxMB;     // keep at most this many MB, oldest overwritten (default 500)
 extern NSString *const PVRecorderDidChange; // posted on main when state or the list changes
 
 @interface PVRecording : NSObject
@@ -32,4 +34,8 @@ extern NSString *const PVRecorderDidChange; // posted on main when state or the 
 - (NSArray<PVRecording *> *)recordings;
 - (void)deleteRecording:(PVRecording *)r;
 + (NSURL *)folder;
+/// Applies the age and size limits; safe to call any time.
+- (void)tidyRecordings;
+/// Bytes the saved recordings take up.
+- (unsigned long long)usedBytes;
 @end
