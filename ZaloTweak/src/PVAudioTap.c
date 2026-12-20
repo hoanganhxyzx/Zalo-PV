@@ -36,6 +36,7 @@ static _Atomic bool gActive = false;
 static _Atomic bool gSeenUnit = false;
 
 static void ringPush(PVRing *r, const int16_t *src, uint32_t n) {
+    if (!r->data) return;
     uint64_t head = atomic_load_explicit(&r->head, memory_order_relaxed);
     uint64_t tail = atomic_load_explicit(&r->tail, memory_order_acquire);
     uint64_t room = PV_RING_SIZE - (head - tail);
@@ -46,6 +47,7 @@ static void ringPush(PVRing *r, const int16_t *src, uint32_t n) {
 
 size_t PVAudioTapRead(PVStream s, int16_t *dst, size_t max) {
     PVRing *r = &gRing[s];
+    if (!r->data) return 0;
     uint64_t tail = atomic_load_explicit(&r->tail, memory_order_relaxed);
     uint64_t head = atomic_load_explicit(&r->head, memory_order_acquire);
     size_t n = (size_t)(head - tail);
@@ -68,14 +70,17 @@ bool PVAudioTapSeenCallUnit(void) { return atomic_load(&gSeenUnit); }
 #pragma mark - Unit bookkeeping
 
 // WebRTC creates one Voice-Processing unit per call (and recreates it on a
-// route or format change). A handful of slots is plenty.
-#define PV_UNITS 8
+// route or format change). A slot is never moved or reused for another unit
+// while the app runs: the playout callback keeps a pointer to it. A unit that
+// finds no free slot is simply left unrecorded. A slot frees up only when its
+// unit is disposed, after which its callbacks can no longer run.
+#define PV_UNITS 64
 typedef struct {
     _Atomic(AudioUnit) unit;
     AudioStreamBasicDescription micFormat;    // output scope, element 1
     AudioStreamBasicDescription remoteFormat; // input scope, element 0
-    AURenderCallback origRender;
-    void *origRefCon;
+    _Atomic(AURenderCallback) origRender;   // published after origRefCon
+    void *_Atomic origRefCon;
 } PVUnit;
 static PVUnit gUnits[PV_UNITS];
 static _Atomic int gUnitLock = 0; // only taken on non-real-time setup paths
@@ -91,13 +96,8 @@ static PVUnit *unitFor(AudioUnit u, bool create) {
         slot = &gUnits[i];
         memset(&slot->micFormat, 0, sizeof slot->micFormat);
         memset(&slot->remoteFormat, 0, sizeof slot->remoteFormat);
-        slot->origRender = NULL; slot->origRefCon = NULL;
-        atomic_store(&slot->unit, u);
-    }
-    if (!slot) { // recycle the oldest slot
-        memmove(&gUnits[0], &gUnits[1], sizeof(PVUnit) * (PV_UNITS - 1));
-        slot = &gUnits[PV_UNITS - 1];
-        memset(slot, 0, sizeof *slot);
+        atomic_store(&slot->origRefCon, NULL);
+        atomic_store(&slot->origRender, NULL);
         atomic_store(&slot->unit, u);
     }
     atomic_store(&gUnitLock, 0);
@@ -135,6 +135,9 @@ static void capture(PVStream s, const AudioStreamBasicDescription *fmt, const Au
     bool isFloat = (fmt->mFormatFlags & kAudioFormatFlagIsFloat) != 0 ||
                    (fmt->mBitsPerChannel == 0 && b->mDataByteSize == frames * 4 * (b->mNumberChannels ?: 1));
     UInt32 ch = b->mNumberChannels ? b->mNumberChannels : 1;
+    // Never read past the bytes the buffer really holds.
+    UInt32 fit = b->mDataByteSize / ((isFloat ? 4u : 2u) * ch);
+    if (frames > fit) frames = fit;
     UInt32 done = 0;
     while (done < frames) {
         UInt32 n = frames - done; if (n > 2048) n = 2048;
@@ -164,6 +167,9 @@ static void addNotice(const AudioStreamBasicDescription *fmt, AudioBufferList *i
     AudioBuffer *b = &io->mBuffers[0];
     bool isFloat = (fmt->mFormatFlags & kAudioFormatFlagIsFloat) != 0;
     UInt32 ch = b->mNumberChannels ? b->mNumberChannels : 1;
+    // Never write past the bytes WebRTC's buffer really holds.
+    UInt32 fit = b->mDataByteSize / ((isFloat ? 4u : 2u) * ch);
+    if (frames > fit) frames = fit;
     for (UInt32 i = 0; i < frames && left; i++, left--) {
         uint32_t pos = total - left;
         double t = pos / rate;
@@ -188,6 +194,17 @@ static OSStatus (*origAudioUnitRender)(AudioUnit, AudioUnitRenderActionFlags *, 
                                        UInt32, UInt32, AudioBufferList *);
 static OSStatus (*origAudioUnitSetProperty)(AudioUnit, AudioUnitPropertyID, AudioUnitScope,
                                             AudioUnitElement, const void *, UInt32);
+static OSStatus (*origAudioComponentInstanceDispose)(AudioComponentInstance);
+
+static OSStatus pvAudioComponentInstanceDispose(AudioComponentInstance unit) {
+    OSStatus st = origAudioComponentInstanceDispose(unit);
+    PVUnit *u = unit ? unitFor(unit, false) : NULL;
+    if (u) {
+        atomic_store(&u->origRender, NULL);
+        atomic_store(&u->unit, NULL);
+    }
+    return st;
+}
 
 // Microphone: WebRTC pulls the captured frames with AudioUnitRender on bus 1.
 static OSStatus pvAudioUnitRender(AudioUnit unit, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *ts,
@@ -206,7 +223,8 @@ static OSStatus pvAudioUnitRender(AudioUnit unit, AudioUnitRenderActionFlags *fl
 static OSStatus pvRenderTrampoline(void *refCon, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *ts,
                                    UInt32 bus, UInt32 frames, AudioBufferList *io) {
     PVUnit *u = (PVUnit *)refCon;
-    OSStatus st = u->origRender ? u->origRender(u->origRefCon, flags, ts, bus, frames, io) : noErr;
+    AURenderCallback render = atomic_load_explicit(&u->origRender, memory_order_acquire);
+    OSStatus st = render ? render(atomic_load_explicit(&u->origRefCon, memory_order_relaxed), flags, ts, bus, frames, io) : noErr;
     if (st == noErr && atomic_load_explicit(&gActive, memory_order_relaxed))
         capture(PVStreamRemote, &u->remoteFormat, io, frames);
     return st;
@@ -217,6 +235,7 @@ static OSStatus pvAudioUnitSetProperty(AudioUnit unit, AudioUnitPropertyID prop,
     if (!unit || !data || !isVoiceProcessing(unit)) return origAudioUnitSetProperty(unit, prop, scope, elem, data, size);
     atomic_store(&gSeenUnit, true);
     PVUnit *u = unitFor(unit, true);
+    if (!u) return origAudioUnitSetProperty(unit, prop, scope, elem, data, size);
     if (prop == kAudioUnitProperty_StreamFormat && size >= sizeof(AudioStreamBasicDescription)) {
         const AudioStreamBasicDescription *f = data;
         if (scope == kAudioUnitScope_Output && elem == 1) u->micFormat = *f;
@@ -226,8 +245,8 @@ static OSStatus pvAudioUnitSetProperty(AudioUnit unit, AudioUnitPropertyID prop,
         size >= sizeof(AURenderCallbackStruct)) {
         const AURenderCallbackStruct *cb = data;
         if (cb->inputProc && cb->inputProc != pvRenderTrampoline) {
-            u->origRender = cb->inputProc;
-            u->origRefCon = cb->inputProcRefCon;
+            atomic_store_explicit(&u->origRefCon, cb->inputProcRefCon, memory_order_relaxed);
+            atomic_store_explicit(&u->origRender, cb->inputProc, memory_order_release);
             AURenderCallbackStruct mine = { pvRenderTrampoline, u };
             return origAudioUnitSetProperty(unit, prop, scope, elem, &mine, sizeof mine);
         }
@@ -242,8 +261,9 @@ void PVAudioTapInstall(void) {
     PVRebinding binds[] = {
         { "AudioUnitRender", (void *)pvAudioUnitRender, (void **)&origAudioUnitRender },
         { "AudioUnitSetProperty", (void *)pvAudioUnitSetProperty, (void **)&origAudioUnitSetProperty },
+        { "AudioComponentInstanceDispose", (void *)pvAudioComponentInstanceDispose, (void **)&origAudioComponentInstanceDispose },
     };
-    PVRebindSymbols(binds, 2);
+    PVRebindSymbols(binds, 3);
 }
 
 void PVAudioTapBegin(void) {

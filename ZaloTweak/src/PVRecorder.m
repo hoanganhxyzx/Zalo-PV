@@ -136,7 +136,7 @@ static double PVSeconds(uint64_t machDelta) {
     NSThread *_writer;
     NSURL *_work;
     PVStreamWriter *_mic, *_remote;
-    dispatch_semaphore_t _stopped;
+    dispatch_group_t _writing;   // left only when the writer thread has closed its files
 }
 
 + (instancetype)shared {
@@ -186,6 +186,17 @@ static double PVSeconds(uint64_t machDelta) {
     if (!call.hasConnected || _call) return;
     if (![d boolForKey:PVRecKeyEnabled]) return;
     if (call.isOutgoing && ![d boolForKey:PVRecKeyOutgoing]) return;
+    // The audio rings have one reader. A call that connects right after the
+    // last one ended starts only once the previous writer has finished.
+    if (_writing && dispatch_group_wait(_writing, DISPATCH_TIME_NOW) != 0) {
+        NSUUID *uuid = call.UUID;
+        dispatch_group_notify(_writing, dispatch_get_main_queue(), ^{
+            if (self->_call) return;
+            for (CXCall *c in self->_observer.calls)
+                if ([c.UUID isEqual:uuid] && c.hasConnected && !c.hasEnded) { [self beginCall:c]; return; }
+        });
+        return;
+    }
     [self beginCall:call];
 }
 
@@ -198,17 +209,18 @@ static double PVSeconds(uint64_t machDelta) {
     [NSFileManager.defaultManager createDirectoryAtURL:_work withIntermediateDirectories:YES attributes:nil error:nil];
     _mic = [[PVStreamWriter alloc] initWithStream:PVStreamMic folder:_work];
     _remote = [[PVStreamWriter alloc] initWithStream:PVStreamRemote folder:_work];
-    _stopped = dispatch_semaphore_create(0);
+    _writing = dispatch_group_create();
     PVAudioTapBegin();
     PVStreamWriter *mic = _mic, *remote = _remote;
-    dispatch_semaphore_t stopped = _stopped;
+    dispatch_group_t writing = _writing;
+    dispatch_group_enter(writing);
     _writer = [[NSThread alloc] initWithBlock:^{
         while (!NSThread.currentThread.isCancelled) {
             @autoreleasepool { [mic drain]; [remote drain]; }
             [NSThread sleepForTimeInterval:0.1];
         }
         [mic close]; [remote close];
-        dispatch_semaphore_signal(stopped);
+        dispatch_group_leave(writing);
     }];
     _writer.qualityOfService = NSQualityOfServiceUserInitiated;
     [_writer start];
@@ -224,7 +236,7 @@ static double PVSeconds(uint64_t machDelta) {
     BOOL outgoing = _outgoing;
     NSURL *work = _work;
     PVStreamWriter *mic = _mic, *remote = _remote;
-    dispatch_semaphore_t stopped = _stopped;
+    dispatch_group_t writing = _writing;
     PVAudioTapEnd();
     [_writer cancel];
     _call = nil; _writer = nil; _mic = _remote = nil; _recordingSince = nil;
@@ -235,7 +247,12 @@ static double PVSeconds(uint64_t machDelta) {
         [UIApplication.sharedApplication endBackgroundTask:task]; task = UIBackgroundTaskInvalid;
     }];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        dispatch_semaphore_wait(stopped, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
+        // Export only once the writer has closed every part: reading parts the
+        // writer is still appending to gave truncated or empty files.
+        if (dispatch_group_wait(writing, dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC)) != 0) {
+            PVLog(@"writer still busy after 30 s, waiting");
+            dispatch_group_wait(writing, DISPATCH_TIME_FOREVER);
+        }
         PVLog(@"call ended: mic parts %lu (dropped %llu), remote parts %lu (dropped %llu)",
               (unsigned long)mic.parts.count, PVAudioTapDropped(PVStreamMic),
               (unsigned long)remote.parts.count, PVAudioTapDropped(PVStreamRemote));
