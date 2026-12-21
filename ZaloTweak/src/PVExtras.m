@@ -14,6 +14,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <zlib.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -168,8 +169,7 @@ void PVXStart(void) {
 static NSURL *PVXHome(void) { return [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES]; }
 static NSURL *PVXGroup(void) {
     // The compat layer maps Zalo's group to the signer's; this is the real folder.
-    NSURL *g = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:@"group.vn.com.vng.zingalo"];
-    return g;
+    return [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:@"group.vn.com.vng.zingalo"];
 }
 
 /// Caches, logs and other things Zalo rebuilds by itself stay out of the backup.
@@ -183,68 +183,230 @@ static BOOL PVXSkip(NSString *rel) {
     return [l hasSuffix:@".lock"] || [l containsString:@"/caches/"] || [l containsString:@"/cache/"];
 }
 
-/// Mirrors a folder into `dst` with hard links (no copying: instant, no extra space).
-static NSUInteger PVXLinkTree(NSURL *src, NSURL *dst, NSString *prefix, unsigned long long *bytes) {
+/// Every file to back up: absolute path → path inside the archive.
+static NSArray<NSArray *> *PVXCollect(unsigned long long *total) {
+    NSMutableArray *out = [NSMutableArray array];
     NSFileManager *fm = NSFileManager.defaultManager;
-    NSUInteger n = 0;
-    NSDirectoryEnumerator *en = [fm enumeratorAtURL:src includingPropertiesForKeys:@[ NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey, NSURLFileSizeKey ]
-                                            options:0 errorHandler:^BOOL(NSURL *u, NSError *e) { return YES; }];
-    for (NSURL *u in en) {
-        NSString *rel = [u.path substringFromIndex:MIN(src.path.length + 1, u.path.length)];
-        NSString *full = [prefix stringByAppendingPathComponent:rel];
-        if (PVXSkip(full)) { NSNumber *dir = nil; [u getResourceValue:&dir forKey:NSURLIsDirectoryKey error:nil]; if (dir.boolValue) [en skipDescendants]; continue; }
-        NSNumber *dir = nil, *isLink = nil, *size = nil;
-        [u getResourceValue:&dir forKey:NSURLIsDirectoryKey error:nil];
-        [u getResourceValue:&isLink forKey:NSURLIsSymbolicLinkKey error:nil];
-        if (isLink.boolValue) continue;
-        NSURL *t = [dst URLByAppendingPathComponent:rel];
-        if (dir.boolValue) { [fm createDirectoryAtURL:t withIntermediateDirectories:YES attributes:nil error:nil]; continue; }
-        [fm createDirectoryAtURL:t.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-        if (link(u.path.fileSystemRepresentation, t.path.fileSystemRepresentation) != 0 &&
-            ![fm copyItemAtURL:u toURL:t error:nil]) continue;
-        [u getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
-        if (bytes) *bytes += size.unsignedLongLongValue;
-        n++;
+    NSMutableArray *roots = [NSMutableArray arrayWithObjects:
+        @[ [PVXHome() URLByAppendingPathComponent:@"Documents"], @"Documents" ],
+        @[ [PVXHome() URLByAppendingPathComponent:@"Library"], @"Library" ], nil];
+    if (PVXGroup()) [roots addObject:@[ PVXGroup(), @"AppGroup" ]];
+    for (NSArray *r in roots) {
+        NSURL *src = r[0]; NSString *prefix = r[1];
+        NSDirectoryEnumerator *en = [fm enumeratorAtURL:src includingPropertiesForKeys:@[ NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey, NSURLFileSizeKey ]
+                                                options:0 errorHandler:^BOOL(NSURL *u, NSError *e) { return YES; }];
+        for (NSURL *u in en) {
+            NSString *rel = [u.path substringFromIndex:MIN(src.path.length + 1, u.path.length)];
+            NSString *inZip = [prefix stringByAppendingPathComponent:rel];
+            NSNumber *dir = nil, *isLink = nil, *size = nil;
+            [u getResourceValue:&dir forKey:NSURLIsDirectoryKey error:nil];
+            if (PVXSkip(inZip)) { if (dir.boolValue) [en skipDescendants]; continue; }
+            [u getResourceValue:&isLink forKey:NSURLIsSymbolicLinkKey error:nil];
+            if (dir.boolValue || isLink.boolValue) continue;
+            [u getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+            [out addObject:@[ u.path, inZip, size ?: @0 ]];
+            if (total) *total += size.unsignedLongLongValue;
+        }
     }
-    return n;
+    return out;
 }
 
-/// Builds the .zip in Documents/PVBackup. Runs off the main thread.
-static NSURL *PVXMakeBackup(NSString **problem, unsigned long long *bytesOut) {
+/// Already-compressed media is stored as is (fast); everything else is deflated.
+static BOOL PVXStoreOnly(NSString *path) {
+    static NSSet *ext;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ ext = [NSSet setWithArray:@[ @"jpg", @"jpeg", @"png", @"heic", @"webp", @"gif", @"mp4", @"mov", @"m4a",
+                                                         @"aac", @"opus", @"amr", @"mp3", @"zip", @"rar", @"7z", @"gz", @"pdf", @"ts" ]]; });
+    return [ext containsObject:path.pathExtension.lowercaseString];
+}
+
+static void W16(uint8_t *p, uint16_t v) { p[0] = v; p[1] = v >> 8; }
+static void W32(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
+static void W64(uint8_t *p, uint64_t v) { W32(p, (uint32_t)v); W32(p + 4, (uint32_t)(v >> 32)); }
+
+/// Writes the backup .zip (zip64) to Documents/PVBackup, reporting progress
+/// (bytes read so far, total). `stop` returning YES ends it early. Off the main thread.
+static NSURL *PVXMakeBackup(NSString **problem, unsigned long long *bytesOut,
+                            void (^progress)(unsigned long long done, unsigned long long total), BOOL (^stop)(void)) {
     NSFileManager *fm = NSFileManager.defaultManager;
+    unsigned long long total = 0;
+    NSArray *files = PVXCollect(&total);
+    if (!files.count) { if (problem) *problem = @"Không tìm thấy dữ liệu để sao lưu"; return nil; }
     NSDateFormatter *df = [NSDateFormatter new]; df.dateFormat = @"yyyyMMdd-HHmm";
     NSString *name = [@"ZaloBackup-" stringByAppendingString:[df stringFromDate:NSDate.date]];
-    NSURL *work = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"pvbackup" isDirectory:YES];
-    [fm removeItemAtURL:work error:nil];
-    NSURL *root = [work URLByAppendingPathComponent:name isDirectory:YES];
-    [fm createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:nil];
-    unsigned long long bytes = 0;
-    NSUInteger files = 0;
-    files += PVXLinkTree([PVXHome() URLByAppendingPathComponent:@"Documents"], [root URLByAppendingPathComponent:@"Documents"], @"Documents", &bytes);
-    files += PVXLinkTree([PVXHome() URLByAppendingPathComponent:@"Library"], [root URLByAppendingPathComponent:@"Library"], @"Library", &bytes);
-    NSURL *group = PVXGroup();
-    if (group) files += PVXLinkTree(group, [root URLByAppendingPathComponent:@"AppGroup"], @"AppGroup", &bytes);
-    if (!files) { if (problem) *problem = @"Không tìm thấy dữ liệu để sao lưu"; return nil; }
-    NSDictionary *info = @{ @"made": @((long long)NSDate.date.timeIntervalSince1970), @"files": @(files), @"bytes": @(bytes),
-                            @"zalo": [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"" };
-    [[NSJSONSerialization dataWithJSONObject:info options:0 error:nil] writeToURL:[root URLByAppendingPathComponent:@"zalo-backup.json"] atomically:YES];
-
     NSURL *outDir = [[PVXHome() URLByAppendingPathComponent:@"Documents"] URLByAppendingPathComponent:@"PVBackup" isDirectory:YES];
     [fm removeItemAtURL:outDir error:nil];
     [fm createDirectoryAtURL:outDir withIntermediateDirectories:YES attributes:nil error:nil];
     NSURL *zip = [outDir URLByAppendingPathComponent:[name stringByAppendingPathExtension:@"zip"]];
-    __block BOOL ok = NO;
-    NSError *err = nil;
-    // Asking to read a folder "for uploading" hands back the folder as one .zip.
-    [[[NSFileCoordinator alloc] initWithFilePresenter:nil] coordinateReadingItemAtURL:root options:NSFileCoordinatorReadingForUploading error:&err byAccessor:^(NSURL *zipped) {
-        ok = [fm moveItemAtURL:zipped toURL:zip error:nil] || [fm copyItemAtURL:zipped toURL:zip error:nil];
-    }];
-    [fm removeItemAtURL:work error:nil];
-    if (!ok) { if (problem) *problem = @"Không nén được dữ liệu (máy có thể đã hết dung lượng)"; return nil; }
+    FILE *o = fopen(zip.path.fileSystemRepresentation, "wb");
+    if (!o) { if (problem) *problem = @"Không tạo được tệp sao lưu"; return nil; }
+
+    NSMutableData *central = [NSMutableData data];
+    uint64_t count = 0;
+    unsigned long long done = 0;
+    uint8_t *in = malloc(256 * 1024), *zbuf = malloc(256 * 1024);
+    BOOL failed = NO, cancelled = NO;
+    NSData *manifest = [NSJSONSerialization dataWithJSONObject:@{ @"made": @((long long)NSDate.date.timeIntervalSince1970), @"files": @(files.count),
+        @"bytes": @(total), @"zalo": [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"" } options:0 error:nil];
+    NSURL *manifestURL = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"zalo-backup.json"];
+    [manifest writeToURL:manifestURL atomically:YES];
+    NSMutableArray *all = [files mutableCopy];
+    [all addObject:@[ manifestURL.path, @"zalo-backup.json", @(manifest.length) ]];
+
+    for (NSArray *f in all) {
+        if (stop && stop()) { cancelled = YES; break; }
+        @autoreleasepool {
+            NSString *src = f[0];
+            NSData *nameData = [[name stringByAppendingPathComponent:f[1]] dataUsingEncoding:NSUTF8StringEncoding];
+            FILE *i = fopen(src.fileSystemRepresentation, "rb");
+            if (!i) continue;                                   // gone or locked: skip that one file
+            BOOL store = PVXStoreOnly(src);
+            uint64_t offset = (uint64_t)ftello(o);
+            uint8_t lh[30] = {0}, x[20] = {0};
+            W32(lh, 0x04034b50); W16(lh + 4, 45); W16(lh + 6, 0x0800); W16(lh + 8, store ? 0 : 8);
+            W16(lh + 10, 0); W16(lh + 12, 0x21);                // a fixed DOS date (1980-01-01): times are not needed to restore
+            W32(lh + 18, 0xFFFFFFFF); W32(lh + 22, 0xFFFFFFFF);
+            W16(lh + 26, (uint16_t)nameData.length); W16(lh + 28, 20);
+            W16(x, 0x0001); W16(x + 2, 16);
+            if (fwrite(lh, 1, 30, o) != 30 || fwrite(nameData.bytes, 1, nameData.length, o) != nameData.length || fwrite(x, 1, 20, o) != 20) { failed = YES; fclose(i); break; }
+            uLong crc = crc32(0, Z_NULL, 0);
+            uint64_t usize = 0, csize = 0;
+            z_stream z = {0};
+            if (!store && deflateInit2(&z, 6, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK) { failed = YES; fclose(i); break; }
+            for (;;) {
+                size_t k = fread(in, 1, 256 * 1024, i);
+                int flush = (k < 256 * 1024) ? Z_FINISH : Z_NO_FLUSH;
+                crc = crc32(crc, in, (uInt)k);
+                usize += k; done += k;
+                if (store) {
+                    if (k && fwrite(in, 1, k, o) != k) { failed = YES; break; }
+                    csize += k;
+                } else {
+                    z.next_in = in; z.avail_in = (uInt)k;
+                    do {
+                        z.next_out = zbuf; z.avail_out = 256 * 1024;
+                        if (deflate(&z, flush) == Z_STREAM_ERROR) { failed = YES; break; }
+                        size_t got = 256 * 1024 - z.avail_out;
+                        if (got && fwrite(zbuf, 1, got, o) != got) { failed = YES; break; }
+                        csize += got;
+                    } while (!failed && z.avail_out == 0);
+                }
+                if (progress) progress(MIN(done, total), total);
+                if (failed || flush == Z_FINISH) break;
+                if (stop && stop()) { cancelled = YES; break; }
+            }
+            if (!store) deflateEnd(&z);
+            fclose(i);
+            if (failed || cancelled) break;
+            uint64_t end = (uint64_t)ftello(o);
+            uint8_t c4[4]; W32(c4, (uint32_t)crc);
+            uint8_t sz[16]; W64(sz, usize); W64(sz + 8, csize);
+            fseeko(o, (off_t)(offset + 14), SEEK_SET); fwrite(c4, 1, 4, o);
+            fseeko(o, (off_t)(offset + 30 + nameData.length + 4), SEEK_SET); fwrite(sz, 1, 16, o);
+            fseeko(o, (off_t)end, SEEK_SET);
+            uint8_t ch[46] = {0}, cx[28] = {0};
+            W32(ch, 0x02014b50); W16(ch + 4, 0x031E); W16(ch + 6, 45); W16(ch + 8, 0x0800); W16(ch + 10, store ? 0 : 8);
+            W16(ch + 12, 0); W16(ch + 14, 0x21); W32(ch + 16, (uint32_t)crc);
+            W32(ch + 20, 0xFFFFFFFF); W32(ch + 24, 0xFFFFFFFF);
+            W16(ch + 28, (uint16_t)nameData.length); W16(ch + 30, 28);
+            W32(ch + 38, 0100644u << 16);
+            W32(ch + 42, 0xFFFFFFFF);
+            W16(cx, 0x0001); W16(cx + 2, 24); W64(cx + 4, usize); W64(cx + 12, csize); W64(cx + 20, offset);
+            [central appendBytes:ch length:46]; [central appendData:nameData]; [central appendBytes:cx length:28];
+            count++;
+        }
+    }
+    free(in); free(zbuf);
+    [fm removeItemAtURL:manifestURL error:nil];
+    if (!failed && !cancelled) {
+        uint64_t cdOff = (uint64_t)ftello(o);
+        failed = fwrite(central.bytes, 1, central.length, o) != central.length;
+        uint64_t z64 = (uint64_t)ftello(o);
+        uint8_t e64[56] = {0}, loc[20] = {0}, eocd[22] = {0};
+        W32(e64, 0x06064b50); W64(e64 + 4, 44); W16(e64 + 12, 45); W16(e64 + 14, 45);
+        W64(e64 + 24, count); W64(e64 + 32, count); W64(e64 + 40, central.length); W64(e64 + 48, cdOff);
+        W32(loc, 0x07064b50); W64(loc + 8, z64); W32(loc + 16, 1);
+        W32(eocd, 0x06054b50); W16(eocd + 8, 0xFFFF); W16(eocd + 10, 0xFFFF); W32(eocd + 12, 0xFFFFFFFF); W32(eocd + 16, 0xFFFFFFFF);
+        failed = failed || fwrite(e64, 1, 56, o) != 56 || fwrite(loc, 1, 20, o) != 20 || fwrite(eocd, 1, 22, o) != 22;
+    }
+    failed = (fclose(o) != 0) || failed;
+    if (failed || cancelled || !count) {
+        [fm removeItemAtURL:outDir error:nil];
+        if (problem) *problem = cancelled ? @"Đã dừng sao lưu" : @"Không ghi được tệp sao lưu (máy có thể đã hết dung lượng)";
+        return nil;
+    }
     NSNumber *size = nil; [zip getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
     if (bytesOut) *bytesOut = size.unsignedLongLongValue;
     PVLog(@"backup: made");
     return zip;
+}
+
+#pragma mark - Running on after the user leaves (iOS 26 continued processing)
+
+/// A job the user started keeps running after they leave Zalo, with iOS's own
+/// progress panel, through BGContinuedProcessingTask (iOS 26+). Older iOS, or a
+/// refused request: the short background time a normal app gets.
+@interface PVXLongJob : NSObject
+@property (nonatomic, copy) void (^work)(void (^progress)(double fraction, NSString *subtitle), BOOL (^stop)(void), void (^finish)(BOOL ok));
+@property (nonatomic, copy) NSString *title;
+@property (atomic) BOOL expired;
+@end
+@implementation PVXLongJob
+@end
+
+static NSMutableDictionary<NSString *, PVXLongJob *> *gJobs;
+static NSString *PVXTaskPrefix(void) { return [NSBundle.mainBundle.bundleIdentifier stringByAppendingString:@".pvbackup."]; }
+
+static void PVXRunJob(PVXLongJob *job, id task) {
+    NSProgress *prog = task ? [task valueForKey:@"progress"] : nil;
+    prog.totalUnitCount = 1000;
+    UIBackgroundTaskIdentifier bg = task ? UIBackgroundTaskInvalid : [UIApplication.sharedApplication beginBackgroundTaskWithExpirationHandler:^{ job.expired = YES; }];
+    if (task) [task setValue:[^{ job.expired = YES; } copy] forKey:@"expirationHandler"];
+    __block NSTimeInterval last = 0;
+    job.work(^(double fraction, NSString *subtitle) {
+        prog.completedUnitCount = (int64_t)(MIN(MAX(fraction, 0), 1) * 1000);
+        NSTimeInterval now = NSDate.timeIntervalSinceReferenceDate;
+        if (task && subtitle && now - last > 1) {
+            last = now;
+            SEL upd = NSSelectorFromString(@"updateTitle:subtitle:");
+            if ([task respondsToSelector:upd]) ((void (*)(id, SEL, id, id))objc_msgSend)(task, upd, job.title, subtitle);
+        }
+    }, ^BOOL { return job.expired; }, ^(BOOL ok) {
+        SEL fin = NSSelectorFromString(@"setTaskCompletedWithSuccess:");
+        if (task && [task respondsToSelector:fin]) ((void (*)(id, SEL, BOOL))objc_msgSend)(task, fin, ok);
+        if (bg != UIBackgroundTaskInvalid) dispatch_async(dispatch_get_main_queue(), ^{ [UIApplication.sharedApplication endBackgroundTask:bg]; });
+    });
+}
+
+static void PVXStartLongJob(NSString *title, PVXLongJob *job) {
+    job.title = title;
+    Class req = NSClassFromString(@"BGContinuedProcessingTaskRequest"), sched = NSClassFromString(@"BGTaskScheduler");
+    if (req && sched) {
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            gJobs = [NSMutableDictionary dictionary];
+            id s = [sched valueForKey:@"sharedScheduler"];
+            SEL reg = NSSelectorFromString(@"registerForTaskWithIdentifier:usingQueue:launchHandler:");
+            void (^handler)(id) = ^(id task) {
+                NSString *ident = [task valueForKey:@"identifier"];
+                PVXLongJob *j; @synchronized (gJobs) { j = gJobs[ident]; [gJobs removeObjectForKey:ident]; }
+                if (!j) { ((void (*)(id, SEL, BOOL))objc_msgSend)(task, NSSelectorFromString(@"setTaskCompletedWithSuccess:"), NO); return; }
+                PVXRunJob(j, task);
+            };
+            @try { ((BOOL (*)(id, SEL, id, id, id))objc_msgSend)(s, reg, [PVXTaskPrefix() stringByAppendingString:@"*"], nil, handler); }
+            @catch (NSException *e) { PVLog(@"backup: continued task unavailable"); }
+        });
+        NSString *ident = [PVXTaskPrefix() stringByAppendingString:NSUUID.UUID.UUIDString];
+        @synchronized (gJobs) { gJobs[ident] = job; }
+        id r = ((id (*)(id, SEL, id, id, id))objc_msgSend)([req alloc], NSSelectorFromString(@"initWithIdentifier:title:subtitle:"), ident, title, @"Đang bắt đầu…");
+        NSError *err = nil;
+        BOOL ok = NO;
+        @try { ok = r && ((BOOL (*)(id, SEL, id, NSError **))objc_msgSend)([sched valueForKey:@"sharedScheduler"], NSSelectorFromString(@"submitTaskRequest:error:"), r, &err); }
+        @catch (NSException *e) { ok = NO; }
+        if (ok) { PVLog(@"backup: continued task"); return; }
+        @synchronized (gJobs) { [gJobs removeObjectForKey:ident]; }
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ PVXRunJob(job, nil); });
 }
 
 #pragma mark - Backup: reading the .zip back
@@ -270,7 +432,8 @@ static NSString *PVXCleanPath(NSString *raw) {
 }
 
 /// Unpacks a .zip (stored or deflate, zip64 aware) into `dst`. Off the main thread.
-static BOOL PVXUnzip(NSURL *zipURL, NSURL *dst, NSUInteger *countOut, NSString **problem) {
+static BOOL PVXUnzip(NSURL *zipURL, NSURL *dst, NSUInteger *countOut, NSString **problem,
+                     void (^progress)(unsigned long long done, unsigned long long total), BOOL (^stop)(void)) {
     FILE *f = fopen(zipURL.path.fileSystemRepresentation, "rb");
     if (!f) { if (problem) *problem = @"Không mở được tệp"; return NO; }
     BOOL ok = NO;
@@ -298,6 +461,7 @@ static BOOL PVXUnzip(NSURL *zipURL, NSURL *dst, NSUInteger *countOut, NSString *
         fseeko(f, (off_t)cdOff, SEEK_SET);
         if (fread(cd, 1, (size_t)cdSize, f) != cdSize) @throw [NSException exceptionWithName:@"zip" reason:@"read" userInfo:nil];
         size_t p = 0; NSUInteger written = 0;
+        unsigned long long totalIn = (unsigned long long)cdOff, doneIn = 0;
         uint8_t *in = malloc(256 * 1024), *outb = malloc(256 * 1024);
         for (uint64_t n = 0; n < entries && p + 46 <= cdSize; n++) {
             const uint8_t *h = cd + p;
@@ -358,6 +522,9 @@ static BOOL PVXUnzip(NSURL *zipURL, NSURL *dst, NSUInteger *countOut, NSString *
                 inflateEnd(&z);
             }
             fclose(o);
+            doneIn += csize;
+            if (progress) progress(MIN(doneIn, totalIn), totalIn);
+            if (stop && stop()) { [fm removeItemAtURL:t error:nil]; @throw [NSException exceptionWithName:@"zip" reason:@"Đã dừng khôi phục" userInfo:nil]; }
             if (!good || produced != usize) { [fm removeItemAtURL:t error:nil]; @throw [NSException exceptionWithName:@"zip" reason:@"Tệp sao lưu bị hỏng hoặc không đủ dung lượng" userInfo:nil]; }
             written++;
         }
@@ -540,7 +707,7 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 1; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"Gói tin nhắn, ảnh, video và cài đặt của Zalo trên máy này thành một tệp .zip, rồi bạn chọn nơi lưu (Tệp, iCloud Drive, Google Drive…). Bộ nhớ đệm không được gói. Cần trống dung lượng bằng cỡ dữ liệu Zalo.";
+    if (s == 0) return @"Gói tin nhắn, ảnh, video và cài đặt của Zalo trên máy này thành một tệp .zip, rồi bạn chọn nơi lưu (Tệp, iCloud Drive, Google Drive…). Bộ nhớ đệm không được gói. Cần trống dung lượng bằng cỡ dữ liệu Zalo. Từ iOS 26, bạn thoát Zalỏ trong lúc chờ cũng được: iPhone hiện thanh tiến độ và sao lưu vẫn chạy tiếp.";
     return @"Chọn tệp .zip đã xuất. Zalỏ giải nén trước, rồi đặt dữ liệu vào chỗ ở lần mở Zalỏ tiếp theo. Dữ liệu hiện có sẽ bị thay bằng bản sao lưu. Nên đăng nhập đúng tài khoản cũ trước khi khôi phục.";
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -559,25 +726,41 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
     return c;
 }
 - (void)setBusy:(BOOL)b status:(NSString *)s { _busy = b; _status = s; [self.tableView reloadData]; }
+/// Progress text, at most a few times a second.
+- (void)showStatus:(NSString *)s {
+    static NSTimeInterval last;
+    NSTimeInterval now = NSDate.timeIntervalSinceReferenceDate;
+    if (!_busy || now - last < 0.3) return;
+    last = now; _status = s; [self.tableView reloadData];
+}
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
     if (_busy) { [PVBookUI toast:@"Đang xử lý, chờ chút"]; return; }
     if (ip.section == 0) {
         [self setBusy:YES status:@"Đang gom tin nhắn, ảnh, video…"];
-        UIBackgroundTaskIdentifier bg = [UIApplication.sharedApplication beginBackgroundTaskWithExpirationHandler:nil];
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        __weak typeof(self) weakSelf = self;
+        PVXLongJob *job = [PVXLongJob new];
+        job.work = ^(void (^progress)(double, NSString *), BOOL (^stop)(void), void (^finish)(BOOL)) {
             NSString *problem = nil; unsigned long long bytes = 0;
-            NSURL *zip = PVXMakeBackup(&problem, &bytes);
+            NSURL *zip = PVXMakeBackup(&problem, &bytes, ^(unsigned long long d, unsigned long long t) {
+                double f = t ? (double)d / t : 0;
+                NSString *sub = [NSString stringWithFormat:@"%.0f%% · %.0f / %.0f MB", f * 100, d / 1048576.0, t / 1048576.0];
+                progress(f, sub);
+                dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf showStatus:[@"Đang sao lưu " stringByAppendingString:sub]]; });
+            }, stop);
+            finish(zip != nil);
             dispatch_async(dispatch_get_main_queue(), ^{
-                [UIApplication.sharedApplication endBackgroundTask:bg];
-                [self setBusy:NO status:nil];
+                PVXBackupCtl *me = weakSelf;
+                if (!me) return;
+                [me setBusy:NO status:nil];
                 if (!zip) { [PVBookUI toast:problem ?: @"Không tạo được bản sao lưu"]; return; }
                 [PVBookUI toast:[NSString stringWithFormat:@"Đã tạo bản sao lưu %.0f MB, chọn nơi lưu", bytes / 1048576.0]];
                 UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[ zip ] asCopy:YES];
-                p.delegate = self;
-                [self presentViewController:p animated:YES completion:nil];
+                p.delegate = me;
+                [me presentViewController:p animated:YES completion:nil];
             });
-        });
+        };
+        PVXStartLongJob(@"Sao lưu Zalo", job);
     } else {
         UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeZIP ] asCopy:YES];
         p.delegate = self;
@@ -606,13 +789,19 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
 }
 - (void)restoreFrom:(NSURL *)u {
     [self setBusy:YES status:@"Đang giải nén bản sao lưu…"];
-    UIBackgroundTaskIdentifier bg = [UIApplication.sharedApplication beginBackgroundTaskWithExpirationHandler:nil];
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    __weak typeof(self) weakSelf = self;
+    PVXLongJob *job = [PVXLongJob new];
+    job.work = ^(void (^progress)(double, NSString *), BOOL (^stop)(void), void (^finish)(BOOL)) {
         BOOL scoped = [u startAccessingSecurityScopedResource];
         NSURL *stage = [[PVXHome() URLByAppendingPathComponent:@"Library"] URLByAppendingPathComponent:@"PVRestore" isDirectory:YES];
         [NSFileManager.defaultManager removeItemAtURL:stage error:nil];
         NSString *problem = nil; NSUInteger n = 0;
-        BOOL ok = PVXUnzip(u, stage, &n, &problem);
+        BOOL ok = PVXUnzip(u, stage, &n, &problem, ^(unsigned long long d, unsigned long long t) {
+            double f = t ? (double)d / t : 0;
+            NSString *sub = [NSString stringWithFormat:@"%.0f%% · %.0f / %.0f MB", f * 100, d / 1048576.0, t / 1048576.0];
+            progress(f, sub);
+            dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf showStatus:[@"Đang giải nén " stringByAppendingString:sub]]; });
+        }, stop);
         if (scoped) [u stopAccessingSecurityScopedResource];
         [NSFileManager.defaultManager removeItemAtURL:u error:nil];   // the picker's copy
         if (ok) {
@@ -622,17 +811,20 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
             [PVXD() synchronize];
             PVLog(@"backup: staged");
         } else [NSFileManager.defaultManager removeItemAtURL:stage error:nil];
+        finish(ok);
         dispatch_async(dispatch_get_main_queue(), ^{
-            [UIApplication.sharedApplication endBackgroundTask:bg];
-            [self setBusy:NO status:nil];
+            PVXBackupCtl *me = weakSelf;
+            if (!me) return;
+            [me setBusy:NO status:nil];
             if (!ok) { [PVBookUI toast:problem ?: @"Không khôi phục được"]; return; }
             UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Sẵn sàng khôi phục"
                 message:[NSString stringWithFormat:@"Đã giải nén %lu tệp. Thoát hẳn Zalỏ (vuốt tắt) rồi mở lại: dữ liệu sẽ được đặt vào trước khi Zalo mở.", (unsigned long)n]
                 preferredStyle:UIAlertControllerStyleAlert];
             [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
-            [self presentViewController:a animated:YES completion:nil];
+            [me presentViewController:a animated:YES completion:nil];
         });
-    });
+    };
+    PVXStartLongJob(@"Khôi phục Zalo", job);
 }
 @end
 

@@ -12,6 +12,6 @@ ZaloPV_CFLAGS += -DPV_LOCAL_TS -I$(CURDIR)/../build/iphoneos/include
 ZaloPV_LDFLAGS += -L$(CURDIR)/../build/iphoneos/lib -lavformat -lavcodec -lavutil
 endif
 ZaloPV_LIBRARIES = z
-ZaloPV_FRAMEWORKS = QuartzCore LocalAuthentication UIKit AVFoundation AVKit AudioToolbox CallKit UserNotifications UniformTypeIdentifiers Photos PhotosUI CoreText
+ZaloPV_FRAMEWORKS = QuartzCore LocalAuthentication UIKit AVFoundation AVKit AudioToolbox CallKit UserNotifications UniformTypeIdentifiers Photos PhotosUI CoreText BackgroundTasks
 
 include $(THEOS_MAKE_PATH)/tweak.mk
