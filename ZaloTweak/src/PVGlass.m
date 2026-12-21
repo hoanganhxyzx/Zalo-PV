@@ -13,9 +13,7 @@ BOOL PVGlassBubblesOn(void) { return [NSUserDefaults.standardUserDefaults boolFo
 BOOL PVGlassHeaderOn(void) { return [NSUserDefaults.standardUserDefaults boolForKey:PVGlassHeaderKey]; }
 
 static const NSInteger kPillTag = 0x5A4750;   // "ZGP"
-static char kBubbleGlassKey, kBubbleSavedKey, kBubbleOutKey, kPillsKey, kPillModeKey;
-
-static BOOL PVDark(UIView *v) { return v.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark; }
+static char kBubbleBackKey, kBubbleSavedKey, kPillsKey, kCtrlPillKey;
 
 static void PVGlassSay(void) {
     static dispatch_once_t once;
@@ -25,17 +23,82 @@ static void PVGlassSay(void) {
     });
 }
 
-/// UIGlassEffect on iOS 26 (style 0 regular, 1 clear); a thin material before that.
-static UIVisualEffect *PVGlassEffect(NSInteger style, UIColor *tint) {
-    Class c = NSClassFromString(@"UIGlassEffect");
-    if (!c) return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
-    id e = [c respondsToSelector:@selector(effectWithStyle:)]
-        ? ((id (*)(id, SEL, NSInteger))objc_msgSend)(c, @selector(effectWithStyle:), style)
-        : [c new];
-    if (tint && [e respondsToSelector:@selector(setTintColor:)]) ((void (*)(id, SEL, id))objc_msgSend)(e, @selector(setTintColor:), tint);
-    if ([e respondsToSelector:@selector(setInteractive:)]) ((void (*)(id, SEL, BOOL))objc_msgSend)(e, @selector(setInteractive:), NO);
-    return e;
+static UIColor *PVAccent(void) {
+    NSString *hex = [NSUserDefaults.standardUserDefaults stringForKey:@"pvx.accent"];
+    unsigned v = 0;
+    if (hex.length == 6 && [[NSScanner scannerWithString:hex] scanHexInt:&v])
+        return [UIColor colorWithRed:((v >> 16) & 0xFF) / 255.0 green:((v >> 8) & 0xFF) / 255.0 blue:(v & 0xFF) / 255.0 alpha:1];
+    return [UIColor colorWithRed:0.0 green:0.41 blue:1.0 alpha:1];
 }
+
+#pragma mark - The glass look
+
+/// A drawn glass surface: see-through fill, a light rim and a soft highlight on
+/// top. Real UIGlassEffect has nothing to bend over Zalo's flat black or grey and
+/// turns invisible or black, and it replays its appear animation every time a
+/// chat cell is reused — so lists and headers use this, which always shows.
+typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGlassPill };
+
+@interface PVGlassLook : UIView
+@property (nonatomic) PVGlassKind kind;
+- (instancetype)initWithKind:(PVGlassKind)kind;
+@end
+
+@implementation PVGlassLook {
+    CAGradientLayer *_shine;
+    NSInteger _styled;   // kind*2+dark+1 last drawn, 0 = never
+}
+- (instancetype)initWithKind:(PVGlassKind)kind {
+    if ((self = [super initWithFrame:CGRectZero])) {
+        _kind = kind;
+        self.userInteractionEnabled = NO;
+        self.layer.cornerCurve = kCACornerCurveContinuous;
+        self.layer.masksToBounds = YES;
+        _shine = [CAGradientLayer layer];
+        _shine.startPoint = CGPointMake(0.5, 0);
+        _shine.endPoint = CGPointMake(0.5, 1);
+        _shine.locations = @[ @0, @0.55 ];
+        [self.layer addSublayer:_shine];
+    }
+    return self;
+}
+- (void)setKind:(PVGlassKind)kind { if (_kind != kind) { _kind = kind; _styled = 0; [self setNeedsLayout]; } }
+- (void)traitCollectionDidChange:(UITraitCollection *)prev { [super traitCollectionDidChange:prev]; _styled = 0; [self setNeedsLayout]; }
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    NSInteger want = _kind * 2 + (dark ? 1 : 0) + 1;
+    if (_styled != want) {
+        _styled = want;
+        UIColor *fill, *rim; CGFloat shine;
+        switch (_kind) {
+            case PVGlassOutgoing:
+                fill = [PVAccent() colorWithAlphaComponent:dark ? 0.42 : 0.20];
+                rim = [UIColor colorWithWhite:1 alpha:dark ? 0.22 : 0.55];
+                shine = dark ? 0.16 : 0.35;
+                break;
+            case PVGlassIncoming:
+                fill = dark ? [UIColor colorWithWhite:1 alpha:0.13] : [UIColor colorWithWhite:1 alpha:0.62];
+                rim = dark ? [UIColor colorWithWhite:1 alpha:0.18] : [UIColor colorWithWhite:0 alpha:0.06];
+                shine = dark ? 0.12 : 0.45;
+                break;
+            default:
+                fill = dark ? [UIColor colorWithWhite:1 alpha:0.10] : [UIColor colorWithWhite:1 alpha:0.24];
+                rim = [UIColor colorWithWhite:1 alpha:dark ? 0.16 : 0.45];
+                shine = dark ? 0.10 : 0.30;
+                break;
+        }
+        self.backgroundColor = fill;
+        self.layer.borderColor = rim.CGColor;
+        self.layer.borderWidth = 1.0;
+        _shine.colors = @[ (id)[UIColor colorWithWhite:1 alpha:shine].CGColor, (id)[UIColor colorWithWhite:1 alpha:0].CGColor ];
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _shine.frame = self.bounds;
+    [CATransaction commit];
+}
+@end
 
 #pragma mark - Bubbles
 
@@ -55,7 +118,8 @@ static BOOL PVInMessageCell(UIView *v) {
 }
 
 UIImage *PVGlassBubbleImage(UIButton *bubble, UIImage *image, UIControlState state) {
-    if (!PVGlassBubblesOn() || !PVInMessageCell(bubble)) return image;
+    // Only once the drawn glass sits in this bubble: never leave it bare.
+    if (!PVGlassBubblesOn() || !PVInMessageCell(bubble) || !objc_getAssociatedObject(bubble, &kBubbleBackKey)) return image;
     NSMutableDictionary *saved = objc_getAssociatedObject(bubble, &kBubbleSavedKey);
     if (!saved) {
         saved = [NSMutableDictionary dictionary];
@@ -72,30 +136,14 @@ static void PVInsertAtBack(UIView *host, UIView *v) {
     ins(host, @selector(insertSubview:atIndex:), v, 0);
 }
 
-static UIColor *PVOutgoingTint(BOOL dark) {
-    NSString *hex = [NSUserDefaults.standardUserDefaults stringForKey:@"pvx.accent"];
-    unsigned v = 0;
-    UIColor *c = [UIColor colorWithRed:0.0 green:0.41 blue:1.0 alpha:1];
-    if (hex.length == 6 && [[NSScanner scannerWithString:hex] scanHexInt:&v])
-        c = [UIColor colorWithRed:((v >> 16) & 0xFF) / 255.0 green:((v >> 8) & 0xFF) / 255.0 blue:(v & 0xFF) / 255.0 alpha:1];
-    return [c colorWithAlphaComponent:dark ? 0.55 : 0.24];
-}
-
-/// Light: frosted glass, outgoing a little blue. Dark: clear glass so the bubble
-/// isn't a flat grey slab; outgoing a deeper blue, incoming a faint light edge.
-static UIVisualEffect *PVBubbleEffect(BOOL out, BOOL dark) {
-    if (dark) return PVGlassEffect(1, out ? PVOutgoingTint(YES) : [UIColor colorWithWhite:1 alpha:0.10]);
-    return PVGlassEffect(0, out ? PVOutgoingTint(NO) : nil);
-}
-
 void PVGlassBubbleCell(UIView *cell) {
     if (![cell respondsToSelector:@selector(menuButton)]) return;
     UIButton *b = ((id (*)(id, SEL))objc_msgSend)(cell, @selector(menuButton));
     if (![b isKindOfClass:UIButton.class]) return;
-    UIVisualEffectView *g = objc_getAssociatedObject(b, &kBubbleGlassKey);
+    PVGlassLook *g = objc_getAssociatedObject(b, &kBubbleBackKey);
     BOOL want = PVGlassBubblesOn() && PVMsgCellClass() && [cell isKindOfClass:PVMsgCellClass()];
     if (!want) {
-        if (g) { [g removeFromSuperview]; objc_setAssociatedObject(b, &kBubbleGlassKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        if (g) { [g removeFromSuperview]; objc_setAssociatedObject(b, &kBubbleBackKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
         NSDictionary *saved = [objc_getAssociatedObject(b, &kBubbleSavedKey) copy];
         if (saved.count) {
             objc_setAssociatedObject(b, &kBubbleSavedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -104,33 +152,26 @@ void PVGlassBubbleCell(UIView *cell) {
         return;
     }
     PVGlassSay();
-    // An image set before the cell held the bubble: take it off now (the hook keeps it).
-    UIImage *cur = [b backgroundImageForState:UIControlStateNormal];
-    if (cur) [b setBackgroundImage:cur forState:UIControlStateNormal];
-
     CGSize s = b.bounds.size;
+    // Too small to be a bubble yet: leave Zalo's own drawing alone this pass.
     if (s.width < 8 || s.height < 8) return;
     BOOL out = CGRectGetMidX([b convertRect:b.bounds toView:cell]) > cell.bounds.size.width * 0.5;
-    BOOL dark = PVDark(cell);
-    NSInteger mode = (out ? 1 : 0) | (dark ? 2 : 0);
-    NSNumber *was = objc_getAssociatedObject(b, &kBubbleOutKey);
     if (!g) {
-        g = [[UIVisualEffectView alloc] initWithEffect:PVBubbleEffect(out, dark)];
+        g = [[PVGlassLook alloc] initWithKind:out ? PVGlassOutgoing : PVGlassIncoming];
         g.tag = kPillTag + 1;
-        g.userInteractionEnabled = NO;
-        g.clipsToBounds = YES;
-        g.layer.cornerCurve = kCACornerCurveContinuous;
         g.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        objc_setAssociatedObject(b, &kBubbleGlassKey, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    } else if (was && was.integerValue != mode) {
-        g.effect = PVBubbleEffect(out, dark);
+        objc_setAssociatedObject(b, &kBubbleBackKey, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    g.overrideUserInterfaceStyle = dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
-    objc_setAssociatedObject(b, &kBubbleOutKey, @(mode), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (g.superview != b) PVInsertAtBack(b, g);
-    else if (b.subviews.firstObject != g) [b sendSubviewToBack:g];
-    g.frame = b.bounds;
-    g.layer.cornerRadius = MIN(18.0, s.height / 2);
+    g.kind = out ? PVGlassOutgoing : PVGlassIncoming;
+    [UIView performWithoutAnimation:^{
+        if (g.superview != b) PVInsertAtBack(b, g);
+        else if (b.subviews.firstObject != g) [b sendSubviewToBack:g];
+        g.frame = b.bounds;
+        g.layer.cornerRadius = MIN(18.0, s.height / 2);
+    }];
+    // Only now, with the glass in place, take Zalo's bubble image off (the hook keeps it).
+    UIImage *cur = [b backgroundImageForState:UIControlStateNormal];
+    if (cur) [b setBackgroundImage:cur forState:UIControlStateNormal];
 }
 
 #pragma mark - Header buttons
@@ -149,6 +190,20 @@ static BOOL PVGlassyName(UIView *v) {
     return [v isKindOfClass:UIVisualEffectView.class] || [n containsString:@"Glass"] || [n containsString:@"Platter"];
 }
 
+/// The magnifier next to "Tìm kiếm" is one half of a search bar: a pill round
+/// the icon alone looks broken, so a button with words right beside it is left out.
+static BOOL PVHasWordsBeside(UIView *c) {
+    for (UIView *s in c.superview.subviews) {
+        if (s == c || s.hidden || s.alpha < 0.05) continue;
+        BOOL words = ([s isKindOfClass:UILabel.class] && ((UILabel *)s).text.length) || [s isKindOfClass:UITextField.class];
+        if (!words) continue;
+        CGRect a = c.frame, b = s.frame;
+        if (CGRectGetMaxY(b) < CGRectGetMinY(a) || CGRectGetMinY(b) > CGRectGetMaxY(a)) continue;
+        if (CGRectGetMinX(b) - CGRectGetMaxX(a) < 20 && CGRectGetMaxX(b) - CGRectGetMinX(a) > -20) return YES;
+    }
+    return NO;
+}
+
 static void PVCollect(UIView *v, UIWindow *w, CGFloat top, BOOL inGlass, NSMutableArray<UIControl *> *out, int depth) {
     if (depth > 10 || v.hidden || v.alpha < 0.05 || v.tag == kPillTag) return;
     CGRect r = [v convertRect:v.bounds toView:w];
@@ -162,7 +217,7 @@ static void PVCollect(UIView *v, UIWindow *w, CGFloat top, BOOL inGlass, NSMutab
         if (cw < 20 || ch < 20 || cw > 64 || ch > 56) return;
         if (CGRectGetMinY(r) < top - 8 || CGRectGetMaxY(r) > top + 64) return;
         if (CGRectGetMaxX(r) <= 0 || CGRectGetMinX(r) >= w.bounds.size.width) return;
-        if (PVHasGlassInside(v, 0)) return;
+        if (PVHasGlassInside(v, 0) || PVHasWordsBeside(v)) return;
         [out addObject:(UIControl *)v];
         return;
     }
@@ -175,19 +230,16 @@ static BOOL PVIsContainer(UIViewController *vc) {
            [vc isKindOfClass:UISplitViewController.class];
 }
 
-static void PVDropPills(UIViewController *vc) {
-    NSMutableArray *pills = objc_getAssociatedObject(vc, &kPillsKey);
-    for (UIView *p in pills) [p removeFromSuperview];
-    [pills removeAllObjects];
-}
-
 void PVGlassHeader(UIViewController *vc) {
+    NSMutableSet<PVGlassLook *> *pills = objc_getAssociatedObject(vc, &kPillsKey);
     if (!PVGlassHeaderOn()) {
-        if (objc_getAssociatedObject(vc, &kPillsKey)) PVDropPills(vc);
+        for (UIView *p in pills) [p removeFromSuperview];
+        [pills removeAllObjects];
         return;
     }
     if (!vc.isViewLoaded || PVIsContainer(vc)) return;
     UIWindow *w = vc.view.window;
+    // Off screen or mid-transition: keep what is there rather than tearing it down.
     if (!w || vc.view.bounds.size.width < w.bounds.size.width * 0.9 || vc.view.bounds.size.height < 300) return;
     PVGlassSay();
     CGFloat top = MAX(20.0, w.safeAreaInsets.top);
@@ -211,44 +263,44 @@ void PVGlassHeader(UIViewController *vc) {
         else [groups addObject:[NSMutableArray arrayWithObject:c]];
     }
 
-    NSMutableArray<UIVisualEffectView *> *pills = objc_getAssociatedObject(vc, &kPillsKey);
-    if (!pills) { pills = [NSMutableArray array]; objc_setAssociatedObject(vc, &kPillsKey, pills, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-    NSUInteger used = 0;
+    if (!pills) { pills = [NSMutableSet set]; objc_setAssociatedObject(vc, &kPillsKey, pills, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    NSMutableSet *used = [NSMutableSet set];
     for (NSArray<UIControl *> *g in groups) {
-        UIView *sup = g.firstObject.superview;
-        CGRect u = g.firstObject.frame;
+        UIControl *first = g.firstObject;
+        UIView *sup = first.superview;
+        CGRect u = first.frame;
         for (UIControl *c in g) u = CGRectUnion(u, c.frame);
-        // Another screen (parent or child) already put a pill here.
-        BOOL taken = NO;
-        for (UIView *s in sup.subviews)
-            if (s.tag == kPillTag && ![pills containsObject:(UIVisualEffectView *)s] && CGRectContainsPoint(s.frame, CGPointMake(CGRectGetMidX(u), CGRectGetMidY(u)))) { taken = YES; break; }
-        if (taken) continue;
-        CGFloat h = MAX(36.0, u.size.height + 4);
-        CGFloat wd = g.count == 1 ? MAX(h, u.size.width + 4) : u.size.width + 16;
-        CGRect f = CGRectMake(CGRectGetMidX(u) - wd / 2, CGRectGetMidY(u) - h / 2, wd, h);
-
-        BOOL dark = PVDark(sup);
-        UIVisualEffectView *p = used < pills.count ? pills[used] : nil;
-        if (p && [objc_getAssociatedObject(p, &kPillModeKey) boolValue] != dark) {
-            p.effect = PVGlassEffect(1, [UIColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.08 : 0.10]);
+        // Each pill belongs to the first button of its group, so it never jumps between buttons.
+        PVGlassLook *p = objc_getAssociatedObject(first, &kCtrlPillKey);
+        if (p && ![pills containsObject:p]) {
+            if (p.superview) continue;      // another screen (parent or child) shows this one
+            [pills addObject:p];            // left behind by a screen that is gone: ours now
         }
+        CGFloat h = MIN(40.0, MAX(34.0, u.size.height - 4));
+        CGFloat wd = g.count == 1 ? MAX(h, MIN(u.size.width, 56.0)) : u.size.width + 8;
+        CGRect f = CGRectMake(round(CGRectGetMidX(u) - wd / 2), round(CGRectGetMidY(u) - h / 2), round(wd), round(h));
         if (!p) {
-            p = [[UIVisualEffectView alloc] initWithEffect:PVGlassEffect(1, [UIColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.08 : 0.10])];
+            p = [[PVGlassLook alloc] initWithKind:PVGlassPill];
             p.tag = kPillTag;
-            p.userInteractionEnabled = NO;
-            p.clipsToBounds = YES;
-            p.layer.cornerCurve = kCACornerCurveContinuous;
+            objc_setAssociatedObject(first, &kCtrlPillKey, p, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [pills addObject:p];
         }
-        objc_setAssociatedObject(p, &kPillModeKey, @(dark), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        p.overrideUserInterfaceStyle = dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
-        used++;
-        UIView *first = g.firstObject;
-        for (UIControl *c in g) if ([sup.subviews indexOfObject:c] < [sup.subviews indexOfObject:first]) first = c;
-        if (p.superview != sup || [sup.subviews indexOfObject:p] > [sup.subviews indexOfObject:first])
-            [sup insertSubview:p belowSubview:first];
-        if (!CGRectEqualToRect(p.frame, f)) p.frame = f;
-        p.layer.cornerRadius = h / 2;
+        [used addObject:p];
+        UIView *back = first;
+        for (UIControl *c in g) if ([sup.subviews indexOfObject:c] < [sup.subviews indexOfObject:back]) back = c;
+        [UIView performWithoutAnimation:^{
+            if (p.superview != sup || [sup.subviews indexOfObject:p] > [sup.subviews indexOfObject:back])
+                [sup insertSubview:p belowSubview:back];
+            if (!CGRectEqualToRect(p.frame, f)) p.frame = f;
+            p.layer.cornerRadius = h / 2;
+        }];
     }
-    while (pills.count > used) { [pills.lastObject removeFromSuperview]; [pills removeLastObject]; }
+    // A button gone for good: its pill goes too. One that only failed the check for
+    // a moment keeps its pill, hidden, instead of the pill being rebuilt (the flicker).
+    for (PVGlassLook *p in pills.allObjects) {
+        if ([used containsObject:p]) { p.hidden = NO; continue; }
+        if (p.superview.window) { p.hidden = YES; continue; }
+        [p removeFromSuperview];
+        [pills removeObject:p];
+    }
 }

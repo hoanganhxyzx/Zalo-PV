@@ -589,7 +589,7 @@ void PVXApplyPendingRestore(void) {
     if (s == 0) return @"Người khác không thấy \"Đã xem\" và \"Đang nhập\" của bạn. Muốn ẩn cả trạng thái online, dùng mục \"Hiện trạng thái truy cập\" trong Cài đặt → Quyền riêng tư của chính Zalo.";
     if (s == 2) return @"Thử nghiệm. Đổi xong thoát hẳn Zalỏ rồi mở lại. Nếu có tab mở sai, hãy bật lại tab đó.";
     if (s == 3) return @"Ảnh nền áp cho mọi khung chat, chỉ trên máy bạn. Màu nhấn thay màu xanh của Zalo; đổi xong mở lại Zalỏ.";
-    if (s == 4) return @"Cần iOS 26 để có kính thật; máy cũ hơn sẽ là lớp mờ. Đổi xong mở lại khung chat hoặc màn hình đó. Ý tưởng từ ZaloLiquidGlass của LSNguyen.";
+    if (s == 4) return @"Kiểu kính vẽ riêng: nền trong, viền sáng, luôn rõ cả khi nền đen. Đổi xong mở lại khung chat hoặc màn hình đó. Ý tưởng từ ZaloLiquidGlass của LSNguyen.";
     return nil;
 }
 - (UISwitch *)sw:(NSString *)key sel:(SEL)sel {
