@@ -27,6 +27,7 @@
 #import "PVFont.h"
 #import "PVExtras.h"
 #import "PVGlass.h"
+#import "PVVoice.h"
 #import "PVUtility.h"
 #import "PVMedia.h"
 #import "PVLog.h"
@@ -619,6 +620,15 @@ static char kPVStyleReplacedKey;
 }
 %end
 
+%hook ZAPinBoardViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    UIViewController *board = (UIViewController *)self;
+    @try { PVXGlassPinned(board); } @catch (NSException *e) {}
+    dispatch_async(dispatch_get_main_queue(), ^{ @try { PVXGlassPinned(board); } @catch (NSException *e) {} });
+}
+%end
+
 %hook ZaloTabBarViewController
 // Ẩn tab: the hidden tabs never reach the bar; indices Zalo asks for are kept in range.
 - (void)setViewControllers:(NSArray *)vcs animated:(BOOL)animated { %orig(PVXFilterTabs(vcs), animated); }
@@ -640,6 +650,10 @@ static char kPVStyleReplacedKey;
     long long at = PVXVisibleTabIndex(index);
     if (at < 0 || at >= (long long)[[(UITabBarController *)self tabBar].items count]) return nil;
     return %orig(at);
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    @try { PVXCheckTabs((UITabBarController *)self); } @catch (NSException *e) {}
 }
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
@@ -849,7 +863,22 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 }
 %end
 
+// A voice message made from a chosen file: tell the uploader where the file is.
+%hook ZAUploadModel
+- (id)getDataFilePathForChat:(id)chat {
+    NSString *mine = PVXVoiceFile(chat);
+    if (!mine) return %orig;
+    PVLog(@"voice: upload path used");
+    return mine;
+}
+%end
+
 %hook MenuButton
+// A bubble can get its size after its cell has laid out, which left it without glass.
+- (void)layoutSubviews {
+    %orig;
+    PVGlassBubble((UIButton *)self);
+}
 - (void)setBackgroundImage:(UIImage *)image forState:(UIControlState)state {
     %orig(PVGlassBubbleImage((UIButton *)self, image, state), state);
 }
@@ -884,6 +913,10 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
 
 %hook _ZDSNavigationBarBackgroundView
 - (void)setBackgroundColor:(UIColor *)color { %orig(PVXHeaderColor((UIView *)self, color)); }
+- (void)layoutSubviews {
+    %orig;
+    PVXHeaderLayout((UIView *)self);
+}
 - (void)didMoveToWindow {
     %orig;
     UIView *view = (UIView *)self;
@@ -897,6 +930,7 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
     %orig;
     if (PVIsChatScreen(self)) PVXApplyChatWallpaper(self);
     else PVXApplyAppWallpaper(self);
+    PVGlassChatBar(self);
 }
 - (void)viewDidAppear:(BOOL)animated {
     %orig;

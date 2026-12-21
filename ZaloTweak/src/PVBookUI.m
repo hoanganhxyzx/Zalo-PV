@@ -15,6 +15,7 @@
 #import "PVAutoReply.h"
 #import "PVCallUI.h"
 #import "PVShare.h"
+#import "PVVoice.h"
 #import "PVBizPlus.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -770,6 +771,11 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
         tc.picking = YES; tc.name = name;
         [PVBizTop() presentViewController:[[UINavigationController alloc] initWithRootViewController:tc] animated:YES completion:nil];
     }]];
+    UIViewController *chat = PVChat.current;
+    if ([PVVoice canSendFrom:chat])
+        [s addAction:[UIAlertAction actionWithTitle:@"Gửi video/âm thanh thành tin thoại" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            [PVVoice offerFrom:chat];
+        }]];
     if (thread.length)
         [s addAction:[UIAlertAction actionWithTitle:@"Gửi sản phẩm" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
             [PVBizTop() presentViewController:[[UINavigationController alloc] initWithRootViewController:[PVBizPlus catalogControllerPicking:YES]] animated:YES completion:nil];

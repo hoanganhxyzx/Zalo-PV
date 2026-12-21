@@ -115,34 +115,82 @@ UIColor *PVXAccentFor(UIColor *c) {
 BOOL PVXTabHidden(NSUInteger i) { return i >= 1 && i <= 3 && [PVXD() boolForKey:[NSString stringWithFormat:kHideTab, (unsigned long)i]]; }
 
 // Zalo keeps naming and badging tabs by their original position, so once tabs
-// are removed those writes would land on the neighbour.
+// are removed those writes would land on the neighbour. The answer comes from
+// the bar that was actually built: the switches in Settings only take effect
+// the next time Zalo opens.
 static BOOL gTabsFiltered;
+static NSArray *gAllTabs, *gShownTabs;
 static NSMutableSet<NSString *> *gHiddenTitles;
 long long PVXVisibleTabIndex(long long index) {
-    if (!gTabsFiltered || index < 0 || index > 4) return index;
-    if (PVXTabHidden((NSUInteger)index)) return -1;
-    long long visible = 0;
-    for (long long i = 0; i < index; i++) visible += !PVXTabHidden((NSUInteger)i);
-    return visible;
+    if (!gTabsFiltered || index < 0 || index >= (long long)gAllTabs.count) return index;
+    NSUInteger at = [gShownTabs indexOfObjectIdenticalTo:gAllTabs[(NSUInteger)index]];
+    return at == NSNotFound ? -1 : (long long)at;
 }
-BOOL PVXDropTabTitle(NSString *title) { return title && [gHiddenTitles containsObject:title]; }
+BOOL PVXDropTabTitle(NSString *title) { return title && [gHiddenTitles containsObject:title.precomposedStringWithCanonicalMapping]; }
 
 NSArray *PVXFilterTabs(NSArray *vcs) {
     // Zalo's bar has five tabs: Tin nhắn, Danh bạ, Khám phá, Nhật ký, Cá nhân.
-    if (vcs.count != 5 || !(PVXTabHidden(1) || PVXTabHidden(2) || PVXTabHidden(3))) return vcs;
+    if (vcs.count != 5) return vcs;
+    if (!(PVXTabHidden(1) || PVXTabHidden(2) || PVXTabHidden(3))) {
+        gTabsFiltered = NO;
+        gHiddenTitles = nil;
+        return vcs;
+    }
     NSMutableArray *out = [NSMutableArray array];
     NSArray<NSArray<NSString *> *> *names = @[ @[], @[ @"Danh bạ", @"Contacts" ], @[ @"Khám phá", @"Discovery", @"Discover" ],
                                               @[ @"Nhật ký", @"Tường nhà", @"Timeline" ], @[] ];
     NSMutableSet<NSString *> *titles = [NSMutableSet set];
     [vcs enumerateObjectsUsingBlock:^(UIViewController *vc, NSUInteger i, BOOL *stop) {
         if (!PVXTabHidden(i)) { [out addObject:vc]; return; }
-        [titles addObjectsFromArray:names[i]];
-        if (vc.tabBarItem.title.length) [titles addObject:vc.tabBarItem.title];
+        for (NSString *name in names[i]) [titles addObject:name.precomposedStringWithCanonicalMapping];
+        if (vc.tabBarItem.title.length) [titles addObject:vc.tabBarItem.title.precomposedStringWithCanonicalMapping];
     }];
     gHiddenTitles = titles;
+    gAllTabs = [vcs copy];
+    gShownTabs = [out copy];
     gTabsFiltered = YES;
     PVLog(@"tabs: hidden %lu", (unsigned long)(vcs.count - out.count));
     return out;
+}
+
+// A last check on the bar as it is drawn: a tab that carries another tab's name
+// gets its own back, and a button shows the name its item holds.
+void PVXCheckTabs(UITabBarController *controller) {
+    if (!gTabsFiltered) return;
+    Class cls = NSClassFromString(@"ZTabbarProcessor");
+    id processor = [cls respondsToSelector:NSSelectorFromString(@"sharedInstance")] ? [(id)cls valueForKey:@"sharedInstance"] : nil;
+    if (![processor respondsToSelector:NSSelectorFromString(@"tabbarArray")]) return;
+    NSMutableDictionary<NSNumber *, NSString *> *own = [NSMutableDictionary dictionary];
+    for (id model in (NSArray *)[processor valueForKey:@"tabbarArray"]) {
+        if (![model respondsToSelector:NSSelectorFromString(@"getTitle")]) return;
+        NSString *title = [model valueForKey:@"title"];   // KVC reaches -getTitle
+        if (title.length) own[[model valueForKey:@"tabbarIndex"]] = title.precomposedStringWithCanonicalMapping;
+    }
+    NSSet *others = [NSSet setWithArray:own.allValues];
+    static int fixes;
+    for (NSNumber *index in own) {
+        long long at = PVXVisibleTabIndex(index.longLongValue);
+        if (at < 0 || at >= (long long)gShownTabs.count) continue;
+        UITabBarItem *item = ((UIViewController *)gShownTabs[(NSUInteger)at]).tabBarItem;
+        NSString *now = item.title.precomposedStringWithCanonicalMapping;
+        if (!now.length || [now isEqualToString:own[index]]) continue;
+        if (![others containsObject:now] && ![gHiddenTitles containsObject:now]) continue;
+        item.title = own[index];
+        if (fixes++ < 10) PVLog(@"tabs: name at %lld was %@, now %@", at, now, own[index]);
+    }
+    for (UIView *button in controller.tabBar.subviews) {
+        if (![NSStringFromClass(button.class) isEqualToString:@"_ZDSTabBarButton"]) continue;
+        UITabBarItem *item = [button valueForKey:@"barItem"];
+        UILabel *label = [button valueForKey:@"titleLabel"];
+        if (!item.title.length || [label.text isEqualToString:item.title]) continue;
+        if (fixes++ < 10) PVLog(@"tabs: label was %@, item %@", label.text, item.title);
+        label.text = item.title;
+    }
+    static BOOL reported;
+    if (!reported && controller.tabBar.items.count) {
+        reported = YES;
+        PVLog(@"tabs: bar %@", [[controller.tabBar.items valueForKey:@"title"] componentsJoinedByString:@" | "]);
+    }
 }
 
 #pragma mark - Start

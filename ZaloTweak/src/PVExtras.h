@@ -22,6 +22,7 @@ FOUNDATION_EXPORT BOOL PVXDropTabTitle(NSString *title);
 /// Tabs 1 Danh bạ, 2 Khám phá, 3 Nhật ký (Zalo's own order) that are switched off.
 FOUNDATION_EXPORT BOOL PVXTabHidden(NSUInteger zaloIndex);
 FOUNDATION_EXPORT NSArray *PVXFilterTabs(NSArray *viewControllers);
+FOUNDATION_EXPORT void PVXCheckTabs(UITabBarController *controller);
 
 /// Zalo's blue swapped for the chosen accent; the same colour when none is chosen.
 FOUNDATION_EXPORT BOOL PVXAccentOn(void);
@@ -40,9 +41,11 @@ FOUNDATION_EXPORT NSURL *PVXAppWallVideoURL(void);
 FOUNDATION_EXPORT void PVXApplyChatWallpaper(UIViewController *chat);
 /// Whole-app wallpaper behind the five tab screens; their lists become see-through.
 FOUNDATION_EXPORT void PVXApplyAppWallpaper(UIViewController *vc);
+FOUNDATION_EXPORT void PVXGlassPinned(UIViewController *vc);
 /// Refresh the primary list after scrolling or row reuse.
 FOUNDATION_EXPORT void PVXTidyNavBar(UINavigationBar *bar);
 FOUNDATION_EXPORT UIColor *PVXHeaderColor(UIView *view, UIColor *color);
+FOUNDATION_EXPORT void PVXHeaderLayout(UIView *view);
 /// The colour Zalo itself last asked that header for.
 FOUNDATION_EXPORT UIColor *PVXHeaderWanted(UIView *view);
 FOUNDATION_EXPORT void PVXWallList(UIScrollView *sv);

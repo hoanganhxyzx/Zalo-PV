@@ -125,11 +125,11 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
     UIColor *tint = pill ? [UIColor colorWithWhite:0 alpha:dark ? 0.08 : 0.14] : nil;
     [UIView performWithoutAnimation:^{
         self->_glass.overrideUserInterfaceStyle = look;
-        if (!self->_glass.effect || pill) self->_glass.effect = pill ? PVClearGlass(tint) : PVGlassOfStyle(0, nil);
-        // Glass turns pale over a bright picture; a shade keeps names readable.
+        if (!self->_glass.effect || pill) self->_glass.effect = PVClearGlass(tint);   // bubbles and pills bend the picture
+        // Clear glass lets a bright picture through; a light shade keeps names readable.
         BOOL shade = self->_kind == PVGlassIncoming && dark;
         self->_tint.hidden = self->_kind != PVGlassOutgoing && !shade;
-        self->_tint.backgroundColor = shade ? [UIColor colorWithWhite:0 alpha:0.24]
+        self->_tint.backgroundColor = shade ? [UIColor colorWithWhite:0 alpha:0.18]
             : [PVAccent() colorWithAlphaComponent:dark ? 0.30 : 0.16];
     }];
     self.backgroundColor = UIColor.clearColor;
@@ -255,6 +255,76 @@ void PVGlassBubbleCell(UIView *cell) {
     if (cur) [b setBackgroundImage:cur forState:UIControlStateNormal];
 }
 
+void PVGlassBubble(UIButton *bubble) {
+    Class c = PVMsgCellClass();
+    if (!c || !PVGlassBubblesOn()) return;
+    UIView *cell = bubble.superview;
+    for (int i = 0; cell && i < 5; i++, cell = cell.superview) {
+        if (![cell isKindOfClass:c]) continue;
+        if ([cell respondsToSelector:@selector(menuButton)] &&
+            ((id (*)(id, SEL))objc_msgSend)(cell, @selector(menuButton)) == bubble) PVGlassBubbleCell(cell);
+        return;
+    }
+}
+
+#pragma mark - Chat title bar
+
+static BOOL PVIsChat(UIViewController *vc) {
+    static Class base; static dispatch_once_t once;
+    dispatch_once(&once, ^{ base = NSClassFromString(@"BaseChatTVC"); });
+    return base && [vc isKindOfClass:base];
+}
+
+// The list's own capsules, wherever in the bar it put them.
+static void PVHideListPanes(UIView *v, int depth) {
+    for (UIView *sub in v.subviews) {
+        if ([NSStringFromClass(sub.class) isEqualToString:@"PVPane"]) sub.hidden = YES;
+        else if (depth > 0) PVHideListPanes(sub, depth - 1);
+    }
+}
+
+// The navigation bar stays from screen to screen. The chat used to show whatever
+// capsule the message list had left on it, which the list takes away again
+// whenever it reloads while the chat is open.
+void PVGlassChatBar(UIViewController *vc) {
+    static char kChatBarKey;
+    UINavigationController *nav = vc.navigationController;
+    if (!nav || vc.parentViewController != nav) return;
+    UINavigationBar *bar = nav.navigationBar;
+    PVGlassLook *pane = objc_getAssociatedObject(bar, &kChatBarKey);
+    BOOL want = PVGlassHeaderOn() && PVClearGlass(nil) && PVIsChat(nav.topViewController) && !bar.hidden &&
+                bar.bounds.size.height >= 36 && !UIAccessibilityIsReduceTransparencyEnabled();
+    if (!want) { pane.hidden = YES; return; }
+    // Below the words and buttons: under Zalo's own bar when it has one.
+    UIView *content = nil;
+    for (UIView *v in bar.superview.subviews)
+        if ([NSStringFromClass(v.class) containsString:@"ZDSNavigationBarContentView"]) { content = v; break; }
+    UIView *host = content ? content.superview : bar;
+    if (!pane) {
+        pane = [[PVGlassLook alloc] initWithKind:PVGlassPill];
+        pane.tag = kPillTag;
+        objc_setAssociatedObject(bar, &kChatBarKey, pane, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGRect frame = CGRectMake(4, 2, bar.bounds.size.width - 8, MIN(44.0, bar.bounds.size.height - 4));
+    [UIView performWithoutAnimation:^{
+        if (content) {
+            NSUInteger at = [host.subviews indexOfObject:pane], top = [host.subviews indexOfObject:content];
+            if (at == NSNotFound || at > top) [host insertSubview:pane belowSubview:content];
+            pane.frame = [bar convertRect:frame toView:host];
+        } else {
+            if (pane.superview != bar) PVInsertAtBack(bar, pane);
+            pane.frame = frame;
+        }
+        [pane setRadius:frame.size.height / 2];
+        // Never two capsules on top of each other.
+        PVHideListPanes(bar, 3);
+        if (content) PVHideListPanes(content, 3);
+    }];
+    pane.hidden = NO;
+    static BOOL said;
+    if (!said) { said = YES; PVLog(@"ui: cover chatbar=%@ own=%d", NSStringFromClass(host.class), content != nil); }
+}
+
 #pragma mark - Header buttons
 
 static BOOL PVHasGlassInside(UIView *v, int depth) {
@@ -304,8 +374,10 @@ static BOOL PVIsContainer(UIViewController *vc) {
 }
 
 void PVGlassHeader(UIViewController *vc) {
+    PVGlassChatBar(vc);
     NSMutableSet<PVGlassLook *> *pills = objc_getAssociatedObject(vc, &kPillsKey);
-    if (!PVGlassHeaderOn() || PVXHasSearchGlass(vc)) {
+    // A chat has the one capsule, so no round pills on top of it.
+    if (!PVGlassHeaderOn() || PVXHasSearchGlass(vc) || PVIsChat(vc)) {
         for (PVGlassLook *p in pills) { PVRestoreControls(p); [p removeFromSuperview]; }
         [pills removeAllObjects];
         return;

@@ -21,6 +21,10 @@ FOUNDATION_EXPORT BOOL PVGlassHeaderOn(void);
 FOUNDATION_EXPORT UIImage *PVGlassBubbleImage(UIButton *bubble, UIImage *image, UIControlState state);
 /// After a chat cell lays out: puts glass behind its bubble, or takes it away.
 FOUNDATION_EXPORT void PVGlassBubbleCell(UIView *cell);
+/// After a bubble lays out: the same, for the cell that owns it.
+FOUNDATION_EXPORT void PVGlassBubble(UIButton *bubble);
+/// The chat's title bar gets its own glass capsule; other screens lose it.
+FOUNDATION_EXPORT void PVGlassChatBar(UIViewController *vc);
 /// After a screen lays out: glass pills behind the buttons in its header.
 FOUNDATION_EXPORT void PVGlassHeader(UIViewController *vc);
 /// Before the tab bar lays out: drops or brings back the words under the icons.

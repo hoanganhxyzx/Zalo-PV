@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "PVExtras.h"
 #import "PVLog.h"
+#import "PVGlass.h"
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -195,12 +196,55 @@ static void place(PVPane *panel, UIView *host, CGRect frame, CGFloat radius) {
 @end
 static __weak PVLoopWallView *frontWall;   // the mod's own screen, while it is up
 static void resumeWalls(void);
+// Size and frame rate of the chosen video, once: a heavy file under glass is a
+// likely cause of dropped frames.
+static void describeVideo(NSURL *url) {
+    static NSMutableSet<NSString *> *seen;
+    if (!seen) seen = [NSMutableSet set];
+    if (!url.path || [seen containsObject:url.path]) return;
+    [seen addObject:url.path];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+        AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+        CGSize size = track.naturalSize;
+        AVAssetTrack *sound = [asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
+        PVLog(@"video: file %dx%d fps=%.0f mbps=%.1f sec=%.2f audio=%lu vsec=%.2f asec=%.2f", (int)fabs(size.width), (int)fabs(size.height),
+              track.nominalFrameRate, track.estimatedDataRate/1e6, CMTimeGetSeconds(asset.duration),
+              (unsigned long)[asset tracksWithMediaType:AVMediaTypeAudio].count,
+              CMTimeGetSeconds(track.timeRange.duration), sound ? CMTimeGetSeconds(sound.timeRange.duration) : 0.0);
+    });
+}
+// The wall is silent. A sound track longer than the picture would hold the last
+// frame at every loop, so only the picture is played, over its own length.
+// The clip is laid end to end for about ten minutes, so there is no change of
+// item (and no held frame) each time it starts again.
+static AVPlayerItem *pictureOnly(NSURL *url) {
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+    AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+    if (track && CMTimeGetSeconds(track.timeRange.duration) > .5) {
+        AVMutableComposition *cut = [AVMutableComposition composition];
+        AVMutableCompositionTrack *picture = [cut addMutableTrackWithMediaType:AVMediaTypeVideo preferredTrackID:kCMPersistentTrackID_Invalid];
+        NSInteger copies = MAX(1,MIN(200,(NSInteger)ceil(600/CMTimeGetSeconds(track.timeRange.duration))));
+        CMTime end = kCMTimeZero;
+        BOOL laid = YES;
+        for (NSInteger i=0;i<copies && laid;i++) {
+            laid = [picture insertTimeRange:track.timeRange ofTrack:track atTime:end error:nil];
+            end = CMTimeAdd(end,track.timeRange.duration);
+        }
+        if (laid) {
+            picture.preferredTransform = track.preferredTransform;
+            return [AVPlayerItem playerItemWithAsset:cut];
+        }
+    }
+    return [AVPlayerItem playerItemWithURL:url];
+}
 @implementation PVLoopWallView {
     AVQueuePlayer *_player;
     AVPlayerLooper *_looper;
     AVPlayerLayer *_layer;
     UIView *_dim;
     BOOL _stopped;
+    CFTimeInterval _restarted;
 }
 - (instancetype)initWithVideo:(NSURL *)url poster:(UIImage *)poster soften:(BOOL)soften {
     if ((self = [super initWithFrame:CGRectZero])) {
@@ -210,10 +254,14 @@ static void resumeWalls(void);
         self.contentMode = UIViewContentModeScaleAspectFill;
         self.clipsToBounds = YES;
         self.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-        AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
+        AVPlayerItem *item = pictureOnly(url);
         _player = [AVQueuePlayer new];
         _player.muted = YES;
         _player.preventsDisplaySleepDuringVideoPlayback = NO;
+        _player.automaticallyWaitsToMinimizeStalling = NO;   // a local file
+        if (@available(iOS 15.0, *))
+            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(rateChanged:) name:AVPlayerRateDidChangeNotification object:_player];
+        describeVideo(url);
         _looper = [AVPlayerLooper playerLooperWithPlayer:_player templateItem:item];
         _layer = [AVPlayerLayer playerLayerWithPlayer:_player];
         _layer.videoGravity = AVLayerVideoGravityResizeAspectFill;
@@ -248,6 +296,28 @@ static void resumeWalls(void);
         UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [_player play];
 }
 - (void)pause { [_player pause]; }
+// Zalo pauses players at moments of its own. Start again at once: waiting for
+// the next layout left a still screen frozen.
+- (void)rateChanged:(NSNotification *)note {
+    NSString *reason = nil;
+    if (@available(iOS 15.0, *)) reason = note.userInfo[AVPlayerRateDidChangeReasonKey];
+    __weak PVLoopWallView *weak = self;
+    dispatch_async(dispatch_get_main_queue(),^{ [weak restart:reason]; });
+}
+- (void)restart:(NSString *)reason {
+    if (_stopped || !self.window || self.behind || _player.rate != 0 ||
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - _restarted < .5) {
+        __weak PVLoopWallView *weak = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ [weak resume]; });
+        return;
+    }
+    _restarted = now;
+    static int logged;
+    if (logged++ < 30) PVLog(@"video: paused, restarted reason=%@", reason ?: @"-");
+    [_player play];
+}
 - (void)follow:(PVLoopWallView *)other {
     CMTime at = other->_player.currentTime;
     if (CMTIME_IS_NUMERIC(at)) [_player seekToTime:at toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
@@ -309,13 +379,35 @@ static __weak UIViewController *mainTabs;
 @interface PVWallSlice : UIImageView
 @property(nonatomic,strong) UIView *original;
 @property(nonatomic) BOOL still;   // its own picture, not a window onto the app's
+@property(nonatomic) BOOL shaded;  // replaces a blue header: white words sit on it
 - (instancetype)initWithPicture:(UIImage *)image soften:(BOOL)soften;
 - (void)align;
 @end
 @implementation PVWallSlice {
     UIImageView *_picture;
     UIView *_mirror;
+    CAGradientLayer *_scrim;
 }
+// In the light theme Zalo's header words are white and relied on the blue.
+- (void)shade {
+    BOOL on = self.shaded && self.traitCollection.userInterfaceStyle != UIUserInterfaceStyleDark;
+    if (!on && !_scrim) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!_scrim) {
+        _scrim = [CAGradientLayer layer];
+        _scrim.colors = @[ (id)[UIColor colorWithWhite:0 alpha:.38].CGColor, (id)[UIColor colorWithWhite:0 alpha:.24].CGColor,
+                           (id)[UIColor colorWithWhite:0 alpha:0].CGColor ];
+        _scrim.locations = @[ @0, @.75, @1 ];
+        _scrim.zPosition = 1;
+        [self.layer addSublayer:_scrim];
+    }
+    _scrim.hidden = !on;
+    _scrim.frame = self.bounds;
+    [CATransaction commit];
+}
+- (void)setShaded:(BOOL)shaded { _shaded = shaded; [self shade]; }
+- (void)traitCollectionDidChange:(UITraitCollection *)prev { [super traitCollectionDidChange:prev]; [self shade]; }
 // Shows the moving wallpaper behind, at the same place on screen, using the
 // system's portal view: one video, one decoder, always in step. The still
 // picture stays underneath in case the system refuses.
@@ -375,7 +467,7 @@ static __weak UIViewController *mainTabs;
     BOOL mirrored = _mirror && !_mirror.hidden;
     if (_picture.hidden != mirrored) _picture.hidden = mirrored;
 }
-- (void)layoutSubviews { [super layoutSubviews]; [self align]; }
+- (void)layoutSubviews { [super layoutSubviews]; [self align]; [self shade]; }
 - (void)didMoveToWindow { [super didMoveToWindow]; [self align]; }
 @end
 static NSHashTable<PVWallSlice *> *covers;
@@ -821,6 +913,8 @@ static void decorateRows(PVSurfaceState *state, UIView *parent, int depth) {
         tile(state,content,YES);
     }
 }
+static NSMutableDictionary<NSString *, NSString *> *uiShots;
+static void shoot(UIView *v, UIWindow *w, int depth, NSMutableString *out, int *left);
 static void wallList(UIScrollView *sv);
 static void chatCover(UIScrollView *sv);
 static void repaintPass(UIScrollView *sv);
@@ -1025,6 +1119,7 @@ static void applySearch(UIViewController *vc, PVSurfaceState *state) {
         }
     }
     tail = tail > 0 && tail <= 134 ? MAX(50,tail) : 0;
+    state.search.hidden = state.tools.hidden = NO;
     place(state.search,host,CGRectMake(6,y,width-12-tail,height),height/2);
     if (tail) place(state.tools,host,CGRectMake(width-tail,y,tail-6,height),height/2);
     else [state.tools removeFromSuperview];
@@ -1326,13 +1421,35 @@ static void headerCover(UIView *view, int kind) {
         [UIView performWithoutAnimation:^{ [view insertSubview:cover atIndex:0]; }];
     }
     if (cover.hidden) cover.hidden = NO;
+    if (view.subviews.lastObject != cover && [NSStringFromClass(view.class) containsString:@"NavigationBarBackgroundView"])
+        [view bringSubviewToFront:cover];
 }
 // Zalo's colour is passed on untouched under our copy, since its pages decide
 // where to start from it.
+// Zalo's light-theme header: its blue, plain or as a painted gradient.
+static BOOL zaloBlue(UIColor *color, UITraitCollection *traits) {
+    if (!color) return NO;
+    UIColor *c = [color resolvedColorWithTraitCollection:traits];
+    CGColorRef raw = c.CGColor;
+    if (raw && CGColorGetPattern(raw)) return CGColorGetAlpha(raw) > .45;
+    CGFloat r=0,g=0,b=0,a=0;
+    return [c getRed:&r green:&g blue:&b alpha:&a] && a>.45 && r<.35 && b>.75 && b-r>.5;
+}
+// Zalo adds its own background after asking for the colour: stay above it.
+void PVXHeaderLayout(UIView *view) {
+    PVWallSlice *cover = coverIn(view);
+    if (cover && !cover.hidden && view.subviews.lastObject != cover) [view bringSubviewToFront:cover];
+}
 UIColor *PVXHeaderColor(UIView *view, UIColor *color) {
     objc_setAssociatedObject(view,&headerColorKey,color,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    int kind = headerKind(view, color && neutralFor(color,view.traitCollection));
-    unanimated(^{ headerCover(view,kind); });
+    BOOL blue = zaloBlue(color,view.traitCollection);
+    int kind = headerKind(view, blue || (color && neutralFor(color,view.traitCollection)));
+    unanimated(^{
+        headerCover(view,kind);
+        coverIn(view).shaded = blue;
+    });
+    static BOOL said;
+    if (blue && kind && !said) { said = YES; PVLog(@"ui: cover header=blue"); }
     return color;
 }
 UIColor *PVXHeaderWanted(UIView *view) {
@@ -1406,6 +1523,10 @@ static void chatCover(UIScrollView *sv) {
         [s clearPanel:part];
         for (UIView *child in part.subviews)
             if ([NSStringFromClass(child.class) hasPrefix:@"KB"]) [s clearPanel:child];
+        // A bar under the header ("Kết bạn") floats over the messages, so it
+        // needs the picture behind it, like the header.
+        CGFloat y = [part convertPoint:part.bounds.origin toView:nil].y;
+        if (!input && y >= 80 && y <= 180) headerCover(part,own ? 2 : 1);
     }
     // The message box sits beside the navigation bar, not with the messages.
     for (UIView *part in nav.view.subviews) {
@@ -1436,8 +1557,28 @@ static void tintOwn(UITableView *table) {
             return [[UIColor.secondarySystemGroupedBackgroundColor resolvedColorWithTraitCollection:t] colorWithAlphaComponent:.55];
         }];
     });
-    for (UITableViewCell *cell in table.visibleCells)
-        if (cell.backgroundColor != fill) cell.backgroundColor = fill;
+    BOOL glass = [prefs() boolForKey:PVInboxGlassKey] && NSClassFromString(@"UIGlassEffect") &&
+                 !UIAccessibilityIsReduceTransparencyEnabled();
+    for (UITableViewCell *cell in table.visibleCells) {
+        if (!glass) {
+            if (cell.backgroundColor != fill) cell.backgroundColor = fill;
+            continue;
+        }
+        if (!objc_getAssociatedObject(cell.backgroundView,&ownKey)) {
+            UIView *holder = [UIView new];
+            objc_setAssociatedObject(holder,&ownKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            PVPane *pane = [PVPane new];
+            [pane useGlass];
+            pane.layer.cornerRadius = 16;
+            pane.frame = CGRectInset(holder.bounds,0,2);
+            pane.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+            holder.frame = cell.bounds;
+            pane.frame = CGRectInset(holder.bounds,0,2);
+            [holder addSubview:pane];
+            cell.backgroundView = holder;
+        }
+        if (cell.backgroundColor != UIColor.clearColor) cell.backgroundColor = UIColor.clearColor;
+    }
 }
 static void coverOwn(UITableViewController *vc) {
     if (![prefs() boolForKey:@"pvx.appwall"] || !vc.navigationController) return;
@@ -1474,6 +1615,35 @@ static PVPane *backing(UIView *host, CGRect frame, CGFloat radius, BOOL real) {
     if (pane.layer.cornerRadius != radius) pane.layer.cornerRadius = radius;
     pane.hidden = NO;
     return pane;
+}
+static void solidParts(UIView *v, CGFloat width, NSMutableArray<UIView *> *out, int depth) {
+    UIColor *color = v.backgroundColor;
+    if (color && CGColorGetAlpha([color resolvedColorWithTraitCollection:v.traitCollection].CGColor) > .5 &&
+        v.bounds.size.width >= width*.7 && v.bounds.size.height >= 30 && neutralFor(color,v.traitCollection))
+        [out addObject:v];
+    if (depth <= 0) return;
+    for (UIView *sub in v.subviews)
+        if (![sub isKindOfClass:PVPane.class]) solidParts(sub,width,out,depth-1);
+}
+void PVXGlassPinned(UIViewController *vc) {
+    if (!vc.viewIfLoaded.window || ![prefs() boolForKey:PVGlassHeaderKey] || !NSClassFromString(@"UIGlassEffect") ||
+        UIAccessibilityIsReduceTransparencyEnabled()) return;
+    static char surfaceKey;
+    for (NSString *key in @[ @"pinningItemCategoryView", @"reminderCategoryView" ]) {
+        UIView *card = nil;
+        @try { card = [vc valueForKey:key]; } @catch (NSException *e) {}
+        if (![card isKindOfClass:UIView.class] || card.hidden || card.bounds.size.height < 30) continue;
+        NSMutableArray<UIView *> *solid = [NSMutableArray array];
+        solidParts(card,card.bounds.size.width,solid,4);
+        UIView *surface = solid.firstObject;
+        for (UIView *v in solid) v.backgroundColor = UIColor.clearColor;
+        if (surface) objc_setAssociatedObject(card,&surfaceKey,surface,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        else surface = objc_getAssociatedObject(card,&surfaceKey);
+        CGRect frame = surface && surface != card ? [surface convertRect:surface.bounds toView:card] : CGRectInset(card.bounds,8,3);
+        backing(card,frame,MAX(surface.layer.cornerRadius,14),YES);
+        static int logged;
+        if (logged++ < 6) PVLog(@"ui: cover pinned=%@ surfaces=%lu", NSStringFromClass(card.class), (unsigned long)solid.count);
+    }
 }
 static UIView *named(UIView *v, NSString *name, int depth) {
     if ([NSStringFromClass(v.class) containsString:name]) return v;
@@ -1540,13 +1710,90 @@ static void glassRow(UIView *cell, UIViewController *vc) {
         if (pane) pane.hidden = YES;
         return;
     }
-    backing(content,CGRectInset(content.bounds,7,2.5),MIN(16,(size.height-5)/2),NO);
+    backing(content,CGRectInset(content.bounds,7,2.5),MIN(16,(size.height-5)/2),YES);
+}
+
+// On a first load Nhật ký sometimes leaves its tabs at the very top, under the
+// clock. Put them under the header, where Zalo places them afterwards.
+static void dropTabs(UIViewController *vc) {
+    UIView *root = vc.view;
+    if (!root.window) return;
+    UIView *strip = named(root,@"ZDSTabs",2);
+    if (!strip || strip.bounds.size.height > 60 || strip.bounds.size.width < root.window.bounds.size.width*.9) return;
+    CGFloat top = [strip convertPoint:strip.bounds.origin toView:nil].y;
+    if (top < -1 || top >= 30) return;
+    for (UIView *v in vc.navigationController.viewIfLoaded.subviews) {
+        if (v.hidden || ![NSStringFromClass(v.class) containsString:@"NavigationBarBackgroundView"]) continue;
+        CGFloat bottom = CGRectGetMaxY([v convertRect:v.bounds toView:nil]);
+        if (bottom < 80 || bottom > 180) continue;
+        CGRect frame = strip.frame; frame.origin.y += bottom-top; strip.frame = frame;
+        static int logged;
+        if (logged++ < 10) PVLog(@"ui: tabs moved from %d to %d", (int)top, (int)bottom);
+        return;
+    }
+}
+// Where the time goes when the app hitches: main-thread turns over 0.2 s.
+static void watchStalls(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        __block CFTimeInterval woke = 0;
+        __block int logged = 0;
+        CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(NULL,
+            kCFRunLoopAfterWaiting|kCFRunLoopBeforeWaiting, true, LONG_MAX, ^(CFRunLoopObserverRef o, CFRunLoopActivity activity) {
+                CFTimeInterval now = CACurrentMediaTime();
+                if (activity == kCFRunLoopAfterWaiting) { woke = now; return; }
+                CFTimeInterval busy = woke ? now-woke : 0;
+                woke = 0;
+                if (busy < .2 || busy > 10 || logged >= 40 ||
+                    UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+                logged++;
+                UIViewController *top = UIApplication.sharedApplication.keyWindow.rootViewController;
+                if ([top isKindOfClass:UITabBarController.class]) top = ((UITabBarController *)top).selectedViewController;
+                if ([top isKindOfClass:UINavigationController.class]) top = ((UINavigationController *)top).topViewController;
+                PVLog(@"perf: main busy %.0f ms at %@", busy*1000, NSStringFromClass(top.class));
+            });
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+        CFRelease(observer);
+    });
+}
+// The search pages inside Cài đặt: keep the view tree while a field is in use.
+static void watchFields(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        [NSNotificationCenter.defaultCenter addObserverForName:UITextFieldTextDidBeginEditingNotification object:nil
+            queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                UIView *field = note.object;
+                __weak UIWindow *weak = [field isKindOfClass:UIView.class] ? field.window : nil;
+                if (!weak) return;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.0*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+                    UIWindow *w = weak;
+                    if (!w) return;
+                    NSMutableString *out = [NSMutableString stringWithString:@"== go-chu\n"];
+                    int left = 450;
+                    shoot(w,w,0,out,&left);
+                    @synchronized (NSUserDefaults.class) {
+                        if (!uiShots) uiShots = [NSMutableDictionary dictionary];
+                        uiShots[@"field"] = out;
+                    }
+                });
+            }];
+    });
 }
 
 static void applyApp(UIViewController *vc);
 void PVXApplyAppWallpaper(UIViewController *vc) { unanimated(^{ applyApp(vc); }); }
 static void applyApp(UIViewController *vc) {
+    watchStalls(); watchFields();
     if (vc.isViewLoaded) refreshHeader(vc);
+    if (vc.isViewLoaded && tabPage(vc)) {
+        dropTabs(vc);
+        __weak UIViewController *later = vc;
+        for (NSNumber *wait in @[ @0.0, @0.6 ])
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(wait.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+                UIViewController *page = later;
+                if (page.isViewLoaded) dropTabs(page);
+            });
+    }
     if (vc.isViewLoaded && searchScreen(vc)) { coverSearch(vc); return; }
     if (vc.isViewLoaded && [NSStringFromClass(vc.class) hasPrefix:@"PV"] && [vc isKindOfClass:UITableViewController.class]) {
         coverOwn((id)vc); return;
@@ -2069,7 +2316,7 @@ void PVXRefreshSurfaces(void) {
         for (UITableView *table in ownTables.allObjects) {
             objc_setAssociatedObject(table,&ownKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             table.backgroundColor = UIColor.systemGroupedBackgroundColor;
-            for (UITableViewCell *cell in table.visibleCells) cell.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+            for (UITableViewCell *cell in table.visibleCells) { cell.backgroundView = nil; cell.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor; }
             [table setNeedsLayout];
         }
         [ownTables removeAllObjects];
@@ -2098,7 +2345,6 @@ void PVXRefreshSurfaces(void) {
 #pragma mark - Screen structure for diagnostics
 
 // Class names, sizes and colours only: never text, labels, images or names.
-static NSMutableDictionary<NSString *, NSString *> *uiShots;
 static void shoot(UIView *v, UIWindow *w, int depth, NSMutableString *out, int *left) {
     if (depth > 16 || *left <= 0 || v.hidden || v.alpha < .02) return;
     CGRect r = [v convertRect:v.bounds toView:w];

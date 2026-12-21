@@ -63,15 +63,27 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
         else if ([body hasPrefix:@"app: active"]) event = @"app: active";
         else if ([body isEqualToString:@"ui: glass=system"] || [body isEqualToString:@"ui: glass=solid"]) event = body;
         else if ([body hasPrefix:@"ui: glass bubbles="]) event = body;
+        // Video, hitch and tab lines: numbers, class names and Zalo's own tab names.
+        else if (body.length < 200 && [body rangeOfString:
+                 @"^(video: file [0-9]{1,5}x[0-9]{1,5} [a-z0-9=. ]{1,80}"
+                 @"|video: paused, restarted reason=[A-Za-z0-9_.-]{1,60}"
+                 @"|perf: main busy [0-9]{1,6} ms at [A-Za-z0-9_.]{1,90}"
+                 @"|tabs: (name at [0-9] was|label was|bar) [^\\[\\]]{1,100}"
+                 @"|ui: tabs moved from -?[0-9]{1,4} to [0-9]{1,4})$"
+                 options:NSRegularExpressionSearch].location != NSNotFound) event = body;
         else if ([@[@"share: presented", @"share: left app", @"share: finished", @"share: back", @"share: closed by Zalỏ",
                      @"share: already gone", @"share: gave up", @"share: busy", @"share: cleared leftover", @"share: hid extra window",
                      @"catalog: photo sent", @"catalog: photo failed", @"broadcast: done", @"font: custom", @"font: downloaded",
                      @"ghost: on", @"backup: made", @"backup: staged", @"ui: app wallpaper on"] containsObject:body]) event = body;
         // Wallpaper placement: class names and counts only.
         else if ([body hasPrefix:@"ui: cover "] && body.length < 160 &&
-                 [body rangeOfString:@"^ui: cover (search|pushed|chat|screen)=[A-Za-z0-9_.]{1,90}( [a-z]+=[0-9]{1,4}){0,4}$"
+                 [body rangeOfString:@"^ui: cover (search|pushed|chat|screen|pinned|header|chatbar)=[A-Za-z0-9_.]{1,90}( [a-z]+=[0-9]{1,4}){0,4}$"
                              options:NSRegularExpressionSearch].location != NSNotFound) event = body;
         else if ([body isEqualToString:@"ui: mirror ready"]) event = body;
+        // Voice from a file: steps, seconds and sizes only.
+        else if ([body hasPrefix:@"voice: "] && body.length < 80 &&
+                 [body rangeOfString:@"^voice: (converted sec=[0-9]{1,4} bytes=[0-9]{1,10}|queued|upload path used|failed step=(item|send))$"
+                             options:NSRegularExpressionSearch].location != NSNotFound) event = body;
         // Compat layer (Zalo's extensions): only these exact shapes, counts and flags.
         else if (PVCompatLineOK(body)) event = body;
         else if ([body hasPrefix:@"zch: "]) event = [body containsString:@"(none)"] ? @"video: no source" : @"video: event";
