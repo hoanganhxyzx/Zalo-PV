@@ -172,7 +172,18 @@ static NSString *PVStoreAsset(PVAsset asset, NSURL *url) {
             dispatch_async(dispatch_get_main_queue(),^{
                 if (ticket != self.generation || !picture || !window.isKeyWindow || window.hidden) return;
                 UIImageView *wall = [[UIImageView alloc] initWithImage:picture];
-                wall.frame = window.bounds;
+                UIViewController *vc = window.rootViewController;
+                while (vc) {
+                    if (vc.presentedViewController) vc = vc.presentedViewController;
+                    else if ([vc isKindOfClass:UINavigationController.class]) vc = ((UINavigationController *)vc).visibleViewController;
+                    else break;
+                }
+                UIView *host = vc.viewIfLoaded;
+                // Never paint over chats, tabs, alerts, pickers, or another window.
+                if (host.window != window || vc.tabBarController || [vc isKindOfClass:UITabBarController.class] ||
+                    [vc isKindOfClass:UIAlertController.class] || [vc isKindOfClass:PHPickerViewController.class] ||
+                    [vc isKindOfClass:UIDocumentPickerViewController.class] || [host isKindOfClass:UIScrollView.class]) return;
+                wall.frame = host.bounds;
                 wall.accessibilityElementsHidden = YES;
                 wall.userInteractionEnabled = NO;
                 wall.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
@@ -180,7 +191,7 @@ static NSString *PVStoreAsset(PVAsset asset, NSURL *url) {
                 wall.clipsToBounds = YES;
                 wall.alpha = 0;
                 self.wall = wall;
-                [window addSubview:wall];
+                [host insertSubview:wall atIndex:0];
                 [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled()?0:0.22 animations:^{
                     wall.alpha = PVStyleSetting(PVStyleOpacity,0.28f,0.5f);
                 }];
@@ -373,7 +384,7 @@ UIView *PVStyleProfileHeader(CGFloat width) {
     if (s == 3) return @"Thẻ của bạn chỉ hiện trong bản xem thử này.";
 #endif
     return @[@"Chỉ áp dụng trên máy này khi đang mở ứng dụng. Màn hình cuộc gọi của iOS giữ nguyên.",
-        @"Ảnh phủ mờ cửa sổ khi có một cuộc gọi Zalo được nhận diện, kể cả khi bạn thu nhỏ cuộc gọi.",
+        @"Ảnh nằm sau các nút trên màn hình gọi. Nếu video hoặc giao diện gốc che kín nền, ảnh sẽ không hiện.",
         @"Chỉ bạn nghe thấy. Nhạc dừng khi kết nối. iOS có thể tạm ngưng nhạc hoặc phát cùng âm báo gốc. Chạm nút dừng ở góc trên để ngừng nghe thử.",
         @"Thẻ này hiện trong menu PV. Ảnh và nhạc không đăng lên trang cá nhân Zalo.",
         @"Dùng zStyle của Zalo nếu muốn người khác thấy thay đổi."][s];

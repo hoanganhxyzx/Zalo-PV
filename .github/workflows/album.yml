@@ -29,6 +29,8 @@ jobs:
           path: |
             build/listen.png
             build/style.png
+            build/inbox-light.png
+            build/inbox-dark.png
           retention-days: 1
           if-no-files-found: ignore
   iphone:

@@ -302,14 +302,6 @@ static BOOL gPVCallConfirmed;
 }
 %end
 
-// Màu nhấn: Zalo's blue becomes the colour chosen in Zalỏ.
-%hook UIColor
-+ (UIColor *)colorWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a { return PVXAccentOn() ? PVXAccentFor(%orig) : %orig; }
-- (UIColor *)initWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a { return PVXAccentOn() ? PVXAccentFor(%orig) : %orig; }
-+ (UIColor *)colorNamed:(NSString *)name { return PVXAccentOn() ? PVXAccentFor(%orig) : %orig; }
-+ (UIColor *)colorNamed:(NSString *)name inBundle:(NSBundle *)bundle compatibleWithTraitCollection:(UITraitCollection *)traits { return PVXAccentOn() ? PVXAccentFor(%orig) : %orig; }
-%end
-
 // Phông chữ: Zalo's system font in the family and size chosen in Zalỏ.
 %hook UIFont
 + (UIFont *)systemFontOfSize:(CGFloat)size { return PVFontSwap(%orig); }
@@ -395,6 +387,14 @@ static void PVAttachTabPress(UIView *v) {
     [v addGestureRecognizer:g];
     objc_setAssociatedObject(v, &kPVPress, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
+
+%hook UIScrollView
+- (void)layoutSubviews {
+    %orig;
+    PVGlassScrollView(self);
+    PVXWallList(self);
+}
+%end
 
 %hook UITabBar
 - (void)layoutSubviews {
@@ -747,6 +747,7 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
 - (void)viewDidLayoutSubviews {
     %orig;
     if (PVIsChatScreen(self) && PVChat.current == self) [PVBookUI attachFloatButtonTo:self];
+    PVXApplyAppWallpaper(self);
     PVGlassHeader(self);
 }
 %end

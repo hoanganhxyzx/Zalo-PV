@@ -2,6 +2,7 @@
 // Copyright (C) 2026 iOSVN
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "PVGlass.h"
+#import "PVExtras.h"
 #import "PVLog.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -265,6 +266,12 @@ static void PVCollect(UIView *v, UIWindow *w, CGFloat top, BOOL inGlass, NSMutab
         if (cw < 20 || ch < 20 || cw > 64 || ch > 56) return;
         if (CGRectGetMinY(r) < top - 8 || CGRectGetMaxY(r) > top + 64) return;
         if (CGRectGetMaxX(r) <= 0 || CGRectGetMinX(r) >= w.bounds.size.width) return;
+        // Do not put a glass button behind profile photos or custom avatars.
+        if (v.layer.cornerRadius >= MIN(cw,ch)*.42 && v.clipsToBounds) return;
+        if ([v isKindOfClass:UIButton.class]) {
+            UIImage *icon = ((UIButton *)v).currentImage;
+            if (icon && !icon.isSymbolImage && icon.renderingMode != UIImageRenderingModeAlwaysTemplate) return;
+        }
         if (PVHasGlassInside(v, 0)) return;
         [out addObject:(UIControl *)v];
         return;
@@ -280,7 +287,7 @@ static BOOL PVIsContainer(UIViewController *vc) {
 
 void PVGlassHeader(UIViewController *vc) {
     NSMutableSet<PVGlassLook *> *pills = objc_getAssociatedObject(vc, &kPillsKey);
-    if (!PVGlassHeaderOn()) {
+    if (!PVGlassHeaderOn() || PVXInboxActive(vc)) {
         for (UIView *p in pills) [p removeFromSuperview];
         [pills removeAllObjects];
         return;
@@ -369,4 +376,19 @@ void PVGlassTabBar(UITabBar *bar) {
             item.title = saved;
         }
     }
+}
+
+#pragma mark - Scroll edge blur
+
+static void PVHideEdge(UIScrollView *sv, SEL sel) {
+    if (![sv respondsToSelector:sel]) return;
+    id e = ((id (*)(id, SEL))objc_msgSend)(sv, sel);
+    if (![e respondsToSelector:@selector(setHidden:)] || ![e respondsToSelector:@selector(isHidden)]) return;
+    if (!((BOOL (*)(id, SEL))objc_msgSend)(e, @selector(isHidden))) ((void (*)(id, SEL, BOOL))objc_msgSend)(e, @selector(setHidden:), YES);
+}
+
+void PVGlassScrollView(UIScrollView *sv) {
+    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26) return;
+    PVHideEdge(sv, @selector(topEdgeEffect));
+    PVHideEdge(sv, @selector(bottomEdgeEffect));
 }

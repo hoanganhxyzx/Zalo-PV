@@ -17,7 +17,7 @@ with open('build/AlbumCheck.app/Info.plist','wb') as f:
         CFBundlePackageType='APPL', CFBundleVersion='1',CFBundleShortVersionString='1.0',MinimumOSVersion='15.1',UILaunchScreen={},
         CADisableMinimumFrameDurationOnPhone=True, NSPhotoLibraryUsageDescription='Verify the synthetic test movie.',NSPhotoLibraryAddUsageDescription='Save the synthetic test movie.'),f)
 PY
-xcrun --sdk iphonesimulator clang -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios15.1-simulator" -fobjc-arc -Wno-deprecated-declarations -IZaloTweak/src AlbumTests/Simulator.m ZaloTweak/src/PVShare.m ZaloTweak/src/PVListen.m ZaloTweak/src/PVAlbum.m ZaloTweak/src/PVClip.m ZaloTweak/src/PVPreview.m ZaloTweak/src/PVMedia.m -framework CallKit -framework ImageIO -framework PhotosUI -framework CoreGraphics -framework QuartzCore -framework UniformTypeIdentifiers -framework AVKit -framework UIKit -framework Foundation -framework AVFoundation -framework Photos -framework CoreMedia -o "$app/AlbumCheck"
+xcrun --sdk iphonesimulator clang -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios15.1-simulator" -fobjc-arc -Wno-deprecated-declarations -IZaloTweak/src AlbumTests/Simulator.m ZaloTweak/src/PVSurfaces.m ZaloTweak/src/PVShare.m ZaloTweak/src/PVListen.m ZaloTweak/src/PVAlbum.m ZaloTweak/src/PVClip.m ZaloTweak/src/PVPreview.m ZaloTweak/src/PVMedia.m -framework CallKit -framework ImageIO -framework PhotosUI -framework CoreGraphics -framework QuartzCore -framework UniformTypeIdentifiers -framework AVKit -framework UIKit -framework Foundation -framework AVFoundation -framework Photos -framework CoreMedia -o "$app/AlbumCheck"
 codesign --force --sign - --timestamp=none "$app"
 xcrun simctl bootstatus "$device" -b
 bash AlbumTests/demo.sh "$device"
@@ -33,6 +33,7 @@ cat "$style_status" || true
 echo
 if ! grep -q '^PASS' "$style_status"; then tail -30 build/style-err; exit 1; fi
 cp "$dir/Documents/style.png" "build/style.png"
+cp "$dir/Documents/inbox-dark.png" "$dir/Documents/inbox-light.png" build/
 xcrun simctl terminate "$device" "$id"
 share_status="$dir/Documents/share-status"
 await_share() {

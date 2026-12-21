@@ -58,11 +58,19 @@ static void exerciseStyle(UIWindow *window) {
     CHECKSTYLE(e.phase == PVIdle && !e.player && !e.wall,@"default off");
     [defaults setBool:YES forKey:PVStyleActive];
     [page.tableView reloadData]; [window layoutIfNeeded];
+    UIViewController *menu = window.rootViewController;
+    UIViewController *voice = [UIViewController new];
+    UIButton *answer = [UIButton buttonWithType:UIButtonTypeSystem];
+    answer.frame = CGRectMake(40,110,160,72);
+    [voice.view addSubview:answer];
+    window.rootViewController = voice;
+    [window layoutIfNeeded];
     [e.known removeAllObjects]; PVStyleCallsChanged(observer,call);
     CHECKSTYLE(e.phase == PVIdle,@"unrelated call");
     PVStyleKnownCall(line.UUID,observer);
     awaitStyle(80,^BOOL{ return e.player.isPlaying && e.wall.window; },^(BOOL ok){
         CHECKSTYLE(ok && e.phase == PVIncoming && !e.wall.userInteractionEnabled,@"ring");
+        CHECKSTYLE(voice.view.subviews.firstObject == e.wall && [voice.view hitTest:answer.center withEvent:nil] == answer,@"call controls above image");
         line.hasConnected = YES; PVStyleCallsChanged(observer,call);
         CHECKSTYLE(e.phase == PVConnected && !e.player,@"answer stops audio");
         awaitStyle(50,^BOOL{ return e.wall.window != nil; },^(BOOL shown){
@@ -79,6 +87,8 @@ static void exerciseStyle(UIWindow *window) {
                 CHECKSTYLE(e.phase == PVIdle && !e.player && !e.wall,@"second call");
                 lines.calls = @[line]; [e refresh];
                 line.hasEnded = YES; PVStyleCallsChanged(observer,call);
+                window.rootViewController = menu;
+                [window layoutIfNeeded];
                 CHECKSTYLE(!e.known.count && !e.player && !e.wall,@"end");
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/2),dispatch_get_main_queue(),^{
                     CHECKSTYLE(!e.player && !e.wall,@"stale callbacks");

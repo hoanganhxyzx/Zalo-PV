@@ -19,11 +19,16 @@ FOUNDATION_EXPORT void PVXConfirmCall(BOOL video, void (^go)(void));
 FOUNDATION_EXPORT BOOL PVXTabHidden(NSUInteger zaloIndex);
 FOUNDATION_EXPORT NSArray *PVXFilterTabs(NSArray *viewControllers);
 
-/// Zalo's blue swapped for the chosen accent; the same colour when none is chosen.
-FOUNDATION_EXPORT BOOL PVXAccentOn(void);
-FOUNDATION_EXPORT UIColor *PVXAccentFor(UIColor *c);
-
+FOUNDATION_EXPORT NSString *const PVInboxGlassKey;
+FOUNDATION_EXPORT BOOL PVXInboxActive(UIViewController *vc);
+FOUNDATION_EXPORT void PVXRefreshSurfaces(void);
+FOUNDATION_EXPORT NSURL *PVXWallURL(void);
+FOUNDATION_EXPORT NSURL *PVXAppWallURL(void);
 FOUNDATION_EXPORT void PVXApplyChatWallpaper(UIViewController *chat);
+/// Whole-app wallpaper behind the five tab screens; their lists become see-through.
+FOUNDATION_EXPORT void PVXApplyAppWallpaper(UIViewController *vc);
+/// Only the primary list of a root tab is eligible.
+FOUNDATION_EXPORT void PVXWallList(UIScrollView *sv);
 
 FOUNDATION_EXPORT UIViewController *PVXPrivacyController(void);
 FOUNDATION_EXPORT UIViewController *PVXBackupController(void);

@@ -25,3 +25,6 @@ FOUNDATION_EXPORT void PVGlassBubbleCell(UIView *cell);
 FOUNDATION_EXPORT void PVGlassHeader(UIViewController *vc);
 /// Before the tab bar lays out: drops or brings back the words under the icons.
 FOUNDATION_EXPORT void PVGlassTabBar(UITabBar *bar);
+/// iOS 26 blurs the top and bottom edges of every list; Zalo's chat list has huge insets,
+/// so that blur spread over whole chats. Turned off per scroll view as it lays out.
+FOUNDATION_EXPORT void PVGlassScrollView(UIScrollView *sv);

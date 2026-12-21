@@ -24,7 +24,7 @@
 #import "PVFont.h"
 #import "PVExtras.h"
 
-NSString *PVVersion(void) { return @"3.11.1"; }
+NSString *PVVersion(void) { return @"3.12.1"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -611,7 +611,7 @@ static UIViewController *PVTopController(void) {
         icon = @"paintpalette.fill";
     } else if (ip.row == 8) {
         c.textLabel.text = @"Riêng tư & giao diện";
-        c.detailTextLabel.text = @"Ghost Mode, che đa nhiệm, hỏi trước khi gọi, ẩn tab, màu nhấn, ảnh nền chat";
+        c.detailTextLabel.text = @"Liquid Glass, nền các tab, nền chat và quyền riêng tư";
         icon = @"eye.slash.fill";
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (ip.row == 9) {

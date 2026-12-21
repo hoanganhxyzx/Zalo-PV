@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#import "PVExtras.h"
+
+// Synthetic rows only. This test has no contacts, address book or account.
+@interface InboxFixture : UIViewController <UITableViewDataSource>
+@property(nonatomic,strong) UITableView *table;
+@property(nonatomic,strong) UIView *bar;
+@property(nonatomic,strong) UIButton *add;
+@end
+@implementation InboxFixture
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    _bar = [UIView new];
+    [self.view addSubview:_bar];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(50,0,150,48)];
+    title.text = @"Tìm kiếm"; title.font = [UIFont systemFontOfSize:16 weight:UIFontWeightMedium];
+    [_bar addSubview:title];
+    UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"magnifyingglass"]];
+    icon.frame = CGRectMake(20,14,20,20); icon.tintColor = UIColor.labelColor;
+    [_bar addSubview:icon];
+    for (NSString *name in @[@"qrcode",@"plus"]) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.tintColor = UIColor.labelColor;
+        [b setImage:[UIImage systemImageNamed:name] forState:UIControlStateNormal];
+        [_bar addSubview:b]; b.tag = [name isEqual:@"plus"] ? 201 : 202;
+        if (b.tag == 201) _add = b;
+    }
+    _table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+    _table.dataSource = self; _table.rowHeight = 74;
+    _table.separatorStyle = UITableViewCellSeparatorStyleNone;
+    [self.view addSubview:_table];
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    CGFloat w = self.view.bounds.size.width, y = self.view.safeAreaInsets.top;
+    _bar.frame = CGRectMake(0,y,w,48);
+    _add.frame = CGRectMake(w-52,2,44,44);
+    [_bar viewWithTag:202].frame = CGRectMake(w-96,2,44,44);
+    _table.frame = CGRectMake(0,y+53,w,MAX(1,self.view.bounds.size.height-y-53));
+}
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 24; }
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *c = [t dequeueReusableCellWithIdentifier:@"chat"];
+    if (!c) {
+        c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"chat"];
+        UIImageView *icon = [[UIImageView alloc] initWithFrame:CGRectMake(18,14,46,46)];
+        icon.tag = 203; icon.clipsToBounds = YES; icon.layer.cornerRadius = 23;
+        icon.backgroundColor = UIColor.whiteColor;
+        [c.contentView addSubview:icon];
+        for (int i=0;i<3;i++) {
+            UILabel *l = [[UILabel alloc] initWithFrame:i==2 ? CGRectMake(t.bounds.size.width-81,15,62,17) :
+                CGRectMake(76,15+i*23,t.bounds.size.width-160,22)];
+            l.tag = 210+i;
+            l.textColor = i ? UIColor.secondaryLabelColor : UIColor.labelColor;
+            l.font = [UIFont systemFontOfSize:i==2?12:i?14:16 weight:i?UIFontWeightRegular:UIFontWeightSemibold];
+            if (i==2) l.textAlignment = NSTextAlignmentRight;
+            [c.contentView addSubview:l];
+        }
+    }
+    NSUInteger n = ip.row%5;
+    NSArray *fills = @[UIColor.systemTealColor,UIColor.systemIndigoColor,UIColor.systemOrangeColor,UIColor.systemPinkColor,UIColor.systemGreenColor];
+    UIImageView *icon = [c.contentView viewWithTag:203];
+    icon.image = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(46,46)] imageWithActions:^(UIGraphicsImageRendererContext *ctx){
+        [fills[n] setFill]; UIRectFill(CGRectMake(0,0,46,46));
+        NSString *letters = @[@"HN",@"MT",@"NL",@"TH",@"HP"][n];
+        [letters drawAtPoint:CGPointMake(10,13) withAttributes:@{NSFontAttributeName:[UIFont boldSystemFontOfSize:16],NSForegroundColorAttributeName:UIColor.whiteColor}];
+    }];
+    ((UILabel *)[c.contentView viewWithTag:210]).text = @[@"Hội nhiếp ảnh",@"Minh Thư",@"Nhóm làm việc",@"Thanh Hà",@"Hải Phong"][n];
+    ((UILabel *)[c.contentView viewWithTag:211]).text = @[@"Hẹn gặp vào cuối tuần",@"Mình nhận được rồi",@"Lịch họp tuần tới",@"Cảm ơn bạn nhé",@"Đã gửi một ảnh"][n];
+    ((UILabel *)[c.contentView viewWithTag:212]).text = @[@"09:15",@"08:30",@"1 giờ",@"2 giờ",@"Hôm qua"][n];
+    return c;
+}
+@end
+
+static int panelsIn(UIView *v) {
+    int n = 0;
+    for (UIView *sub in v.subviews) if ([sub isKindOfClass:NSClassFromString(@"PVPane")]) n++;
+    return n;
+}
+static void inboxSnapshot(UIWindow *w, NSString *name) {
+    NSURL *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    NSData *data = [[[UIGraphicsImageRenderer alloc] initWithBounds:w.bounds] PNGDataWithActions:^(UIGraphicsImageRendererContext *c){
+        [w drawViewHierarchyInRect:w.bounds afterScreenUpdates:YES];
+    }];
+    [data writeToURL:[docs URLByAppendingPathComponent:name] atomically:YES];
+}
+static void exerciseInbox(UIWindow *window) {
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    [prefs setBool:YES forKey:PVInboxGlassKey];
+    [prefs setBool:YES forKey:@"pvx.appwall"];
+    [prefs setBool:YES forKey:@"pvx.appwalldim"];
+    UIImage *image = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(320,620)] imageWithActions:^(UIGraphicsImageRendererContext *ctx){
+        [UIColor.systemIndigoColor setFill]; UIRectFill(CGRectMake(0,0,320,620));
+        [UIColor.systemTealColor setFill]; [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(-210,100,480,520)] fill];
+    }];
+    [UIImageJPEGRepresentation(image,.9) writeToURL:PVXAppWallURL() atomically:YES];
+    UITabBarController *tabs = [UITabBarController new];
+    InboxFixture *inbox = [InboxFixture new];
+    inbox.title = @"Tin nhắn";
+    inbox.tabBarItem.image = [UIImage systemImageNamed:@"message.fill"];
+    UIViewController *other = [UIViewController new]; other.title = @"Cá nhân";
+    other.tabBarItem.image = [UIImage systemImageNamed:@"person"];
+    tabs.viewControllers = @[inbox,other]; tabs.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    window.rootViewController = tabs; [window makeKeyAndVisible];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        [window layoutIfNeeded]; [inbox.table layoutIfNeeded];
+        UITableViewCell *cell = inbox.table.visibleCells.firstObject;
+        UIImageView *avatar = [cell.contentView viewWithTag:203];
+        UIImage *original = avatar.image;
+        UIImage * (^samples)(void) = ^UIImage *{
+            return [[[UIGraphicsImageRenderer alloc] initWithSize:avatar.bounds.size] imageWithActions:^(UIGraphicsImageRendererContext *ctx){
+                [avatar.layer renderInContext:ctx.CGContext];
+            }];
+        };
+        NSData *before = UIImagePNGRepresentation(samples());
+        for (int i=0;i<6;i++) { PVXApplyAppWallpaper(inbox); PVXWallList(inbox.table); }
+        if (!cell || !original || panelsIn(cell.contentView)!=1 || panelsIn(inbox.bar)!=2 || PVXInboxActive(other)) {
+            styleResult([NSString stringWithFormat:@"FAIL inbox row=%d bar=%d",panelsIn(cell.contentView),panelsIn(inbox.bar)]); return;
+        }
+        if ([inbox.bar hitTest:inbox.add.center withEvent:nil]!=inbox.add || avatar.image!=original ||
+            ![before isEqual:UIImagePNGRepresentation(samples())] || cell.contentView.subviews.firstObject==avatar ||
+            ![inbox.view.subviews.firstObject isKindOfClass:UIImageView.class]) {
+            styleResult(@"FAIL avatar / hit area / wallpaper order"); return;
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
+            inboxSnapshot(window,@"inbox-dark.png");
+            tabs.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+            [prefs setBool:NO forKey:@"pvx.appwalldim"];
+            PVXRefreshSurfaces();
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
+                inboxSnapshot(window,@"inbox-light.png");
+                [inbox.table setContentOffset:CGPointMake(0,700) animated:NO];
+                [inbox.table layoutIfNeeded]; PVXWallList(inbox.table);
+                for (UITableViewCell *row in inbox.table.visibleCells) {
+                    if (panelsIn(row.contentView)!=1) { styleResult(@"FAIL reused row count"); return; }
+                }
+                [prefs setBool:NO forKey:@"pvx.appwall"]; [prefs setBool:NO forKey:PVInboxGlassKey];
+                PVXRefreshSurfaces();
+                if (panelsIn(inbox.bar) || panelsIn(inbox.table.visibleCells.firstObject.contentView) ||
+                    [inbox.view.subviews.firstObject isKindOfClass:UIImageView.class]) {
+                    styleResult(@"FAIL restoring inbox"); return;
+                }
+                exerciseStyle(window);
+            });
+        });
+    });
+}
