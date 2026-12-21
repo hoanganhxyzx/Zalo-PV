@@ -23,7 +23,7 @@
 #import "PVFont.h"
 #import "PVExtras.h"
 
-NSString *PVVersion(void) { return @"3.10"; }
+NSString *PVVersion(void) { return @"3.10.1"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 

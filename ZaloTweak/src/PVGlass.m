@@ -13,7 +13,9 @@ BOOL PVGlassBubblesOn(void) { return [NSUserDefaults.standardUserDefaults boolFo
 BOOL PVGlassHeaderOn(void) { return [NSUserDefaults.standardUserDefaults boolForKey:PVGlassHeaderKey]; }
 
 static const NSInteger kPillTag = 0x5A4750;   // "ZGP"
-static char kBubbleGlassKey, kBubbleSavedKey, kBubbleOutKey, kPillsKey;
+static char kBubbleGlassKey, kBubbleSavedKey, kBubbleOutKey, kPillsKey, kPillModeKey;
+
+static BOOL PVDark(UIView *v) { return v.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark; }
 
 static void PVGlassSay(void) {
     static dispatch_once_t once;
@@ -70,12 +72,20 @@ static void PVInsertAtBack(UIView *host, UIView *v) {
     ins(host, @selector(insertSubview:atIndex:), v, 0);
 }
 
-static UIColor *PVOutgoingTint(void) {
+static UIColor *PVOutgoingTint(BOOL dark) {
     NSString *hex = [NSUserDefaults.standardUserDefaults stringForKey:@"pvx.accent"];
     unsigned v = 0;
+    UIColor *c = [UIColor colorWithRed:0.0 green:0.41 blue:1.0 alpha:1];
     if (hex.length == 6 && [[NSScanner scannerWithString:hex] scanHexInt:&v])
-        return [UIColor colorWithRed:((v >> 16) & 0xFF) / 255.0 green:((v >> 8) & 0xFF) / 255.0 blue:(v & 0xFF) / 255.0 alpha:0.28];
-    return [UIColor colorWithRed:0.0 green:0.41 blue:1.0 alpha:0.22];
+        c = [UIColor colorWithRed:((v >> 16) & 0xFF) / 255.0 green:((v >> 8) & 0xFF) / 255.0 blue:(v & 0xFF) / 255.0 alpha:1];
+    return [c colorWithAlphaComponent:dark ? 0.55 : 0.24];
+}
+
+/// Light: frosted glass, outgoing a little blue. Dark: clear glass so the bubble
+/// isn't a flat grey slab; outgoing a deeper blue, incoming a faint light edge.
+static UIVisualEffect *PVBubbleEffect(BOOL out, BOOL dark) {
+    if (dark) return PVGlassEffect(1, out ? PVOutgoingTint(YES) : [UIColor colorWithWhite:1 alpha:0.10]);
+    return PVGlassEffect(0, out ? PVOutgoingTint(NO) : nil);
 }
 
 void PVGlassBubbleCell(UIView *cell) {
@@ -101,19 +111,22 @@ void PVGlassBubbleCell(UIView *cell) {
     CGSize s = b.bounds.size;
     if (s.width < 8 || s.height < 8) return;
     BOOL out = CGRectGetMidX([b convertRect:b.bounds toView:cell]) > cell.bounds.size.width * 0.5;
+    BOOL dark = PVDark(cell);
+    NSInteger mode = (out ? 1 : 0) | (dark ? 2 : 0);
     NSNumber *was = objc_getAssociatedObject(b, &kBubbleOutKey);
     if (!g) {
-        g = [[UIVisualEffectView alloc] initWithEffect:PVGlassEffect(0, out ? PVOutgoingTint() : nil)];
+        g = [[UIVisualEffectView alloc] initWithEffect:PVBubbleEffect(out, dark)];
         g.tag = kPillTag + 1;
         g.userInteractionEnabled = NO;
         g.clipsToBounds = YES;
         g.layer.cornerCurve = kCACornerCurveContinuous;
         g.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         objc_setAssociatedObject(b, &kBubbleGlassKey, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    } else if (was && was.boolValue != out) {
-        g.effect = PVGlassEffect(0, out ? PVOutgoingTint() : nil);
+    } else if (was && was.integerValue != mode) {
+        g.effect = PVBubbleEffect(out, dark);
     }
-    objc_setAssociatedObject(b, &kBubbleOutKey, @(out), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    g.overrideUserInterfaceStyle = dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    objc_setAssociatedObject(b, &kBubbleOutKey, @(mode), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (g.superview != b) PVInsertAtBack(b, g);
     else if (b.subviews.firstObject != g) [b sendSubviewToBack:g];
     g.frame = b.bounds;
@@ -214,15 +227,21 @@ void PVGlassHeader(UIViewController *vc) {
         CGFloat wd = g.count == 1 ? MAX(h, u.size.width + 4) : u.size.width + 16;
         CGRect f = CGRectMake(CGRectGetMidX(u) - wd / 2, CGRectGetMidY(u) - h / 2, wd, h);
 
+        BOOL dark = PVDark(sup);
         UIVisualEffectView *p = used < pills.count ? pills[used] : nil;
+        if (p && [objc_getAssociatedObject(p, &kPillModeKey) boolValue] != dark) {
+            p.effect = PVGlassEffect(1, [UIColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.08 : 0.10]);
+        }
         if (!p) {
-            p = [[UIVisualEffectView alloc] initWithEffect:PVGlassEffect(1, [UIColor colorWithWhite:0 alpha:0.10])];
+            p = [[UIVisualEffectView alloc] initWithEffect:PVGlassEffect(1, [UIColor colorWithWhite:dark ? 1 : 0 alpha:dark ? 0.08 : 0.10])];
             p.tag = kPillTag;
             p.userInteractionEnabled = NO;
             p.clipsToBounds = YES;
             p.layer.cornerCurve = kCACornerCurveContinuous;
             [pills addObject:p];
         }
+        objc_setAssociatedObject(p, &kPillModeKey, @(dark), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        p.overrideUserInterfaceStyle = dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
         used++;
         UIView *first = g.firstObject;
         for (UIControl *c in g) if ([sup.subviews indexOfObject:c] < [sup.subviews indexOfObject:first]) first = c;
