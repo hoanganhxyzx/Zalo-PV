@@ -287,7 +287,7 @@ static BOOL PVIsContainer(UIViewController *vc) {
 
 void PVGlassHeader(UIViewController *vc) {
     NSMutableSet<PVGlassLook *> *pills = objc_getAssociatedObject(vc, &kPillsKey);
-    if (!PVGlassHeaderOn() || PVXHasSearchGlass(vc)) {
+    if (!PVGlassHeaderOn() || PVXSearchIsEditing(vc) || PVXHasSearchGlass(vc)) {
         for (UIView *p in pills) [p removeFromSuperview];
         [pills removeAllObjects];
         return;
@@ -388,7 +388,14 @@ static void PVHideEdge(UIScrollView *sv, SEL sel) {
 }
 
 void PVGlassScrollView(UIScrollView *sv) {
-    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26) return;
+    if (@available(iOS 26.0,*)) {
+        if (![sv isKindOfClass:UITableView.class] && ![sv isKindOfClass:UICollectionView.class]) return;
+        static char lastEdgeKey;
+        NSNumber *last = objc_getAssociatedObject(sv,&lastEdgeKey);
+        CFTimeInterval now = CACurrentMediaTime();
+        if (last && now - last.doubleValue < .5) return;
+        objc_setAssociatedObject(sv,&lastEdgeKey,@(now),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else return;
     PVHideEdge(sv, @selector(topEdgeEffect));
     PVHideEdge(sv, @selector(bottomEdgeEffect));
 }

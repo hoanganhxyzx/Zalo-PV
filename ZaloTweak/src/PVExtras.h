@@ -21,6 +21,7 @@ FOUNDATION_EXPORT NSArray *PVXFilterTabs(NSArray *viewControllers);
 
 FOUNDATION_EXPORT NSString *const PVInboxGlassKey;
 FOUNDATION_EXPORT void PVXPlaceQuickButton(UIViewController *vc, UIButton *button);
+FOUNDATION_EXPORT BOOL PVXSearchIsEditing(UIViewController *vc);
 FOUNDATION_EXPORT BOOL PVXHasSearchGlass(UIViewController *vc);
 FOUNDATION_EXPORT BOOL PVXListGlassActive(UIViewController *vc);
 FOUNDATION_EXPORT void PVXRefreshSurfaces(void);

@@ -20,21 +20,22 @@ NSURL *PVXAppWallURL(void) {
 static BOOL isList(UIView *v) {
     return [v isKindOfClass:UITableView.class] || [v isKindOfClass:UICollectionView.class];
 }
-// Support every tab and its pushed pages. Standalone navigation stacks
-// may host the app's own settings, but leave system, web and media UI alone.
-static BOOL screenEligible(UIViewController *vc) {
-    if (!vc || [vc isKindOfClass:UINavigationController.class] || [vc isKindOfClass:UITabBarController.class] ||
-        [vc isKindOfClass:UIAlertController.class] || [vc isKindOfClass:UIActivityViewController.class] ||
-        [vc isKindOfClass:UIImagePickerController.class] || [vc isKindOfClass:UIDocumentPickerViewController.class] ||
-        [vc isKindOfClass:UIPageViewController.class] || [vc isKindOfClass:UISplitViewController.class]) return NO;
+// Tab roots and known native directory lists only. Never infer eligibility
+// from the presence of a generic scroll view or a search label.
+static BOOL tabPage(UIViewController *vc) {
+    UITabBarController *tabs = vc.tabBarController;
+    if (!tabs || [vc isKindOfClass:UINavigationController.class] || [vc isKindOfClass:UITabBarController.class]) return NO;
+    if (vc.parentViewController == tabs && [tabs.viewControllers containsObject:vc]) return YES;
     UINavigationController *nav = vc.navigationController;
-    if ([nav isKindOfClass:UIImagePickerController.class]) return NO;
-    BOOL page = nav && vc.parentViewController == nav && [nav.viewControllers containsObject:vc];
-    BOOL tab = vc.tabBarController && vc.parentViewController == vc.tabBarController;
-    if (!page && !tab) return NO;
-    NSString *path = [NSBundle bundleForClass:vc.class].bundlePath;
-    if ([path hasPrefix:@"/System/"] && vc.class != UIViewController.class && vc.class != UITableViewController.class) return NO;
-    return YES;
+    return nav && nav.parentViewController == tabs && nav.viewControllers.firstObject == vc;
+}
+static BOOL screenEligible(UIViewController *vc) {
+    if (tabPage(vc)) return YES;
+    UINavigationController *nav = vc.navigationController;
+    if (!nav || nav.parentViewController != vc.tabBarController || !vc.tabBarController || nav.topViewController != vc) return NO;
+    NSString *name = [NSStringFromClass(vc.class) componentsSeparatedByString:@"."].lastObject;
+    return [@[@"ContactListViewController",@"FriendListViewController",@"GroupListViewController",
+              @"ZSContactListViewController",@"ZSFriendListViewController",@"ZSGroupListViewController"] containsObject:name];
 }
 BOOL PVXListGlassActive(UIViewController *vc) {
     return screenEligible(vc) && [prefs() boolForKey:PVInboxGlassKey];
@@ -164,7 +165,12 @@ static UIImageView *backdrop(UIImage *image, BOOL soften) {
 @property(nonatomic,weak) UIScrollView *list;
 @property(nonatomic,weak) UITabBar *bar;
 @property(nonatomic,strong) CALayer *clip;
-@property(nonatomic) CGFloat addedBottom, appliedBottom;
+@property(nonatomic) CGFloat addedBottom, appliedBottom, baselineBottom;
+@property(nonatomic) CFTimeInterval nextPass, nextDeep;
+@property(nonatomic) CGSize priorSize;
+@property(nonatomic) CGPoint priorOffset;
+@property(nonatomic) BOOL coalesced, deep;
+@property(nonatomic) NSUInteger passCount;
 - (void)fitTabBar;
 - (void)detachList;
 @property(nonatomic,strong) UIImageView *wall;
@@ -195,14 +201,14 @@ static BOOL neutral(UIColor *color) {
         [view isKindOfClass:UILabel.class] || [view isKindOfClass:UIVisualEffectView.class]) return;
     UIColor *color = view.backgroundColor;
     if (neutral(color)) {
-        [_colors setObject:color forKey:view];
+        if (![_colors objectForKey:view]) [_colors setObject:color forKey:view];
         view.backgroundColor = UIColor.clearColor;
     }
     CGColorRef backing = view.layer.backgroundColor;
     if (backing && CGColorGetAlpha(backing) > .45) {
         UIColor *fill = [UIColor colorWithCGColor:backing];
         if (neutral(fill)) {
-            [_layerColors setObject:fill forKey:view];
+            if (![_layerColors objectForKey:view]) [_layerColors setObject:fill forKey:view];
             view.layer.backgroundColor = nil;
         }
     }
@@ -222,12 +228,18 @@ static BOOL neutral(UIColor *color) {
         }
     }
     UIEdgeInsets inset = list.contentInset;
-    if (fabs(inset.bottom-_appliedBottom) > .5) _addedBottom = 0;
-    CGFloat missing = MAX(0,overlap - (list.adjustedContentInset.bottom-_addedBottom));
-    if (fabs(missing-_addedBottom) > .5) {
-        inset.bottom += missing-_addedBottom;
-        _addedBottom = missing;
-        _appliedBottom = inset.bottom;
+    // Separate the app's inset from our contribution. UIKit may add or
+    // remove a banner/keyboard while the bar is already accounted for.
+    if (_addedBottom == 0) _baselineBottom = inset.bottom;
+    else if (fabs(inset.bottom-_appliedBottom) > .5) {
+        CGFloat delta = inset.bottom-_appliedBottom;
+        _baselineBottom = inset.bottom < _addedBottom ? inset.bottom : _baselineBottom+delta;
+    }
+    CGFloat system = list.adjustedContentInset.bottom-inset.bottom;
+    _addedBottom = MAX(0,overlap-system-_baselineBottom);
+    _appliedBottom = _baselineBottom+_addedBottom;
+    if (fabs(inset.bottom-_appliedBottom) > .5) {
+        inset.bottom = _appliedBottom;
         list.contentInset = inset;
     }
     if (list.layer.mask && list.layer.mask != _clip) return;
@@ -251,8 +263,8 @@ static BOOL neutral(UIColor *color) {
     if (_clip && _list.layer.mask == _clip) _list.layer.mask = nil;
     _clip = nil;
     UIEdgeInsets inset = _list.contentInset;
-    if (_addedBottom > 0 && fabs(inset.bottom-_appliedBottom)<.5) {
-        inset.bottom -= _addedBottom;
+    if (_addedBottom > 0 && (fabs(inset.bottom-_appliedBottom)<.5 || inset.bottom>=_addedBottom)) {
+        inset.bottom = _baselineBottom + (inset.bottom-_appliedBottom);
         _list.contentInset = inset;
     }
     _addedBottom = 0;
@@ -297,6 +309,7 @@ void PVXApplyChatWallpaper(UIViewController *chat) {
     if (!table) for (UIView *v in chat.view.subviews) if ([v isKindOfClass:UITableView.class]) { table = (id)v; break; }
     if (!table) return;
     PVSurfaceState *old = objc_getAssociatedObject(chat,&chatKey);
+    if (table.backgroundView && table.backgroundView != old.wall) return;
     if (old && old.root == table && table.backgroundView == old.wall) return;
     [old reset];
     PVSurfaceState *state = [PVSurfaceState new];
@@ -312,24 +325,26 @@ void PVXApplyChatWallpaper(UIViewController *chat) {
 static UIScrollView *mainList(UIView *v, CGSize size, int depth) {
     if (v.hidden || depth > 6 || v.bounds.size.width < size.width*.78 || v.bounds.size.height < size.height*.38) return nil;
     if (isList(v)) return (id)v;
+    if ([v isKindOfClass:UIScrollView.class] || [NSStringFromClass(v.class) containsString:@"WebView"]) return nil;
     if ([v isKindOfClass:UIControl.class] || [v isKindOfClass:UIImageView.class] ||
         [v isKindOfClass:UIVisualEffectView.class] || [v isKindOfClass:UILabel.class]) return nil;
     for (UIView *sub in v.subviews) {
         UIScrollView *found = mainList(sub,size,depth+1);
         if (found) return found;
     }
-    if ([v isKindOfClass:UIScrollView.class] && ![v isKindOfClass:UITextView.class] &&
-        ![(UIScrollView *)v isPagingEnabled] && ((UIScrollView *)v).contentSize.width <= size.width*1.1 &&
-        ![NSStringFromClass(v.class) containsString:@"Web"]) return (id)v;
     return nil;
 }
 
 // Only neutral, full-width structural containers are cleared. Never walk
 // through badges, artwork, avatar views, switches or a nested scrolling feed.
 static void clearShells(PVSurfaceState *s, UIView *host, CGFloat width, int depth) {
-    if (!host || width < 100 || depth > 5) return;
+    if (!host || width < 100 || depth > 2) return;
     for (UIView *v in host.subviews) {
-        if (v.hidden || v.bounds.size.width < width*.66 || v.bounds.size.height < 24 ||
+        if (v.hidden || v.bounds.size.width < width*.94 || v.bounds.size.height < 24 ||
+            v.layer.cornerRadius > 0 || v.layer.shadowOpacity > 0 || v.layer.mask || v.layer.contents ||
+            v.gestureRecognizers.count || v.isAccessibilityElement ||
+            ![v isMemberOfClass:UIView.class] ||
+            v.bounds.size.height < host.bounds.size.height*.85 ||
             [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class] ||
             [v isKindOfClass:UIControl.class] || [v isKindOfClass:UIVisualEffectView.class] ||
             [v isKindOfClass:UIScrollView.class] || [v isKindOfClass:UINavigationBar.class] ||
@@ -356,17 +371,30 @@ static void tile(PVSurfaceState *state, UIView *content, BOOL show) {
     place(panel,content,CGRectInset(content.bounds,margin,2.5),MIN(22,(h-5)/2));
     [panel sample:state.sample inWall:state.wall];
 }
+static BOOL containsOtherPane(UIView *host, int depth) {
+    if (depth > 2) return NO;
+    for (UIView *v in host.subviews) {
+        if (v.hidden || [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class] || [v isKindOfClass:UIControl.class]) continue;
+        if ([v isKindOfClass:PVPane.class] && v == objc_getAssociatedObject(host,&rowKey) && !depth) continue;
+        if ([v isKindOfClass:UIVisualEffectView.class] || [v isKindOfClass:UIScrollView.class]) return YES;
+        if (containsOtherPane(v,depth+1)) return YES;
+    }
+    return NO;
+}
 static void decorateHeader(PVSurfaceState *state, UIView *header) {
     if (!header || header.hidden || [header isKindOfClass:UIImageView.class] ||
         [header isKindOfClass:UILabel.class] || [header isKindOfClass:UIControl.class] ||
         [header isKindOfClass:UIScrollView.class] || [header isKindOfClass:UIVisualEffectView.class]) return;
+    if (header.layer.cornerRadius > 0 || header.layer.contents || header.layer.shadowOpacity > 0) return;
     [state clearPanel:header];
     UIView *content = [header isKindOfClass:UITableViewHeaderFooterView.class] ?
         ((UITableViewHeaderFooterView *)header).contentView : header;
     [state clearPanel:content];
     clearShells(state,content,content.bounds.size.width,0);
-    BOOL tall = content.bounds.size.height >= 85 && content.bounds.size.height < 400;
-    if (tall && ![state.search isDescendantOfView:header]) tile(state,content,YES);
+    BOOL profile = content.bounds.size.height >= 100 && content.bounds.size.height <= 285 &&
+        [state.list isKindOfClass:UITableView.class] && ((UITableView *)state.list).tableHeaderView == header &&
+        state.bar.items.count && state.bar.selectedItem == state.bar.items.lastObject;
+    if (profile && ![state.search isDescendantOfView:header] && !containsOtherPane(content,0)) tile(state,content,YES);
 }
 static void decorateRows(PVSurfaceState *state, UIView *parent, int depth) {
     for (UIView *cell in parent.subviews) {
@@ -384,13 +412,22 @@ static void decorateRows(PVSurfaceState *state, UIView *parent, int depth) {
         UIView *content = [(id)cell contentView];
         CGFloat w = content.bounds.size.width, h = content.bounds.size.height;
         BOOL full = cell.bounds.size.width >= state.list.bounds.size.width*.65 || w >= state.list.bounds.size.width*.7;
-        if (!full || h < 24) { tile(state,content,NO); continue; }
+        if (!full || h < 35 || h > 135 || content.layer.cornerRadius > 0) { tile(state,content,NO); continue; }
         BOOL selected = [(id)cell isSelected] || [(id)cell isHighlighted];
         if (selected) { tile(state,content,NO); continue; }
+        PVPane *existing = objc_getAssociatedObject(content,&rowKey);
+        CGFloat fastMargin = MIN(7,MAX(0,(w-150)*.04));
+        if (!state.deep && existing && !existing.hidden && existing.superview == content &&
+            CGRectEqualToRect(existing.frame,CGRectInset(content.bounds,fastMargin,2.5))) {
+            [existing sample:state.sample inWall:state.wall]; continue;
+        }
         UIBackgroundConfiguration *config = [(id)cell backgroundConfiguration];
+        if (config.customView || config.image || config.visualEffect || containsOtherPane(content,0)) {
+            tile(state,content,NO); continue;
+        }
         if (config && !config.customView && !config.image && !config.visualEffect &&
             (!config.backgroundColor || neutral(config.backgroundColor))) {
-            [state.configs setObject:config forKey:cell];
+            if (![state.configs objectForKey:cell]) [state.configs setObject:[config copy] forKey:cell];
             UIBackgroundConfiguration *copy = [config copy];
             copy.backgroundColor = UIColor.clearColor;
             [(id)cell setBackgroundConfiguration:copy];
@@ -402,48 +439,124 @@ static void decorateRows(PVSurfaceState *state, UIView *parent, int depth) {
             [state clearPanel:bg]; clearShells(state,bg,w,0);
         }
         clearShells(state,content,w,0);
-        tile(state,content,h <= 360);
+        tile(state,content,YES);
     }
 }
 void PVXWallList(UIScrollView *sv) {
     PVSurfaceState *state = objc_getAssociatedObject(sv,&listKey);
     if (!state || state.updating || state.list != sv || ![sv isDescendantOfView:state.root]) return;
     state.updating = YES;
+    CFTimeInterval now = CACurrentMediaTime();
+    BOOL moving = sv.dragging || sv.decelerating || !CGPointEqualToPoint(sv.contentOffset,state.priorOffset);
+    BOOL resized = !CGSizeEqualToSize(state.priorSize,sv.bounds.size);
+    if (!resized && now < state.nextPass && fabs(sv.contentInset.bottom-state.appliedBottom)<.5) {
+        // The mask follows scrolling every frame. Row work is coalesced,
+        // including a trailing pass even if scrolling stops immediately.
+        if (state.clip && state.clip == sv.layer.mask && !CGPointEqualToPoint(state.clip.frame.origin,sv.bounds.origin)) {
+            [CATransaction begin]; [CATransaction setDisableActions:YES];
+            CGRect f = state.clip.frame; f.origin = sv.bounds.origin; state.clip.frame = f;
+            [CATransaction commit];
+        }
+        if (!state.coalesced) {
+            state.coalesced = YES;
+            __weak UIScrollView *weakList = sv;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((state.nextPass-now)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+                state.coalesced = NO;
+                UIScrollView *current = weakList;
+                if (current && objc_getAssociatedObject(current,&listKey) == state) PVXWallList(current);
+            });
+        }
+        state.updating = NO; return;
+    }
+    state.nextPass = now+1.0/30.0;
+    state.deep = resized || !moving || now>=state.nextDeep;
+    if (state.deep) state.nextDeep = now+.20;
+    state.priorSize = sv.bounds.size;
+    state.priorOffset = sv.contentOffset;
+    state.passCount++;
     [state fitTabBar];
     [state clearPanel:sv];
-    if ([sv isKindOfClass:UITableView.class]) {
+    if (state.deep && [sv isKindOfClass:UITableView.class]) {
         UITableView *table = (id)sv;
         decorateHeader(state,table.tableHeaderView);
         decorateHeader(state,table.tableFooterView);
     }
     if (isList(sv)) {
         UIView *background = [(id)sv backgroundView];
-        if (background && background != state.wall) {
+        if (background && background != state.wall && [background isMemberOfClass:UIView.class] && !background.subviews.count && !background.layer.contents) {
             [state clearPanel:background];
             clearShells(state,background,sv.bounds.size.width,0);
         }
         decorateRows(state,sv,0);
-    } else {
-        clearShells(state,sv,sv.bounds.size.width,0);
-        for (UIView *section in sv.subviews) {
-            if ([section isMemberOfClass:UIView.class] && section.bounds.size.width >= sv.bounds.size.width*.8 &&
-                section.bounds.size.height >= 40 && section.bounds.size.height <= 300 && section.subviews.count)
-                tile(state,section,YES);
-        }
     }
     state.updating = NO;
 }
 
-// Locate a search strip by its visible title or a system search control.
+// Never draw a second field around the native back / editing / QR strip.
+static __weak UITextField *editingSearch;
+static BOOL nativeInput(UIView *v, int level) {
+    if (!v || level>8 || v.hidden || v.alpha < .05 || [v isKindOfClass:UIScrollView.class] ||
+        [v isKindOfClass:UIImageView.class] || [v isKindOfClass:PVPane.class] ||
+        [v isKindOfClass:UITableViewCell.class] || [v isKindOfClass:UICollectionViewCell.class]) return NO;
+    if ([v isKindOfClass:UITextField.class] || [v isKindOfClass:UISearchBar.class] || [v isKindOfClass:UITextView.class]) return YES;
+    for (UIView *child in v.subviews) if (nativeInput(child,level+1)) return YES;
+    return NO;
+}
+static BOOL hasTopTextInput(UIView *v, UIWindow *w, int level) {
+    if (!v || !w || level>8 || v.hidden || v.alpha < .05 || [v isKindOfClass:PVPane.class] ||
+        [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UITableViewCell.class] ||
+        [v isKindOfClass:UICollectionViewCell.class]) return NO;
+    if ([v isKindOfClass:UITextField.class] || [v isKindOfClass:UISearchBar.class]) {
+        CGRect r = [v convertRect:v.bounds toView:w];
+        if (!CGRectIsEmpty(r) && CGRectGetMidY(r) <= w.safeAreaInsets.top + 100) return YES;
+    }
+    if ([v isKindOfClass:UIScrollView.class] && ![v isKindOfClass:UISearchBar.class]) return NO;
+    for (UIView *child in v.subviews) if (hasTopTextInput(child,w,level+1)) return YES;
+    return NO;
+}
+static void watchSearch(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center addObserverForName:UITextFieldTextDidBeginEditingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+            UITextField *field = note.object;
+            UIWindow *w = field.window;
+            if (!w || CGRectGetMidY([field convertRect:field.bounds toView:w]) > w.safeAreaInsets.top+100) return;
+            editingSearch = field;
+            for (UIViewController *vc in tabs.allObjects) if (vc.viewIfLoaded.window == w) {
+                PVSurfaceState *state = objc_getAssociatedObject(vc,&rootKey);
+                [state.search removeFromSuperview]; [state.tools removeFromSuperview];
+                [vc.view setNeedsLayout];
+            }
+            [w.rootViewController.viewIfLoaded setNeedsLayout];
+        }];
+        [center addObserverForName:UITextFieldTextDidEndEditingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+            if (note.object != editingSearch) return;
+            editingSearch = nil;
+            dispatch_async(dispatch_get_main_queue(),^{
+                for (UIViewController *vc in tabs.allObjects)
+                    if (vc.viewIfLoaded.window) [vc.view setNeedsLayout];
+            });
+        }];
+    });
+}
+BOOL PVXSearchIsEditing(UIViewController *vc) {
+    UIWindow *w = vc.viewIfLoaded.window;
+    if (!w) return NO;
+    if (editingSearch && editingSearch.window == w && editingSearch.isFirstResponder) return YES;
+    return hasTopTextInput(vc.viewIfLoaded, w, 0);
+}
+// Only a passive search prompt in the top strip is eligible for added glass.
 static UIView *searchHost(UIView *v, CGFloat width, int depth) {
-    if (!v || depth > 7 || v.hidden || [v isKindOfClass:PVPane.class] || [v isKindOfClass:UIImageView.class]) return nil;
+    if (!v || depth > 5 || v.hidden || [v isKindOfClass:PVPane.class] || [v isKindOfClass:UIImageView.class]) return nil;
     if ([v isKindOfClass:UIScrollView.class] && ![v isKindOfClass:UISearchBar.class]) return nil;
-    BOOL found = [v isKindOfClass:UISearchBar.class] || [v isKindOfClass:UISearchTextField.class];
+    if ([v isKindOfClass:UISearchBar.class] || [v isKindOfClass:UITextField.class]) return nil;
     NSString *label = [v isKindOfClass:UILabel.class] ? ((UILabel *)v).text :
         [v isKindOfClass:UITextField.class] ? ((UITextField *)v).placeholder :
         [v isKindOfClass:UIButton.class] ? ((UIButton *)v).currentTitle : nil;
     NSString *text = [label.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (found || [text isEqual:@"tìm kiếm"] || [text isEqual:@"search"]) {
+    if ([text isEqual:@"tìm kiếm"] || [text isEqual:@"search"]) {
+        if (v.window && CGRectGetMidY([v convertRect:v.bounds toView:v.window]) > v.window.safeAreaInsets.top + 78) return nil;
         UIView *host = v.superview;
         while (host && host.bounds.size.height <= 112) {
             if (host.bounds.size.width >= width*.84 && host.bounds.size.height >= 34 &&
@@ -459,14 +572,14 @@ static UIView *searchHost(UIView *v, CGFloat width, int depth) {
     return nil;
 }
 
+static UIColor *barAccent;
 static void applySearch(UIViewController *vc, PVSurfaceState *state) {
     CGFloat w = vc.view.bounds.size.width;
     UIView *host = searchHost(vc.view,w,0);
     if (!host && vc.navigationController.topViewController == vc)
         host = searchHost(vc.navigationController.navigationBar,w,0);
-    if (!host && [state.list isKindOfClass:UITableView.class])
-        host = searchHost(((UITableView *)state.list).tableHeaderView,w,0);
-    if (!host || host.bounds.size.width < 265) {
+
+    if (!host || host.bounds.size.width < 265 || PVXSearchIsEditing(vc) || nativeInput(host,0)) {
         [state.search removeFromSuperview]; [state.tools removeFromSuperview]; return;
     }
     if (![host isKindOfClass:UINavigationBar.class]) {
@@ -480,11 +593,17 @@ static void applySearch(UIViewController *vc, PVSurfaceState *state) {
     // Keep the native controls and hit areas exactly where the app laid them out.
     CGFloat tail = 0;
     for (UIView *child in host.subviews) {
-        if (child.hidden || [child isKindOfClass:PVPane.class] || child.bounds.size.width > 125) continue;
-        if (CGRectGetMidX(child.frame) > width*.72 && child.bounds.size.height >= 16)
+        if (child.hidden || ![child isKindOfClass:UIControl.class] || [child isKindOfClass:UITextField.class] ||
+            child.bounds.size.width > 64 || child.bounds.size.width < 20) continue;
+        if (CGRectGetMidX(child.frame) > width*.72 && child.bounds.size.height >= 16) {
             tail = MAX(tail,width-CGRectGetMinX(child.frame)+5);
+            if (barAccent && [child isKindOfClass:UIButton.class] && ![child.tintColor isEqual:barAccent]) {
+                UIImage *icon = ((UIButton *)child).currentImage;
+                if (icon.isSymbolImage || icon.renderingMode == UIImageRenderingModeAlwaysTemplate) child.tintColor = barAccent;
+            }
+        }
     }
-    tail = tail ? MAX(51,MIN(124,tail)) : 0;
+    tail = tail > 0 && tail <= 134 ? MAX(50,tail) : 0;
     place(state.search,host,CGRectMake(6,y,width-12-tail,height),height/2);
     if (tail) place(state.tools,host,CGRectMake(width-tail,y,tail-6,height),height/2);
     else [state.tools removeFromSuperview];
@@ -504,6 +623,7 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
             accent = [UIColor colorWithRed:((rgb>>16)&255)/255. green:((rgb>>8)&255)/255. blue:(rgb&255)/255. alpha:1];
     });
     if (accent) {
+        barAccent = accent;
         UITabBar *bar = vc.tabBarController.tabBar;
         if (![bar.tintColor isEqual:accent]) bar.tintColor = accent;
         UINavigationBar *nav = vc.navigationController.navigationBar;
@@ -513,8 +633,9 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
     UIScrollView *list = mainList(root,root.bounds.size,0);
     BOOL tab = vc.tabBarController && (vc.parentViewController == vc.tabBarController ||
         vc.navigationController.viewControllers.firstObject == vc);
-    if (!tab && !list) return;
-    if (!tabs) tabs = NSHashTable.weakObjectsHashTable;
+    if (!list && !tab) return;
+    if (isList(root) && [(id)root backgroundView] && !objc_getAssociatedObject(vc,&rootKey)) return;
+    if (!tabs) { tabs = NSHashTable.weakObjectsHashTable; watchSearch(); }
     [tabs addObject:vc];
     BOOL glassEnabled = PVXListGlassActive(vc);
     if ([prefs() boolForKey:@"pvx.appwall"] && !appImage) appImage = [UIImage imageWithContentsOfFile:PVXAppWallURL().path];
@@ -537,10 +658,7 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
             [(id)root setBackgroundView:s.wall];
         } else [root insertSubview:s.wall atIndex:0];
     }
-    if (s.wall && isList(root) && [(id)root backgroundView] != s.wall) {
-        s.previous = [(id)root backgroundView];
-        [(id)root setBackgroundView:s.wall];
-    }
+    if (s.wall && isList(root) && ![(id)root backgroundView]) [(id)root setBackgroundView:s.wall];
     if (s.wall && !isList(root)) {
         if (root.subviews.firstObject != s.wall) [root sendSubviewToBack:s.wall];
         if (!CGRectEqualToRect(s.wall.frame,root.bounds)) s.wall.frame = root.bounds;
@@ -553,50 +671,57 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
     }
     if (list) for (UIView *v = list.superview; v && v != root && [v isDescendantOfView:root]; v = v.superview)
         if (v.bounds.size.width >= root.bounds.size.width*.8) [s clearPanel:v];
-    if (s.wall && ![root isKindOfClass:UIScrollView.class]) clearShells(s,root,root.bounds.size.width,0);
-    if (glassEnabled) applySearch(vc,s);
+
+    if (glassEnabled && tabPage(vc)) applySearch(vc,s);
     s.updating = NO;
     if (list) PVXWallList(list);
 }
 
 BOOL PVXHasSearchGlass(UIViewController *vc) {
     PVSurfaceState *state = objc_getAssociatedObject(vc,&rootKey);
-    return state.search.superview != nil;
+    return state.search.superview != nil || (PVXListGlassActive(vc) && tabPage(vc) && vc.viewIfLoaded.bounds.size.width < 265);
 }
 
-// Put the personal settings shortcut in the profile header, or beside the
-// native settings item. Never cover the last item of a scrolling list.
+// Look for a free rectangle, never stack the PV shortcut over a native action.
+static BOOL freeSlot(UIView *host, UIButton *button, CGRect rect, int depth) {
+    if (!CGRectContainsRect(host.bounds,rect) && depth==0) return NO;
+    for (UIView *v in host.subviews) {
+        if (v == button || v.hidden || v.alpha < .05 || [v isKindOfClass:PVPane.class] ||
+            !CGRectIntersectsRect(rect,v.frame)) continue;
+        if ([v isKindOfClass:UIControl.class] || [v isKindOfClass:UILabel.class] ||
+            [v isKindOfClass:UIImageView.class] || v.gestureRecognizers.count || v.isAccessibilityElement) return NO;
+        if (depth>=4 || !freeSlot(v,button,[host convertRect:rect toView:v],depth+1)) return NO;
+    }
+    return YES;
+}
 void PVXPlaceQuickButton(UIViewController *vc, UIButton *button) {
     UIView *root = vc.viewIfLoaded;
     if (!root || !button) return;
     UIScrollView *list = mainList(root,root.bounds.size,0);
     UIView *header = [list isKindOfClass:UITableView.class] ? ((UITableView *)list).tableHeaderView : nil;
-    UIView *host = nil;
-    CGRect frame = CGRectZero;
-    if (header.bounds.size.height >= 110 && header.bounds.size.width >= 260 &&
-        header.userInteractionEnabled && ![header isKindOfClass:UIStackView.class]) {
-        host = header;
-        frame = CGRectMake(header.bounds.size.width-57,18,34,34);
-    } else {
-        UIView *bar = searchHost(root,root.bounds.size.width,0);
-        if (bar && bar.userInteractionEnabled && ![bar isKindOfClass:UINavigationBar.class]) {
-            CGFloat edge = bar.bounds.size.width-52;
-            for (UIView *v in bar.subviews) {
-                if (v == button || v.hidden || [v isKindOfClass:PVPane.class]) continue;
-                if (v.frame.origin.x > bar.bounds.size.width*.6 && v.bounds.size.width < 102)
-                    edge = MIN(edge,CGRectGetMinX(v.frame));
-            }
-            host = bar;
-            frame = CGRectMake(edge-40,bar.bounds.size.height-MIN(24,bar.bounds.size.height/2)-17,34,34);
-        } else {
-            host = root;
-            frame = CGRectMake(CGRectGetMaxX(root.bounds)-root.safeAreaInsets.right-95,
-                               CGRectGetMinY(root.bounds)+root.safeAreaInsets.top+6,34,34);
+    UIView *bar = searchHost(root,root.bounds.size.width,0);
+    if (PVXSearchIsEditing(vc) || nativeInput(bar,0)) bar = nil;
+    for (int location=0;location<2;location++) {
+        UIView *host = location == 0 ? header : bar;
+        if (!host || host.hidden || !host.userInteractionEnabled || [host isKindOfClass:UIStackView.class] ||
+            [host isKindOfClass:UINavigationBar.class] || host.bounds.size.width < 260) continue;
+        BOOL top = host == header;
+        if (top && host.bounds.size.height < 105) continue;
+        CGFloat y = top ? 18 : host.bounds.size.height-MIN(24,host.bounds.size.height*.5)-17;
+        for (NSInteger i=0;i<3;i++) {
+            CGFloat x = top ? host.bounds.size.width-57 : host.bounds.size.width-89;
+            if (top) { if (i == 1) x = 23; if (i == 2) y += 45; }
+            else x -= 8*i;
+            CGRect f = CGRectMake(x,y,34,34);
+            if (!freeSlot(host,button,CGRectInset(f,-3,-2),0)) continue;
+            if (button.superview!=host) [host addSubview:button];
+            if (!CGRectEqualToRect(button.frame,f)) button.frame = f;
+            if (host.subviews.lastObject != button) [host bringSubviewToFront:button];
+            return;
         }
     }
-    if (button.superview != host) [host addSubview:button];
-    if (!CGRectEqualToRect(button.frame,frame)) button.frame = frame;
-    if (host.subviews.lastObject != button) [host bringSubviewToFront:button];
+    // The existing menu gestures still work when there is no free slot.
+    [button removeFromSuperview];
 }
 
 void PVXRefreshSurfaces(void) {

@@ -201,9 +201,25 @@ static void exerciseProfile(UIWindow *window, UITabBarController *tabs, ProfileF
                 [nav pushViewController:detail animated:NO];
                 [window layoutIfNeeded]; [detail.view layoutIfNeeded]; [detail.table layoutIfNeeded];
                 PVXApplyAppWallpaper(detail);
-                if (!PVXListGlassActive(detail) || !PVXHasSearchGlass(detail)) {
-                    styleResult(@"FAIL detail page"); return;
+                if (PVXListGlassActive(detail) || PVXHasSearchGlass(detail)) {
+                    styleResult(@"FAIL detail page should not get glass"); return;
                 }
+                [nav popViewControllerAnimated:NO];
+                [window layoutIfNeeded]; [me.view layoutIfNeeded];
+                UIView *searchWrap = [[UIView alloc] initWithFrame:CGRectMake(8, 2, 180, 40)];
+                UIView *cur = searchWrap;
+                for (int k = 0; k < 5; k++) {
+                    UIView *inner = [[UIView alloc] initWithFrame:cur.bounds];
+                    [cur addSubview:inner]; cur = inner;
+                }
+                UITextField *searchField = [[UITextField alloc] initWithFrame:cur.bounds];
+                [cur addSubview:searchField];
+                [me.bar addSubview:searchWrap];
+                PVXApplyAppWallpaper(me);
+                if (!PVXSearchIsEditing(me) || PVXHasSearchGlass(me) || panelsIn(me.bar) != 0) {
+                    styleResult([NSString stringWithFormat:@"FAIL search input glass edit=%d has=%d panels=%d",PVXSearchIsEditing(me),PVXHasSearchGlass(me),panelsIn(me.bar)]); return;
+                }
+                [searchWrap removeFromSuperview];
                 [d setBool:NO forKey:PVInboxGlassKey]; PVXRefreshSurfaces();
                 if (panelsIn(head) || panelsIn(first.contentView) || ![head.backgroundColor isEqual:UIColor.systemBackgroundColor]) {
                     styleResult(@"FAIL profile restore"); return;

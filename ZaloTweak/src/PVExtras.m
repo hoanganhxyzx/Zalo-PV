@@ -538,7 +538,7 @@ void PVXApplyPendingRestore(void) {
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     if (s == 0) return @"Người khác không thấy \"Đã xem\" và \"Đang nhập\" của bạn. Muốn ẩn cả trạng thái online, dùng mục \"Hiện trạng thái truy cập\" trong Cài đặt → Quyền riêng tư của chính Zalo.";
     if (s == 2) return @"Thử nghiệm. Đổi xong thoát hẳn Zalỏ rồi mở lại. Nếu có tab mở sai, hãy bật lại tab đó.";
-    if (s == 3) return @"Ảnh nền riêng của khung chat được ưu tiên hơn nền chung. Màu nhấn áp dụng cho thanh điều hướng, thanh tab và bong bóng tin nhắn kính.";
+    if (s == 3) return @"Ảnh nền riêng của khung chat được ưu tiên hơn nền chung. Màu nhấn dùng cho thanh điều hướng, thanh tab, biểu tượng tìm kiếm tương thích và bong bóng kính.";
     if (s == 4) return @"Kính thật của iOS 26 (máy cũ hơn dùng kiểu kính vẽ). Đổi xong mở lại khung chat hoặc màn hình đó. Ý tưởng từ ZaloLiquidGlass của LSNguyen.";
     return nil;
 }
@@ -568,7 +568,7 @@ void PVXApplyPendingRestore(void) {
     if (ip.section == 0) { title = @"Bật Ghost Mode"; detail = @"Ẩn Đã xem và Đang nhập"; icon = @"eye.slash.fill"; key = kGhost; }
     else if (ip.section == 1 && ip.row == 0) { title = @"Che màn hình khi ra đa nhiệm"; detail = @"Làm mờ Zalo khi vuốt lên xem các app đang mở"; icon = @"rectangle.on.rectangle.slash"; key = kBlur; }
     else if (ip.section == 1) { title = @"Hỏi lại trước khi gọi"; detail = @"Tránh bấm nhầm gọi thoại / video"; icon = @"phone.badge.checkmark"; key = kCallConfirm; }
-    else if (ip.section == 4 && ip.row == 3) { title = @"Kính trên các tab và danh sách"; detail = @"Thanh tìm kiếm, thẻ cá nhân và các hàng trong danh sách"; icon = @"rectangle.stack"; key = PVInboxGlassKey; }
+    else if (ip.section == 4 && ip.row == 3) { title = @"Kính trên các tab và danh sách"; detail = @"Năm tab chính và danh sách liên hệ tương thích"; icon = @"rectangle.stack"; key = PVInboxGlassKey; }
     else if (ip.section == 4 && ip.row == 0) { title = @"Bong bóng tin nhắn kính"; detail = @"Tin nhắn chữ, thoại trong khung chat"; icon = @"bubble.left.and.bubble.right.fill"; key = PVGlassBubbleKey; }
     else if (ip.section == 4 && ip.row == 2) { title = @"Thanh tab chỉ có biểu tượng"; detail = @"Bỏ chữ dưới biểu tượng, gọn như iOS 26"; icon = @"dock.rectangle"; key = PVGlassIconTabsKey; }
     else if (ip.section == 4) { title = @"Nút kính trên thanh tiêu đề"; detail = @"Viên kính sau các nút tròn ở đầu màn hình"; icon = @"capsule.fill"; key = PVGlassHeaderKey; }
@@ -645,13 +645,17 @@ void PVXApplyPendingRestore(void) {
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
     [picker dismissViewControllerAnimated:YES completion:nil];
     NSItemProvider *ip = results.firstObject.itemProvider;
-    if (![ip canLoadObjectOfClass:UIImage.class]) return;
+    if (!results.count) return;
+    if (![ip canLoadObjectOfClass:UIImage.class]) { [PVBookUI toast:@"Không đọc được ảnh đã chọn."]; return; }
     BOOL app = _pickApp;
     [ip loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> obj, NSError *e) {
-        if (![(id)obj isKindOfClass:UIImage.class]) return;
-        UIImage *img = (UIImage *)obj;
+        UIImage *img = [(id)obj isKindOfClass:UIImage.class] ? (UIImage *)obj : nil;
+        if (e || !img || !isfinite(img.size.width) || !isfinite(img.size.height) || img.size.width<=0 || img.size.height<=0) {
+            dispatch_async(dispatch_get_main_queue(),^{ [PVBookUI toast:@"Không tải được ảnh. Hãy thử một ảnh khác."]; });
+            return;
+        }
         CGFloat k = MIN(1, 2000 / MAX(img.size.width, img.size.height));
-        CGSize s = CGSizeMake(round(img.size.width * k), round(img.size.height * k));
+        CGSize s = CGSizeMake(MAX(1,round(img.size.width * k)), MAX(1,round(img.size.height * k)));
         UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat]; fmt.scale = 1; fmt.opaque = YES;
         UIImage *small = [[[UIGraphicsImageRenderer alloc] initWithSize:s format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) { [img drawInRect:CGRectMake(0, 0, s.width, s.height)]; }];
         BOOL ok = [UIImageJPEGRepresentation(small, 0.88) writeToURL:app ? PVXAppWallURL() : PVXWallURL() atomically:YES];
