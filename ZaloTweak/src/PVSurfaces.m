@@ -73,84 +73,72 @@ static UIImage *glassSample(UIImage *image) {
         [image drawInRect:(CGRect){CGPointZero,size}];
     }];
 }
-@interface PVPane : UIVisualEffectView
+// Lightweight static frosted-glass panel for list rows. Avoids UIGlassEffect
+// inside reusable cells (which replays its appear animation on every cell reuse
+// and causes visible flickering and scroll stutter on iOS 26).
+@interface PVPane : UIView
 - (void)sample:(UIImage *)image inWall:(UIImageView *)wall;
 @end
 @implementation PVPane {
-    CALayer *_refraction;
     CAGradientLayer *_glint;
 }
 - (instancetype)init {
-    UIVisualEffect *effect = nil;
-    Class glass = NSClassFromString(@"UIGlassEffect");
-    if (!UIAccessibilityIsReduceTransparencyEnabled() && [glass respondsToSelector:@selector(effectWithStyle:)])
-        effect = ((id (*)(id, SEL, NSInteger))objc_msgSend)(glass,@selector(effectWithStyle:),1);
-    if (!effect) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
-    if ((self = [super initWithEffect:effect])) {
+    if ((self = [super initWithFrame:CGRectZero])) {
         self.userInteractionEnabled = NO;
         self.accessibilityElementsHidden = YES;
         self.clipsToBounds = YES;
+        self.opaque = NO;
         self.layer.cornerCurve = kCACornerCurveContinuous;
-        self.layer.borderWidth = .8;
-        // Clear native glass refracts the wallpaper. Keep text legible even on
-        // saturated photos, with the wash confined to this background panel.
-        self.contentView.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits){
-            return traits.userInterfaceStyle == UIUserInterfaceStyleDark ?
-                [UIColor colorWithWhite:.075 alpha:.47] : [UIColor colorWithWhite:1 alpha:.61];
-        }];
-        _refraction = [CALayer layer];
-        _refraction.magnificationFilter = kCAFilterLinear;
+        self.layer.borderWidth = 0.65;
         _glint = [CAGradientLayer layer];
-        _glint.startPoint = CGPointMake(.1,0);
-        _glint.endPoint = CGPointMake(.2,1);
-        _glint.locations = @[@0,@.24,@.86,@1];
-        [self.contentView.layer addSublayer:_refraction];
-        [self.contentView.layer addSublayer:_glint];
+        _glint.startPoint = CGPointMake(0.15, 0.0);
+        _glint.endPoint = CGPointMake(0.25, 1.0);
+        _glint.locations = @[@0, @0.28, @0.84, @1];
+        [self.layer addSublayer:_glint];
         [self rim];
     }
     return self;
 }
 - (void)rim {
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    self.layer.borderColor = [UIColor colorWithWhite:1 alpha:dark ? .27 : .78].CGColor;
-    _refraction.opacity = dark ? .38 : .28;
-    _glint.colors = @[(id)[UIColor colorWithWhite:1 alpha:dark ? .14 : .32].CGColor,
-                      (id)[UIColor colorWithWhite:1 alpha:dark ? .045 : .09].CGColor,
-                      (id)[UIColor colorWithWhite:1 alpha:.015].CGColor,
-                      (id)[UIColor colorWithWhite:1 alpha:dark ? .07 : .23].CGColor];
+    self.backgroundColor = dark ? [UIColor colorWithWhite:0.06 alpha:0.56] : [UIColor colorWithWhite:1.0 alpha:0.68];
+    self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:dark ? 0.22 : 0.72].CGColor;
+    _glint.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:dark ? 0.13 : 0.30].CGColor,
+                      (id)[UIColor colorWithWhite:1.0 alpha:dark ? 0.04 : 0.08].CGColor,
+                      (id)[UIColor colorWithWhite:1.0 alpha:0.01].CGColor,
+                      (id)[UIColor colorWithWhite:1.0 alpha:dark ? 0.06 : 0.18].CGColor];
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
-    [CATransaction begin]; [CATransaction setDisableActions:YES];
-    _refraction.frame = _glint.frame = self.contentView.bounds;
-    [CATransaction commit];
+    if (!CGRectEqualToRect(_glint.frame, self.bounds)) {
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        _glint.frame = self.bounds;
+        [CATransaction commit];
+    }
 }
 - (void)sample:(UIImage *)image inWall:(UIImageView *)wall {
-    if (!image || !wall || CGRectIsEmpty(wall.bounds) || CGRectIsEmpty(self.bounds) || UIAccessibilityIsReduceTransparencyEnabled()) {
-        if (_refraction.contents) _refraction.contents = nil;
-        return;
-    }
-    CGSize size = wall.image.size;
-    if (size.width < 1 || size.height < 1) return;
-    CGFloat zoom = MAX(wall.bounds.size.width/size.width,wall.bounds.size.height/size.height);
-    CGRect r = [self convertRect:self.bounds toView:wall];
-    if (CGRectIsNull(r) || !CGRectIntersectsRect(wall.bounds,r)) return;
-    // Match aspect-fill geometry, with a slight magnification at the rim.
-    CGFloat x = .5+(CGRectGetMidX(r)-CGRectGetMidX(wall.bounds))/(size.width*zoom);
-    CGFloat y = .5+(CGRectGetMidY(r)-CGRectGetMidY(wall.bounds))/(size.height*zoom);
-    CGFloat w = .96*r.size.width/(size.width*zoom), h = .93*r.size.height/(size.height*zoom);
-    CGRect crop = CGRectMake(MAX(0,MIN(1-w,x-w*.5)),MAX(0,MIN(1-h,y-h*.5)),w,h);
-    [CATransaction begin]; [CATransaction setDisableActions:YES];
-    if (_refraction.contents != (__bridge id)image.CGImage) _refraction.contents = (__bridge id)image.CGImage;
-    if (!CGRectEqualToRect(_refraction.contentsRect,crop)) _refraction.contentsRect = crop;
-    [CATransaction commit];
+    (void)image; (void)wall;
 }
-- (void)traitCollectionDidChange:(UITraitCollection *)prev { [super traitCollectionDidChange:prev]; [self rim]; }
+- (void)traitCollectionDidChange:(UITraitCollection *)prev {
+    [super traitCollectionDidChange:prev];
+    if (prev.userInterfaceStyle != self.traitCollection.userInterfaceStyle) [self rim];
+}
 @end
 
 static void place(PVPane *panel, UIView *host, CGRect frame, CGFloat radius) {
-    if (panel.superview != host) [host insertSubview:panel atIndex:0];
-    else if (![host.subviews.firstObject isKindOfClass:PVPane.class]) [host sendSubviewToBack:panel];
+    panel.layer.zPosition = 0.0;
+    UIView *bgSub = nil;
+    if ([host isKindOfClass:UINavigationBar.class]) {
+        for (UIView *sub in host.subviews) {
+            if ([NSStringFromClass(sub.class) containsString:@"BarBackground"]) { bgSub = sub; break; }
+        }
+    }
+    if (panel.superview != host) {
+        if (bgSub) [host insertSubview:panel aboveSubview:bgSub];
+        else [host insertSubview:panel atIndex:0];
+    } else if (!bgSub && ![host.subviews.firstObject isKindOfClass:PVPane.class]) {
+        [host sendSubviewToBack:panel];
+    }
     if (!CGRectEqualToRect(panel.frame,frame)) panel.frame = frame;
     if (panel.layer.cornerRadius != radius) panel.layer.cornerRadius = radius;
 }
@@ -545,13 +533,14 @@ static void decorateRows(PVSurfaceState *state, UIView *parent, int depth) {
         BOOL full = cell.bounds.size.width >= state.list.bounds.size.width*.65 || w >= state.list.bounds.size.width*.7;
         if (!full || h < 35 || h > 135 || content.layer.cornerRadius > 0) { tile(state,content,NO); continue; }
         BOOL selected = [(id)cell isSelected] || [(id)cell isHighlighted];
-        if (selected) { tile(state,content,NO); continue; }
         PVPane *existing = objc_getAssociatedObject(content,&rowKey);
         CGFloat fastMargin = MIN(7,MAX(0,(w-150)*.04));
-        if (!state.deep && existing && !existing.hidden && existing.superview == content &&
+        if (existing && !existing.hidden && existing.superview == content &&
             CGRectEqualToRect(existing.frame,CGRectInset(content.bounds,fastMargin,2.5))) {
-            [existing sample:state.sample inWall:state.wall]; continue;
+            if (selected) { tile(state,content,NO); }
+            continue;
         }
+        if (selected) { tile(state,content,NO); continue; }
         UIBackgroundConfiguration *config = [(id)cell backgroundConfiguration];
         if (config.customView || config.image || config.visualEffect || containsOtherPane(content,0)) {
             tile(state,content,NO); continue;
@@ -854,6 +843,18 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
         [s clearPanel:root];
         if (vc.navigationController.topViewController == vc && tabPage(vc))
             pvMakeNavBarClear(vc.navigationController.navigationBar);
+        // Also clear any custom non-UINavigationBar top strip (e.g. Zalo's #222222 header bar).
+        CGFloat topLimit = (root.window ? root.window.safeAreaInsets.top : 48.0) + 64.0;
+        for (UIView *sub in root.subviews) {
+            if (sub.hidden || sub == s.wall || sub == list || [sub isKindOfClass:PVPane.class] ||
+                [sub isKindOfClass:UITabBar.class] || [sub isKindOfClass:UILabel.class] ||
+                [sub isKindOfClass:UIImageView.class] || [sub isKindOfClass:UIControl.class]) continue;
+            if (sub.frame.origin.y <= topLimit && sub.bounds.size.width >= root.bounds.size.width * 0.85 &&
+                sub.bounds.size.height >= 34.0 && sub.bounds.size.height <= 130.0) {
+                [s clearPanel:sub];
+                clearShells(s, sub, root.bounds.size.width, 0);
+            }
+        }
         CFTimeInterval shellNow = CACurrentMediaTime();
         BOOL shellChanged = !CGSizeEqualToSize(s.shellSize,root.bounds.size) || s.shellCount != root.subviews.count;
         if (![root isKindOfClass:UIScrollView.class] && (shellChanged || shellNow >= s.nextShell)) {
@@ -1014,7 +1015,7 @@ static BOOL pvIsInsideCell(UIView *v) {
 }
 UIColor *PVXFilterViewBgColor(UIView *v, UIColor *color) {
     static BOOL inFilter;
-    if (inFilter || !v || !v.window || !color || !NSThread.isMainThread) return color;
+    if (inFilter || !v || !color || !NSThread.isMainThread) return color;
     if ([v isKindOfClass:PVPane.class] || [v isKindOfClass:UIControl.class] ||
         [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class] ||
         [v isKindOfClass:UIVisualEffectView.class] || [v isKindOfClass:UITabBar.class] ||
@@ -1024,6 +1025,14 @@ UIColor *PVXFilterViewBgColor(UIView *v, UIColor *color) {
     BOOL appWall = [prefs() boolForKey:@"pvx.appwall"];
     BOOL chatWall = [prefs() boolForKey:@"pvx.wall"];
     if (!appWall && !chatWall) return color;
+    // Allow pre-window clearing only for Zalo's own cell subclasses (never UIKit/PV cells).
+    if (!v.window) {
+        BOOL isZaloCell = ([v isKindOfClass:UITableViewCell.class] || [v isKindOfClass:UICollectionViewCell.class]) &&
+                          ![vCls hasPrefix:@"UI"] && ![vCls hasPrefix:@"_UI"];
+        if (!isZaloCell || !appWall || !neutralFor(color, v.traitCollection)) return color;
+        v.opaque = NO;
+        return UIColor.clearColor;
+    }
     inFilter = YES;
     UIColor *out = color;
     if (neutralFor(color, v.traitCollection)) {
@@ -1060,19 +1069,34 @@ BOOL PVXShouldKeepCellClear(UIView *cell, UIColor *color) {
 }
 void PVXMakeCellTransparent(UIView *cell) {
 #if !TARGET_OS_SIMULATOR
-    static BOOL loggedCell;
-    if (!loggedCell && cell.window && ([cell isKindOfClass:UITableViewCell.class] || [cell isKindOfClass:UICollectionViewCell.class])) {
-        UIViewController *vc = pvOwningVC(cell);
-        NSString *vcName = vc ? NSStringFromClass(vc.class) : @"-";
-        if (![vcName hasPrefix:@"PV"] && ([vcName containsString:@"More"] || [vcName containsString:@"Profile"] || [vcName containsString:@"Tab"])) {
-            loggedCell = YES;
-            UIView *cv = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
-            UIView *bv = [cell respondsToSelector:@selector(backgroundView)] ? [(id)cell backgroundView] : nil;
-            PVLog(@"ui: cell=%@ vc=%@ active=%d tab=%d bg=%@ cbg=%@ bgv=%@",
-                  NSStringFromClass(cell.class), vcName, pvCellWallActive(cell), vc ? tabPage(vc) : 0,
-                  cell.backgroundColor ? @"set" : @"nil",
-                  cv.backgroundColor ? @"set" : @"nil",
-                  bv ? NSStringFromClass(bv.class) : @"-");
+    if (cell.window && ([cell isKindOfClass:UITableViewCell.class] || [cell isKindOfClass:UICollectionViewCell.class])) {
+        static NSMutableSet<NSString *> *loggedClasses;
+        static dispatch_once_t onceLog;
+        dispatch_once(&onceLog, ^{ loggedClasses = [NSMutableSet set]; });
+        NSString *cellCls = NSStringFromClass(cell.class);
+        if (![loggedClasses containsObject:cellCls] && loggedClasses.count < 12) {
+            UIViewController *vc = pvOwningVC(cell);
+            NSString *vcName = vc ? NSStringFromClass(vc.class) : @"-";
+            if (![vcName hasPrefix:@"PV"]) {
+                [loggedClasses addObject:cellCls];
+                UIView *cv = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
+                UIView *bv = [cell respondsToSelector:@selector(backgroundView)] ? [(id)cell backgroundView] : nil;
+                NSMutableString *subDesc = [NSMutableString string];
+                NSUInteger n = 0;
+                for (UIView *sub in (cv ? cv.subviews : cell.subviews)) {
+                    if (n++ >= 3) break;
+                    [subDesc appendFormat:@"%@(%dx%d,bg=%d,c=%d) ",
+                     NSStringFromClass(sub.class), (int)sub.bounds.size.width, (int)sub.bounds.size.height,
+                     sub.backgroundColor != nil && ![sub.backgroundColor isEqual:UIColor.clearColor],
+                     sub.layer.contents != nil];
+                }
+                PVLog(@"ui: cell=%@ vc=%@ active=%d tab=%d bg=%d lbg=%d c=%d cbg=%d cc=%d bgv=%@ subs=[%@]",
+                      cellCls, vcName, pvCellWallActive(cell), vc ? tabPage(vc) : 0,
+                      cell.backgroundColor != nil && ![cell.backgroundColor isEqual:UIColor.clearColor],
+                      cell.layer.backgroundColor != NULL, cell.layer.contents != nil,
+                      cv.backgroundColor != nil && ![cv.backgroundColor isEqual:UIColor.clearColor],
+                      cv.layer.contents != nil, bv ? NSStringFromClass(bv.class) : @"-", subDesc);
+            }
         }
     }
 #endif

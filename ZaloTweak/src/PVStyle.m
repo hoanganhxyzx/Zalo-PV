@@ -177,7 +177,7 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
 @property(nonatomic,strong) AVQueuePlayer *wallPlayer;
 @property(nonatomic,strong) AVPlayerLooper *wallLooper;
 @property(nonatomic,strong) AVPlayerLayer *wallLayer;
-@property(nonatomic,strong) AVAudioPlayer *player;
+@property(nonatomic,strong) AVAudioPlayer *player, *cachedWait, *cachedRing;
 @property(nonatomic) NSUInteger generation, audition;
 @property(nonatomic) BOOL blocked;
 @property(nonatomic,weak) UIWindow *callWindow;
@@ -217,6 +217,7 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
             PVLog(@"style: seeded test sound active=%d", [d boolForKey:PVStyleActive]);
 #endif
         }
+        [engine preloadAudio];
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
         [nc addObserver:engine selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
         [nc addObserver:engine selector:@selector(resume:) name:UIApplicationDidBecomeActiveNotification object:nil];
@@ -261,49 +262,87 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
     [_clearedBgs removeAllObjects];
 }
 - (void)stopPreview { if (_phase == PVIdle) [self silence]; }
+- (void)preloadAudio {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        AVAudioPlayer *w = PVAssetName(PVWaiting).length ? PVLoadPlayer(PVPlayableAudioURL(PVWaiting) ?: PVLocalAsset(PVWaiting)) : nil;
+        AVAudioPlayer *r = PVAssetName(PVRingtone).length ? PVLoadPlayer(PVPlayableAudioURL(PVRingtone) ?: PVLocalAsset(PVRingtone)) : nil;
+        [w prepareToPlay];
+        [r prepareToPlay];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.cachedWait = w;
+            self.cachedRing = r;
+        });
+    });
+}
+- (void)applyHiFiRingbackSession {
+    AVAudioSession *s = AVAudioSession.sharedInstance;
+    if (!self.hasSession) {
+        self.prevCategory = s.category;
+        self.prevMode = s.mode;
+        self.prevOptions = s.categoryOptions;
+        self.hasSession = YES;
+    }
+    // Exit narrowband VoiceChat mode (8kHz phone EQ) while ringing/waiting;
+    // restored immediately on connect/hangup so calls and recording work normally.
+    if ([s.category isEqualToString:AVAudioSessionCategoryPlayAndRecord]) {
+        if (![s.mode isEqualToString:AVAudioSessionModeDefault]) {
+            AVAudioSessionCategoryOptions opts = s.categoryOptions | AVAudioSessionCategoryOptionMixWithOthers;
+            [s setCategory:AVAudioSessionCategoryPlayAndRecord mode:AVAudioSessionModeDefault options:opts error:nil];
+        }
+    } else if ([s.category isEqualToString:AVAudioSessionCategoryAmbient] ||
+               [s.category isEqualToString:AVAudioSessionCategorySoloAmbient]) {
+        [s setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:AVAudioSessionCategoryOptionMixWithOthers error:nil];
+    }
+    [s setActive:YES error:nil];
+#if !TARGET_OS_SIMULATOR && !defined(PV_STYLE_DEMO)
+    PVLog(@"style: hifi session cat=%@ mode=%@ sr=%.0f", s.category, s.mode, s.sampleRate);
+#endif
+}
 - (void)play:(PVAsset)asset preview:(BOOL)preview {
     [self silence];
     if (!PVAssetName(asset).length) return;
     NSUInteger token = _audition;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-        AVAudioPlayer *player = PVLoadPlayer(PVLocalAsset(asset));
-        dispatch_async(dispatch_get_main_queue(),^{
-            if (token != self.audition || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
-            if (preview && (self.blocked || self.phase != PVIdle)) return;
-            if (!preview && self.phase != PVIncoming && self.phase != PVOutgoing) return;
-            if (!player) {
-                if (preview) [PVBookUI toast:@"Không phát được âm thanh lúc này."];
-                return;
+    AVAudioPlayer *pre = !preview ? (asset == PVWaiting ? _cachedWait : (asset == PVRingtone ? _cachedRing : nil)) : nil;
+    void (^startWith)(AVAudioPlayer *) = ^(AVAudioPlayer *player) {
+        if (token != self.audition || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+        if (preview && (self.blocked || self.phase != PVIdle)) return;
+        if (!preview && self.phase != PVIncoming && self.phase != PVOutgoing) return;
+        if (!player) {
+            if (preview) [PVBookUI toast:@"Không phát được âm thanh lúc này."];
+            return;
+        }
+        AVAudioSession *session = AVAudioSession.sharedInstance;
+        if (preview) {
+            if (!self.hasSession) {
+                self.prevCategory = session.category;
+                self.prevMode = session.mode;
+                self.prevOptions = session.categoryOptions;
+                self.hasSession = YES;
             }
-            AVAudioSession *session = AVAudioSession.sharedInstance;
-            if (preview) {
-                if (!self.hasSession) {
-                    self.prevCategory = session.category;
-                    self.prevMode = session.mode;
-                    self.prevOptions = session.categoryOptions;
-                    self.hasSession = YES;
-                }
-                [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:nil];
-                [session setActive:YES error:nil];
-            } else if ([session.category isEqualToString:AVAudioSessionCategoryAmbient] ||
-                       [session.category isEqualToString:AVAudioSessionCategorySoloAmbient]) {
-                // Make ringtone/waiting audible without disturbing CallKit/WebRTC once connected.
-                [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:AVAudioSessionCategoryOptionMixWithOthers error:nil];
-                [session setActive:YES error:nil];
-            }
-            player.volume = PVStyleSetting(PVStyleVolume,0.6f,1);
-            player.numberOfLoops = preview ? 0 : -1;
-            player.delegate = self;
-            if (![player play]) {
-                if (preview) [PVBookUI toast:@"Không phát được âm thanh lúc này."];
-                return;
-            }
-            self.player = player;
-            if (preview) [NSNotificationCenter.defaultCenter postNotificationName:PVPreviewChanged object:self];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(preview ? 30 : 90)*NSEC_PER_SEC),dispatch_get_main_queue(),^{
-                if (token == self.audition) [self silence];
-            });
+            [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:nil];
+            [session setActive:YES error:nil];
+        } else {
+            [self applyHiFiRingbackSession];
+        }
+        player.currentTime = 0;
+        player.volume = PVStyleSetting(PVStyleVolume, 0.8f, 1.0f);
+        player.numberOfLoops = preview ? 0 : -1;
+        player.delegate = self;
+        if (![player play]) {
+            if (preview) [PVBookUI toast:@"Không phát được âm thanh lúc này."];
+            return;
+        }
+        self.player = player;
+        if (preview) [NSNotificationCenter.defaultCenter postNotificationName:PVPreviewChanged object:self];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(preview ? 30 : 90)*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+            if (token == self.audition) [self silence];
         });
+    };
+    if (pre) { startWith(pre); return; }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        AVAudioPlayer *player = PVLoadPlayer(PVPlayableAudioURL(asset) ?: PVLocalAsset(asset));
+        [player prepareToPlay];
+        dispatch_async(dispatch_get_main_queue(),^{ startWith(player); });
     });
 }
 - (void)preview:(PVAsset)asset {
@@ -484,6 +523,7 @@ void PVStyleCallsChanged(CXCallObserver *calls, CXCall *changed) {
 
 void PVStyleStopPreview(void) { [PVStyleEngine.shared stopPreview]; }
 void PVStyleStart(void) { (void)PVStyleEngine.shared; }
+void PVStylePrepareAudioSessionForRingback(void) { [PVStyleEngine.shared applyHiFiRingbackSession]; }
 
 static NSURL *PVStyleReplacementForName(NSString *low, BOOL *isWait) {
     if (!low.length || ![NSUserDefaults.standardUserDefaults boolForKey:PVStyleActive]) return nil;
@@ -735,7 +775,7 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
         UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(0,0,MIN(160,t.bounds.size.width*.36),44)];
         slider.tag = ip.section;
         slider.maximumValue = volume ? 1 : .95;
-        slider.value = PVStyleSetting(volume?PVStyleVolume:PVStyleOpacity,volume ? .6 : .55,slider.maximumValue);
+        slider.value = PVStyleSetting(volume?PVStyleVolume:PVStyleOpacity,volume ? .8 : .55,slider.maximumValue);
         slider.accessibilityLabel = c.textLabel.text;
         [slider addTarget:self action:@selector(slide:) forControlEvents:UIControlEventValueChanged];
         c.accessoryView = slider;
@@ -796,6 +836,7 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
 - (void)finished:(NSString *)error {
     dispatch_async(dispatch_get_main_queue(),^{
         self.importing = NO;
+        if (!error) [PVStyleEngine.shared preloadAudio];
         [self.tableView reloadData]; [self updateHeader];
         if (error) [PVBookUI toast:error];
         else if (![NSUserDefaults.standardUserDefaults boolForKey:PVStyleActive])

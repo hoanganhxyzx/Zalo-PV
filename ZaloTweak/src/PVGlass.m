@@ -322,6 +322,14 @@ void PVGlassHeader(UIViewController *vc) {
     PVCollect(vc.view, w, top, NO, found, 0);
     UINavigationBar *bar = vc.navigationController.navigationBar;
     if (bar && !bar.hidden && vc.navigationController.topViewController == vc) PVCollect(bar, w, top, NO, found, 0);
+#if !TARGET_OS_SIMULATOR
+    static char kHdrLogKey;
+    if (!objc_getAssociatedObject(vc, &kHdrLogKey)) {
+        objc_setAssociatedObject(vc, &kHdrLogKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        PVLog(@"ui: glassHdr vc=%@ found=%lu top=%.0f bar=%d",
+              NSStringFromClass(vc.class), (unsigned long)found.count, top, bar && !bar.hidden);
+    }
+#endif
 
     // Neighbours in one superview share a pill, like iOS 26 groups bar buttons.
     [found sortUsingComparator:^NSComparisonResult(UIControl *a, UIControl *b) {
@@ -367,7 +375,8 @@ void PVGlassHeader(UIViewController *vc) {
         UIView *back = first;
         for (UIControl *c in g) if ([sup.subviews indexOfObject:c] < [sup.subviews indexOfObject:back]) back = c;
         [UIView performWithoutAnimation:^{
-            p.layer.zPosition = -1.0;
+            // Keep zPosition non-negative so an opaque parent backing layer never buries the pill.
+            p.layer.zPosition = 0.0;
             if (p.superview != sup || [sup.subviews indexOfObject:p] > [sup.subviews indexOfObject:back])
                 [sup insertSubview:p belowSubview:back];
             if (!CGRectEqualToRect(p.frame, f)) p.frame = f;
@@ -378,7 +387,7 @@ void PVGlassHeader(UIViewController *vc) {
                 [ctrls addObject:c];
                 if (!objc_getAssociatedObject(c, &kOrigZKey))
                     objc_setAssociatedObject(c, &kOrigZKey, @(c.layer.zPosition), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                if (c.layer.zPosition < 10.0) c.layer.zPosition = 10.0;
+                if (c.layer.zPosition < 1.0) c.layer.zPosition = 1.0;
             }
         }];
     }

@@ -470,14 +470,26 @@ static void PVAttachTabPress(UIView *v) {
 }
 %end
 
+static char kPVStyleReplacedKey;
 %hook AVAudioPlayer
 - (instancetype)initWithContentsOfURL:(NSURL *)url error:(NSError **)outError {
     NSURL *rep = PVStyleReplaceSoundURL(url);
-    return %orig(rep ?: url, outError);
+    id obj = %orig(rep ?: url, outError);
+    if (rep && obj) objc_setAssociatedObject(obj, &kPVStyleReplacedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return obj;
 }
 - (instancetype)initWithContentsOfURL:(NSURL *)url fileTypeHint:(NSString *)utiString error:(NSError **)outError {
     NSURL *rep = PVStyleReplaceSoundURL(url);
-    return %orig(rep ?: url, rep ? nil : utiString, outError);
+    id obj = %orig(rep ?: url, rep ? nil : utiString, outError);
+    if (rep && obj) objc_setAssociatedObject(obj, &kPVStyleReplacedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return obj;
+}
+- (BOOL)play {
+    if (objc_getAssociatedObject(self, &kPVStyleReplacedKey)) {
+        PVStylePrepareAudioSessionForRingback();
+        self.volume = 1.0f;
+    }
+    return %orig;
 }
 %end
 
