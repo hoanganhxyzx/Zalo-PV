@@ -33,9 +33,16 @@ static BOOL isList(UIView *v) {
 static BOOL tabPage(UIViewController *vc) {
     UITabBarController *tabs = vc.tabBarController;
     if (!tabs || [vc isKindOfClass:UINavigationController.class] || [vc isKindOfClass:UITabBarController.class]) return NO;
-    if (vc.parentViewController == tabs && [tabs.viewControllers containsObject:vc]) return YES;
-    UINavigationController *nav = vc.navigationController;
-    return nav && nav.parentViewController == tabs && nav.viewControllers.firstObject == vc;
+    UIViewController *ancestor = vc;
+    for (int i = 0; i < 6 && ancestor; i++) {
+        UIViewController *parent = ancestor.parentViewController;
+        if (parent == tabs && [tabs.viewControllers containsObject:ancestor]) return YES;
+        UINavigationController *nav = ancestor.navigationController;
+        if (nav && nav.parentViewController == tabs && nav.viewControllers.firstObject == ancestor) return YES;
+        if (!parent || [parent isKindOfClass:UINavigationController.class] || [parent isKindOfClass:UITabBarController.class]) break;
+        ancestor = parent;
+    }
+    return NO;
 }
 static BOOL screenEligible(UIViewController *vc) {
     if (tabPage(vc)) return YES;
@@ -316,6 +323,13 @@ static BOOL neutral(UIColor *color) { return neutralFor(color, nil); }
             if (neutralFor(sf, view.traitCollection)) {
                 if (![_sublayerColors objectForKey:sl]) [_sublayerColors setObject:sf forKey:sl];
                 sl.backgroundColor = nil;
+            }
+        }
+        if ([sl isKindOfClass:CAShapeLayer.class]) {
+            CAShapeLayer *sh = (CAShapeLayer *)sl;
+            if (sh.fillColor && CGColorGetAlpha(sh.fillColor) > .45) {
+                UIColor *sf = [UIColor colorWithCGColor:sh.fillColor];
+                if (neutralFor(sf, view.traitCollection)) sh.fillColor = nil;
             }
         }
     }
@@ -670,6 +684,7 @@ BOOL PVXSearchIsEditing(UIViewController *vc) {
     UIWindow *w = vc.viewIfLoaded.window;
     if (!w) return NO;
     if (editingSearch && editingSearch.window == w && editingSearch.isFirstResponder) return YES;
+    if (tabPage(vc)) return NO;
     return hasTopTextInput(vc.viewIfLoaded, w, 0);
 }
 // Only a passive search prompt in the top strip is eligible for added glass.
@@ -740,6 +755,42 @@ static void applySearch(UIViewController *vc, PVSurfaceState *state) {
     if (tail) [state.tools sample:state.sample inWall:state.wall];
 }
 
+static void pvMakeNavBarClear(UINavigationBar *navBar) {
+    if (!navBar) return;
+    static char kNavClearedKey;
+    if (!objc_getAssociatedObject(navBar, &kNavClearedKey)) {
+        objc_setAssociatedObject(navBar, &kNavClearedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UINavigationBarAppearance *app = [UINavigationBarAppearance new];
+        [app configureWithTransparentBackground];
+        app.shadowColor = UIColor.clearColor;
+        navBar.standardAppearance = app;
+        navBar.scrollEdgeAppearance = app;
+        navBar.compactAppearance = app;
+        navBar.translucent = YES;
+    }
+    if (neutralFor(navBar.backgroundColor, navBar.traitCollection)) {
+        navBar.backgroundColor = UIColor.clearColor;
+        navBar.opaque = NO;
+    }
+    for (UIView *sub in navBar.subviews) {
+        NSString *cls = NSStringFromClass(sub.class);
+        if ([cls containsString:@"BarBackground"] || [cls containsString:@"Background"]) {
+            if (neutralFor(sub.backgroundColor, sub.traitCollection)) {
+                sub.backgroundColor = UIColor.clearColor;
+                sub.opaque = NO;
+            }
+            for (UIView *child in sub.subviews) {
+                if ([child isKindOfClass:UIVisualEffectView.class] && child.bounds.size.width >= navBar.bounds.size.width * .7) {
+                    child.hidden = YES;
+                } else if (![child isKindOfClass:UIControl.class] && ![child isKindOfClass:UILabel.class] &&
+                           neutralFor(child.backgroundColor, child.traitCollection)) {
+                    child.backgroundColor = UIColor.clearColor;
+                    child.opaque = NO;
+                }
+            }
+        }
+    }
+}
 void PVXApplyAppWallpaper(UIViewController *vc) {
     if (!vc.isViewLoaded || !screenEligible(vc) || vc.view.bounds.size.width < 250 || vc.view.bounds.size.height < 230) return;
     if ([chats containsObject:vc]) return;
@@ -802,6 +853,8 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
     }
     if (s.wall) {
         [s clearPanel:root];
+        if (vc.navigationController.topViewController == vc && tabPage(vc))
+            pvMakeNavBarClear(vc.navigationController.navigationBar);
         CFTimeInterval shellNow = CACurrentMediaTime();
         BOOL shellChanged = !CGSizeEqualToSize(s.shellSize,root.bounds.size) || s.shellCount != root.subviews.count;
         if (![root isKindOfClass:UIScrollView.class] && (shellChanged || shellNow >= s.nextShell)) {
@@ -819,8 +872,9 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
     static char loggedKey;
     if (!objc_getAssociatedObject(vc, &loggedKey)) {
         objc_setAssociatedObject(vc, &loggedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        PVLog(@"ui: tab=%@ glass=%d wall=%d list=%@ search=%d edit=%d",
-              NSStringFromClass(vc.class), glassEnabled, s.wall != nil,
+        PVLog(@"ui: tab=%@ appwall=%d glass=%d wall=%d nav=%@ list=%@ search=%d edit=%d",
+              NSStringFromClass(vc.class), [prefs() boolForKey:@"pvx.appwall"], glassEnabled, s.wall != nil,
+              vc.navigationController.navigationBar ? NSStringFromClass(vc.navigationController.navigationBar.class) : @"-",
               list ? NSStringFromClass(list.class) : @"-",
               s.search.superview != nil, PVXSearchIsEditing(vc));
     }
@@ -884,6 +938,27 @@ static UIViewController *pvOwningVC(UIView *v) {
     }
     return nil;
 }
+static BOOL pvBlockedVC(UIViewController *vc) {
+    if (!vc) return NO;
+    NSString *cls = NSStringFromClass(vc.class);
+    if ([cls hasPrefix:@"PV"] || [vc isKindOfClass:UIAlertController.class] ||
+        [vc isKindOfClass:UIActivityViewController.class] || [vc isKindOfClass:UIImagePickerController.class] ||
+        [vc isKindOfClass:UIDocumentPickerViewController.class]) return YES;
+    NSString *low = cls.lowercaseString;
+    if ([low containsString:@"photo"] || [low containsString:@"media"] || [low containsString:@"viewer"] ||
+        [low containsString:@"camera"] || [low containsString:@"gallery"] || [low containsString:@"picker"] ||
+        [low containsString:@"sheet"] || [low containsString:@"popup"] || [low containsString:@"popover"] ||
+        [low containsString:@"alert"] || [low containsString:@"menu"] || [low containsString:@"reaction"] ||
+        [low containsString:@"sticker"] || [low containsString:@"emoji"]) return YES;
+    if (vc.presentingViewController) {
+        UIModalPresentationStyle st = vc.modalPresentationStyle;
+        if (st == UIModalPresentationPopover || st == UIModalPresentationFormSheet ||
+            st == UIModalPresentationPageSheet || st == UIModalPresentationOverCurrentContext) return YES;
+        if (vc.isViewLoaded && vc.view.bounds.size.height > 10 &&
+            vc.view.bounds.size.height < UIScreen.mainScreen.bounds.size.height * 0.85) return YES;
+    }
+    return NO;
+}
 static BOOL pvCellWallActive(UIView *cell) {
     if (!cell || !cell.window) return NO;
     BOOL appWall = [prefs() boolForKey:@"pvx.appwall"];
@@ -891,13 +966,9 @@ static BOOL pvCellWallActive(UIView *cell) {
     if (!appWall && !chatWall) return NO;
     UIViewController *vc = pvOwningVC(cell);
     if (!vc) return NO;
-    NSString *cls = NSStringFromClass(vc.class);
-    // Leave PV's own menus and system pickers/alerts untouched.
-    if ([cls hasPrefix:@"PV"] || [vc isKindOfClass:UIAlertController.class] ||
-        [vc isKindOfClass:UIActivityViewController.class] || [vc isKindOfClass:UIImagePickerController.class] ||
-        [vc isKindOfClass:UIDocumentPickerViewController.class]) return NO;
-    if (chatWall && [chats containsObject:vc]) return YES;
-    return appWall && (screenEligible(vc) || [chats containsObject:vc]);
+    if (pvBlockedVC(vc)) return NO;
+    if ([chats containsObject:vc]) return chatWall || appWall;
+    return appWall;
 }
 static void pvStripCellSub(UIView *v, CGSize size, int depth) {
     if (!v || depth > 6 || v.hidden || [v isKindOfClass:PVPane.class] || [v isKindOfClass:UILabel.class] ||
@@ -934,18 +1005,88 @@ static void pvStripCellSub(UIView *v, CGSize size, int depth) {
     }
     for (UIView *sub in v.subviews) pvStripCellSub(sub, size, depth + 1);
 }
+static BOOL pvIsInsideCell(UIView *v) {
+    UIView *cur = v.superview;
+    for (int i = 0; cur && i < 6; i++, cur = cur.superview) {
+        if ([cur isKindOfClass:UITableViewCell.class] || [cur isKindOfClass:UICollectionViewCell.class] ||
+            [cur isKindOfClass:UITableViewHeaderFooterView.class] || [cur isKindOfClass:UICollectionReusableView.class]) return YES;
+    }
+    return NO;
+}
+UIColor *PVXFilterViewBgColor(UIView *v, UIColor *color) {
+    static BOOL inFilter;
+    if (inFilter || !v || !v.window || !color || !NSThread.isMainThread) return color;
+    if ([v isKindOfClass:PVPane.class] || [v isKindOfClass:UIControl.class] ||
+        [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class] ||
+        [v isKindOfClass:UIVisualEffectView.class] || [v isKindOfClass:UITabBar.class] ||
+        [v isKindOfClass:UINavigationBar.class]) return color;
+    NSString *vCls = NSStringFromClass(v.class);
+    if ([vCls hasPrefix:@"PV"]) return color;
+    BOOL appWall = [prefs() boolForKey:@"pvx.appwall"];
+    BOOL chatWall = [prefs() boolForKey:@"pvx.wall"];
+    if (!appWall && !chatWall) return color;
+    inFilter = YES;
+    UIColor *out = color;
+    if (neutralFor(color, v.traitCollection)) {
+        BOOL listOrCell = [v isKindOfClass:UITableView.class] || [v isKindOfClass:UICollectionView.class] ||
+                          [v isKindOfClass:UITableViewCell.class] || [v isKindOfClass:UICollectionViewCell.class] ||
+                          [v isKindOfClass:UITableViewHeaderFooterView.class] || [v isKindOfClass:UICollectionReusableView.class];
+        BOOL nestedCell = !listOrCell && pvIsInsideCell(v) && (v.bounds.size.width == 0 || v.bounds.size.width >= 140.0);
+        BOOL bigBox = !listOrCell && !nestedCell && v.bounds.size.width >= 260.0 && v.bounds.size.height >= 120.0;
+        BOOL topHeader = !listOrCell && !nestedCell && !bigBox && v.frame.origin.y <= 140.0 &&
+                         v.bounds.size.width >= 280.0 && v.bounds.size.height >= 40.0 && v.bounds.size.height <= 140.0;
+        if (listOrCell || nestedCell || bigBox || topHeader) {
+            UIViewController *vc = pvOwningVC(v);
+            BOOL okVC = vc && !pvBlockedVC(vc) && ([chats containsObject:vc] ? (chatWall || appWall) : appWall);
+            if (topHeader && (!vc || !tabPage(vc))) okVC = NO;
+            if (okVC) {
+                NSString *low = vCls.lowercaseString;
+                if (![low containsString:@"popup"] && ![low containsString:@"popover"] &&
+                    ![low containsString:@"sheet"] && ![low containsString:@"menu"] &&
+                    ![low containsString:@"alert"] && ![low containsString:@"toast"] &&
+                    ![low containsString:@"record"] && ![low containsString:@"voice"] &&
+                    ![low containsString:@"wave"]) {
+                    v.opaque = NO;
+                    out = UIColor.clearColor;
+                }
+            }
+        }
+    }
+    inFilter = NO;
+    return out;
+}
 BOOL PVXShouldKeepCellClear(UIView *cell, UIColor *color) {
     if (!objc_getAssociatedObject(cell, &pvCellClearedKey)) return NO;
     return pvCellWallActive(cell) && neutralFor(color, cell.traitCollection);
 }
 void PVXMakeCellTransparent(UIView *cell) {
+#if !TARGET_OS_SIMULATOR
+    static BOOL loggedCell;
+    if (!loggedCell && cell.window && ([cell isKindOfClass:UITableViewCell.class] || [cell isKindOfClass:UICollectionViewCell.class])) {
+        UIViewController *vc = pvOwningVC(cell);
+        NSString *vcName = vc ? NSStringFromClass(vc.class) : @"-";
+        if (![vcName hasPrefix:@"PV"] && ([vcName containsString:@"More"] || [vcName containsString:@"Profile"] || [vcName containsString:@"Tab"])) {
+            loggedCell = YES;
+            UIView *cv = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
+            UIView *bv = [cell respondsToSelector:@selector(backgroundView)] ? [(id)cell backgroundView] : nil;
+            PVLog(@"ui: cell=%@ vc=%@ active=%d tab=%d bg=%@ cbg=%@ bgv=%@",
+                  NSStringFromClass(cell.class), vcName, pvCellWallActive(cell), vc ? tabPage(vc) : 0,
+                  cell.backgroundColor ? @"set" : @"nil",
+                  cv.backgroundColor ? @"set" : @"nil",
+                  bv ? NSStringFromClass(bv.class) : @"-");
+        }
+    }
+#endif
     if (!pvCellWallActive(cell)) return;
+    UIView *content = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
+    UIView *existingBg = [cell respondsToSelector:@selector(backgroundView)] ? [(id)cell backgroundView] : nil;
     CFTimeInterval now = CACurrentMediaTime();
     NSNumber *stamp = objc_getAssociatedObject(cell, &pvCellStampKey);
     NSValue *prevSize = objc_getAssociatedObject(cell, &pvCellSizeKey);
+    BOOL contentClear = !content || !content.backgroundColor || [content.backgroundColor isEqual:UIColor.clearColor];
     if (stamp && prevSize && now - stamp.doubleValue < 0.25 &&
         CGSizeEqualToSize(prevSize.CGSizeValue, cell.bounds.size) &&
-        [cell.backgroundColor isEqual:UIColor.clearColor]) return;
+        [cell.backgroundColor isEqual:UIColor.clearColor] && contentClear && !existingBg) return;
     objc_setAssociatedObject(cell, &pvCellStampKey, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(cell, &pvCellSizeKey, [NSValue valueWithCGSize:cell.bounds.size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(cell, &pvCellClearedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -953,12 +1094,15 @@ void PVXMakeCellTransparent(UIView *cell) {
     if (cell.layer.backgroundColor && neutralFor([UIColor colorWithCGColor:cell.layer.backgroundColor], cell.traitCollection))
         cell.layer.backgroundColor = nil;
     cell.opaque = NO;
-    if ([cell respondsToSelector:@selector(backgroundView)]) {
-        UIView *bg = [(id)cell backgroundView];
-        if (bg && ![bg isKindOfClass:UIImageView.class] && ![bg isKindOfClass:UIVisualEffectView.class] &&
-            neutralFor(bg.backgroundColor, bg.traitCollection)) {
-            [(id)cell setBackgroundView:nil];
+    if (existingBg && ![existingBg isKindOfClass:UIImageView.class] && ![existingBg isKindOfClass:UIVisualEffectView.class]) {
+        if (neutralFor(existingBg.backgroundColor, existingBg.traitCollection)) {
+            existingBg.backgroundColor = UIColor.clearColor;
+            existingBg.opaque = NO;
         }
+        if (existingBg.layer.backgroundColor && neutralFor([UIColor colorWithCGColor:existingBg.layer.backgroundColor], existingBg.traitCollection))
+            existingBg.layer.backgroundColor = nil;
+        pvStripCellSub(existingBg, cell.bounds.size, 0);
+        if (!existingBg.subviews.count) [(id)cell setBackgroundView:nil];
     }
     if ([cell respondsToSelector:@selector(backgroundConfiguration)]) {
         UIBackgroundConfiguration *cfg = [(id)cell backgroundConfiguration];
@@ -969,7 +1113,6 @@ void PVXMakeCellTransparent(UIView *cell) {
             [(id)cell setBackgroundConfiguration:copy];
         }
     }
-    UIView *content = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
     if (content) {
         if (neutralFor(content.backgroundColor, content.traitCollection)) content.backgroundColor = UIColor.clearColor;
         if (content.layer.backgroundColor && neutralFor([UIColor colorWithCGColor:content.layer.backgroundColor], content.traitCollection))

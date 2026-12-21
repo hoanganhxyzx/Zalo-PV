@@ -41,6 +41,7 @@ FOUNDATION_EXPORT void PVXWallList(UIScrollView *sv);
 /// Direct cell/header transparency when wallpaper is active (ZaloLiquidGlass technique).
 FOUNDATION_EXPORT void PVXMakeCellTransparent(UIView *cell);
 FOUNDATION_EXPORT BOOL PVXShouldKeepCellClear(UIView *cell, UIColor *color);
+FOUNDATION_EXPORT UIColor *PVXFilterViewBgColor(UIView *v, UIColor *color);
 
 FOUNDATION_EXPORT UIViewController *PVXPrivacyController(void);
 FOUNDATION_EXPORT UIViewController *PVXBackupController(void);

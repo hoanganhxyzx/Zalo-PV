@@ -29,6 +29,7 @@
 #import "PVGlass.h"
 #import "PVMedia.h"
 #import "PVLog.h"
+#import "PVStyle.h"
 #import <AVFoundation/AVFoundation.h>
 
 static NSString *PVNameFromUpdate(CXCallUpdate *u) {
@@ -404,6 +405,12 @@ static void PVAttachTabPress(UIView *v) {
 }
 %end
 
+%hook UIView
+- (void)setBackgroundColor:(UIColor *)color {
+    %orig(PVXFilterViewBgColor(self, color));
+}
+%end
+
 %hook UITableViewCell
 - (void)layoutSubviews {
     %orig;
@@ -425,10 +432,52 @@ static void PVAttachTabPress(UIView *v) {
 }
 %end
 
+%hook UICollectionReusableView
+- (void)layoutSubviews {
+    %orig;
+    PVXMakeCellTransparent(self);
+}
+%end
+
 %hook UITableViewHeaderFooterView
 - (void)layoutSubviews {
     %orig;
     PVXMakeCellTransparent(self);
+}
+- (void)setBackgroundColor:(UIColor *)color {
+    %orig(PVXShouldKeepCellClear(self, color) ? UIColor.clearColor : color);
+}
+- (void)setBackgroundView:(UIView *)view {
+    %orig(view);
+    if (view) PVXMakeCellTransparent(self);
+}
+%end
+
+%hook NSBundle
+- (NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext {
+    if (self == NSBundle.mainBundle) {
+        NSURL *rep = PVStyleReplaceBundleResource(name, ext);
+        if (rep) return rep;
+    }
+    return %orig;
+}
+- (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext {
+    if (self == NSBundle.mainBundle) {
+        NSURL *rep = PVStyleReplaceBundleResource(name, ext);
+        if (rep) return rep.path;
+    }
+    return %orig;
+}
+%end
+
+%hook AVAudioPlayer
+- (instancetype)initWithContentsOfURL:(NSURL *)url error:(NSError **)outError {
+    NSURL *rep = PVStyleReplaceSoundURL(url);
+    return %orig(rep ?: url, outError);
+}
+- (instancetype)initWithContentsOfURL:(NSURL *)url fileTypeHint:(NSString *)utiString error:(NSError **)outError {
+    NSURL *rep = PVStyleReplaceSoundURL(url);
+    return %orig(rep ?: url, rep ? nil : utiString, outError);
 }
 %end
 
@@ -843,6 +892,7 @@ static int PVIgnoringTouches(void) { return UIApplication.sharedApplication.isIg
     PVGlassStartSystem();
     PVXApplyPendingRestore();   // a restored backup goes in place before Zalo opens its data
     PVXStart();
+    PVStyleStart();
     PVFontLoad();
     PVLog(@"ZaloPV %@ loaded", PVVersion()); PVLog(@"ZaloPV loaded in %@ %@", NSBundle.mainBundle.bundleIdentifier, [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
     [PVRecorder.shared start];

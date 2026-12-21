@@ -11,3 +11,6 @@ void PVStyleService(UIViewController *owner, BOOL cloud);
 void PVStyleRememberMe(UIViewController *vc);
 UIView *PVStyleProfileHeader(CGFloat width);
 void PVStyleStopPreview(void);
+void PVStyleStart(void);
+NSURL *PVStyleReplaceSoundURL(NSURL *url);
+NSURL *PVStyleReplaceBundleResource(NSString *name, NSString *ext);

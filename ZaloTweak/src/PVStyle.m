@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "PVStyle.h"
 #import "PVBookUI.h"
+#if !TARGET_OS_SIMULATOR && !defined(PV_STYLE_DEMO)
+#import "PVLog.h"
+#endif
 
 #import <AVFoundation/AVFoundation.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -22,10 +25,46 @@ static NSString *PVAssetKey(PVAsset asset) { return [NSString stringWithFormat:@
 static NSURL *PVBundledTestSound(void) {
     return [NSBundle.mainBundle URLForResource:@"pv_test_ring" withExtension:@"mp3"];
 }
+static NSString *PVAssetExtKey(PVAsset asset) { return [NSString stringWithFormat:@"pv.style.ext.%ld",(long)asset]; }
+static NSString *PVInferAudioExt(NSURL *url, NSData *data) {
+    NSString *ext = url.pathExtension.lowercaseString;
+    if ([ext isEqualToString:@"mp3"] || [ext isEqualToString:@"m4a"] || [ext isEqualToString:@"wav"] || [ext isEqualToString:@"caf"] || [ext isEqualToString:@"aiff"])
+        return ext;
+    if (data.length >= 12) {
+        const uint8_t *b = data.bytes;
+        if (memcmp(b, "ID3", 3) == 0 || (b[0] == 0xFF && (b[1] & 0xE0) == 0xE0)) return @"mp3";
+        if (memcmp(b, "RIFF", 4) == 0) return @"wav";
+        if (memcmp(b + 4, "ftyp", 4) == 0) return @"m4a";
+        if (memcmp(b, "caff", 4) == 0) return @"caf";
+    }
+    return @"mp3";
+}
 static NSURL *PVLocalAsset(PVAsset asset) {
     NSURL *dir = [[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
         URLByAppendingPathComponent:@"PVAppearance" isDirectory:YES];
     return [dir URLByAppendingPathComponent:@[@"ring.jpg",@"talk.jpg",@"cover.jpg",@"ring.audio",@"wait.audio",@"profile.audio"][asset]];
+}
+static NSURL *PVPlayableAudioURL(PVAsset asset) {
+    if (asset < PVRingtone) return nil;
+    NSString *ext = [NSUserDefaults.standardUserDefaults stringForKey:PVAssetExtKey(asset)];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *dir = PVLocalAsset(asset).URLByDeletingLastPathComponent;
+    NSString *base = asset == PVRingtone ? @"ring" : (asset == PVWaiting ? @"wait" : @"profile");
+    if (ext.length) {
+        NSURL *typed = [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"%@.%@", base, ext]];
+        if ([fm fileExistsAtPath:typed.path]) return typed;
+    }
+    NSURL *raw = PVLocalAsset(asset);
+    if (![fm fileExistsAtPath:raw.path]) return nil;
+    NSData *data = [NSData dataWithContentsOfURL:raw options:NSDataReadingMappedIfSafe error:nil];
+    if (!data.length) return nil;
+    NSString *guessed = PVInferAudioExt(nil, data);
+    NSURL *typed = [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"%@.%@", base, guessed]];
+    if ([data writeToURL:typed options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil]) {
+        [NSUserDefaults.standardUserDefaults setObject:guessed forKey:PVAssetExtKey(asset)];
+        return typed;
+    }
+    return raw;
 }
 static NSURL *PVLocalVideo(PVAsset asset) {
     if (asset != PVRingingImage && asset != PVConnectedImage) return nil;
@@ -87,6 +126,13 @@ static NSString *PVStoreAsset(PVAsset asset, NSURL *url) {
     [dest.URLByDeletingLastPathComponent setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
     if (!data.length || ![data writeToURL:dest options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil])
         return @"Không lưu được tệp. Hãy kiểm tra dung lượng iPhone.";
+    if (asset >= PVRingtone) {
+        NSString *ext = PVInferAudioExt(url, data);
+        NSString *base = asset == PVRingtone ? @"ring" : (asset == PVWaiting ? @"wait" : @"profile");
+        NSURL *typed = [dest.URLByDeletingLastPathComponent URLByAppendingPathComponent:[NSString stringWithFormat:@"%@.%@", base, ext]];
+        [data writeToURL:typed options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
+        [NSUserDefaults.standardUserDefaults setObject:ext forKey:PVAssetExtKey(asset)];
+    }
     NSURL *oldVid = PVLocalVideo(asset);
     if (oldVid) [NSFileManager.defaultManager removeItemAtURL:oldVid error:nil];
     [NSUserDefaults.standardUserDefaults setObject:name forKey:PVAssetKey(asset)];
@@ -119,6 +165,7 @@ static NSString *PVStoreVideo(PVAsset asset, NSURL *url) {
     return nil;
 }
 
+static CFTimeInterval gLastReplacedWaitTime;
 static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
 @interface PVStyleEngine : NSObject <AVAudioPlayerDelegate>
 + (instancetype)shared;
@@ -166,6 +213,9 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
                     }
                 }
             }
+#if !TARGET_OS_SIMULATOR && !defined(PV_STYLE_DEMO)
+            PVLog(@"style: seeded test sound active=%d", [d boolForKey:PVStyleActive]);
+#endif
         }
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
         [nc addObserver:engine selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
@@ -385,7 +435,10 @@ static BOOL PVNeutralOpaque(UIColor *c) {
             });
         });
     }
-    if (phase != PVConnected) [self play:(phase == PVIncoming ? PVRingtone : PVWaiting) preview:NO];
+    if (phase != PVConnected) {
+        BOOL skipDup = (phase == PVOutgoing && gLastReplacedWaitTime > 0 && CACurrentMediaTime() - gLastReplacedWaitTime < 4.0);
+        if (!skipDup) [self play:(phase == PVIncoming ? PVRingtone : PVWaiting) preview:NO];
+    }
 }
 - (void)refresh {
     CXCall *live = nil;
@@ -430,6 +483,45 @@ void PVStyleCallsChanged(CXCallObserver *calls, CXCall *changed) {
 }
 
 void PVStyleStopPreview(void) { [PVStyleEngine.shared stopPreview]; }
+void PVStyleStart(void) { (void)PVStyleEngine.shared; }
+
+static NSURL *PVStyleReplacementForName(NSString *low, BOOL *isWait) {
+    if (!low.length || ![NSUserDefaults.standardUserDefaults boolForKey:PVStyleActive]) return nil;
+    BOOL outgoing = [low isEqualToString:@"ios_dialtone"] || [low isEqualToString:@"zalo_ringback"] ||
+                    [low containsString:@"ringback"] || [low containsString:@"_rbt"];
+    BOOL incoming = !outgoing && [low isEqualToString:@"phone2"];
+    if (!outgoing && !incoming) return nil;
+    PVAsset asset = outgoing ? PVWaiting : PVRingtone;
+    if (!PVAssetName(asset).length) return nil;
+    NSURL *u = PVPlayableAudioURL(asset);
+    if (!u) return nil;
+    if (outgoing) {
+        gLastReplacedWaitTime = CACurrentMediaTime();
+        if (isWait) *isWait = YES;
+    }
+#if !TARGET_OS_SIMULATOR && !defined(PV_STYLE_DEMO)
+    PVLog(@"style: replaced %@ -> %@", low, u.lastPathComponent);
+#endif
+    return u;
+}
+NSURL *PVStyleReplaceBundleResource(NSString *name, NSString *ext) {
+    if (!name.length || name.length > 32) return nil;
+    NSString *low = name.lowercaseString;
+    if (![low isEqualToString:@"ios_dialtone"] && ![low isEqualToString:@"zalo_ringback"] && ![low isEqualToString:@"phone2"]) return nil;
+    if (ext.length && ![ext.lowercaseString isEqualToString:@"mp3"]) return nil;
+    return PVStyleReplacementForName(low, NULL);
+}
+NSURL *PVStyleReplaceSoundURL(NSURL *url) {
+    if (!url.isFileURL) return nil;
+    NSString *path = url.path;
+    if ([path containsString:@"/PVAppearance/"]) return nil;
+    NSString *stem = url.URLByDeletingPathExtension.lastPathComponent.lowercaseString;
+    NSString *lowPath = path.lowercaseString;
+    if ([lowPath containsString:@"/rbt/"] || [lowPath containsString:@"ringback"]) {
+        return PVStyleReplacementForName(@"ringback", NULL);
+    }
+    return PVStyleReplacementForName(stem, NULL);
+}
 
 #ifdef PV_STYLE_DEMO
 void PVShowDemo(UIViewController *owner);
@@ -565,6 +657,7 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
 @implementation PVThemeController
 - (void)viewDidLoad {
     [super viewDidLoad];
+    (void)PVStyleEngine.shared;
     self.title = @"Phong cách của tôi";
     self.view.tintColor = UIColor.systemOrangeColor;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
@@ -766,6 +859,15 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
         NSURL *vid = PVLocalVideo(asset);
         if ([NSFileManager.defaultManager fileExistsAtPath:url.path] && ![NSFileManager.defaultManager removeItemAtURL:url error:nil]) {
             [PVBookUI toast:@"Không thể gỡ tệp."]; return;
+        }
+        if (asset >= PVRingtone) {
+            NSString *ext = [NSUserDefaults.standardUserDefaults stringForKey:PVAssetExtKey(asset)];
+            NSString *base = asset == PVRingtone ? @"ring" : (asset == PVWaiting ? @"wait" : @"profile");
+            if (ext.length) {
+                NSURL *typed = [url.URLByDeletingLastPathComponent URLByAppendingPathComponent:[NSString stringWithFormat:@"%@.%@", base, ext]];
+                [NSFileManager.defaultManager removeItemAtURL:typed error:nil];
+            }
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:PVAssetExtKey(asset)];
         }
         if (vid) [NSFileManager.defaultManager removeItemAtURL:vid error:nil];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:PVAssetKey(asset)];
