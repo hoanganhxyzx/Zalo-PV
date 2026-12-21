@@ -11,8 +11,18 @@ NSString *const PVGlassBubbleKey = @"pvx.glass.bubble";
 NSString *const PVGlassHeaderKey = @"pvx.glass.header";
 NSString *const PVGlassIconTabsKey = @"pvx.glass.icontabs";
 
-BOOL PVGlassBubblesOn(void) { return [NSUserDefaults.standardUserDefaults boolForKey:PVGlassBubbleKey]; }
-BOOL PVGlassHeaderOn(void) { return [NSUserDefaults.standardUserDefaults boolForKey:PVGlassHeaderKey]; }
+// Only the system's own Liquid Glass (iOS 26 and later). Older iOS keeps Zalo's
+// own bubbles and headers untouched: no drawn imitation.
+static BOOL PVNativeGlass(void) {
+    static BOOL yes; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class c = NSClassFromString(@"UIGlassEffect");
+        yes = c && [c respondsToSelector:@selector(effectWithStyle:)];
+    });
+    return yes;
+}
+BOOL PVGlassBubblesOn(void) { return PVNativeGlass() && [NSUserDefaults.standardUserDefaults boolForKey:PVGlassBubbleKey]; }
+BOOL PVGlassHeaderOn(void) { return PVNativeGlass() && [NSUserDefaults.standardUserDefaults boolForKey:PVGlassHeaderKey]; }
 
 static const NSInteger kPillTag = 0x5A4750;   // "ZGP"
 static char kBubbleBackKey, kBubbleSavedKey, kPillsKey, kCtrlPillKey, kOrigZKey, kPillCtrlsKey, kHeaderTimeKey, kHeaderSizeKey;
@@ -70,10 +80,8 @@ static UIColor *PVAccent(void) {
 
 #pragma mark - The glass look
 
-/// A drawn glass surface: see-through fill, a light rim and a soft highlight on
-/// top. Real UIGlassEffect has nothing to bend over Zalo's flat black or grey and
-/// turns invisible or black, and it replays its appear animation every time a
-/// chat cell is reused — so lists and headers use this, which always shows.
+/// Holder for the system Liquid Glass (iOS 26+) on bubbles, pills and the chat
+/// header. Before iOS 26 it shows nothing and the callers leave Zalo's own look.
 typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGlassPill };
 
 @interface PVGlassLook : UIView
@@ -152,29 +160,11 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
         _styled = want;
         [self styleGlass:dark];
     } else if (_styled != want) {
+        // No system glass on this iOS: show nothing rather than a drawn copy.
         _styled = want;
-        UIColor *fill, *rim; CGFloat shine;
-        switch (_kind) {
-            case PVGlassOutgoing:
-                fill = [PVAccent() colorWithAlphaComponent:dark ? 0.42 : 0.20];
-                rim = [UIColor colorWithWhite:1 alpha:dark ? 0.22 : 0.55];
-                shine = dark ? 0.16 : 0.35;
-                break;
-            case PVGlassIncoming:
-                fill = dark ? [UIColor colorWithWhite:1 alpha:0.13] : [UIColor colorWithWhite:1 alpha:0.62];
-                rim = dark ? [UIColor colorWithWhite:1 alpha:0.18] : [UIColor colorWithWhite:0 alpha:0.06];
-                shine = dark ? 0.12 : 0.45;
-                break;
-            default:
-                fill = dark ? [UIColor colorWithWhite:1 alpha:0.10] : [UIColor colorWithWhite:1 alpha:0.24];
-                rim = [UIColor colorWithWhite:1 alpha:dark ? 0.16 : 0.45];
-                shine = dark ? 0.10 : 0.30;
-                break;
-        }
-        self.backgroundColor = fill;
-        self.layer.borderColor = rim.CGColor;
-        self.layer.borderWidth = 1.0;
-        _shine.colors = @[ (id)[UIColor colorWithWhite:1 alpha:shine].CGColor, (id)[UIColor colorWithWhite:1 alpha:0].CGColor ];
+        self.backgroundColor = UIColor.clearColor;
+        self.layer.borderWidth = 0;
+        _shine.hidden = YES;
     }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];

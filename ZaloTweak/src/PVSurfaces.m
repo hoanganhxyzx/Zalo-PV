@@ -119,14 +119,14 @@ static UIImage *glassSample(UIImage *image) {
     if (_moving != moving) {
         _moving = moving;
         [_real removeFromSuperview]; _real = nil;
-        _glint.hidden = NO;
         [self rim];
     }
     [self useGlass];
 }
 - (void)useGlass {
     Class c = NSClassFromString(@"UIGlassEffect");
-    if (_real || !c || ![c respondsToSelector:@selector(effectWithStyle:)] || UIAccessibilityIsReduceTransparencyEnabled()) return;
+    // UIKit's own glass adapts to Reduce Transparency itself.
+    if (_real || !c || ![c respondsToSelector:@selector(effectWithStyle:)]) return;
     id effect = ((id (*)(id, SEL, NSInteger))objc_msgSend)(c, @selector(effectWithStyle:), _moving ? 0 : 1);
     if (![effect isKindOfClass:UIVisualEffect.class]) return;
     _real = [[UIVisualEffectView alloc] initWithEffect:effect];
@@ -151,6 +151,8 @@ static UIImage *glassSample(UIImage *image) {
         _glint.endPoint = CGPointMake(0.25, 1.0);
         _glint.locations = @[@0, @0.28, @0.84, @1];
         [self.layer addSublayer:_glint];
+        _glint.hidden = YES;   // only the system glass is shown, never a drawn one
+        [self useGlass];
         [self rim];
     }
     return self;
@@ -159,7 +161,8 @@ static UIImage *glassSample(UIImage *image) {
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     self.backgroundColor = dark ? [UIColor colorWithWhite:0.06 alpha:0.56] : [UIColor colorWithWhite:1.0 alpha:0.68];
     self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:dark ? 0.22 : 0.72].CGColor;
-    if (_real) { self.backgroundColor = UIColor.clearColor; self.layer.borderWidth = _moving ? .5 : 0; }
+    // iOS 26+: the system glass alone. Older iOS: no glass at all.
+    self.backgroundColor = UIColor.clearColor; self.layer.borderWidth = 0; _glint.hidden = YES;
     _glint.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:dark ? 0.13 : 0.30].CGColor,
                       (id)[UIColor colorWithWhite:1.0 alpha:dark ? 0.04 : 0.08].CGColor,
                       (id)[UIColor colorWithWhite:1.0 alpha:0.01].CGColor,
@@ -1717,8 +1720,7 @@ static void tintOwn(UITableView *table) {
             return [[UIColor.secondarySystemGroupedBackgroundColor resolvedColorWithTraitCollection:t] colorWithAlphaComponent:.55];
         }];
     });
-    BOOL glass = [prefs() boolForKey:PVInboxGlassKey] && NSClassFromString(@"UIGlassEffect") &&
-                 !UIAccessibilityIsReduceTransparencyEnabled();
+    BOOL glass = [prefs() boolForKey:PVInboxGlassKey] && NSClassFromString(@"UIGlassEffect");
     for (UITableViewCell *cell in table.visibleCells) {
         if (!glass) {
             if (cell.backgroundColor != fill) cell.backgroundColor = fill;
@@ -1786,8 +1788,7 @@ static void solidParts(UIView *v, CGFloat width, NSMutableArray<UIView *> *out, 
         if (![sub isKindOfClass:PVPane.class]) solidParts(sub,width,out,depth-1);
 }
 void PVXGlassPinned(UIViewController *vc) {
-    if (!vc.viewIfLoaded.window || ![prefs() boolForKey:PVGlassHeaderKey] || !NSClassFromString(@"UIGlassEffect") ||
-        UIAccessibilityIsReduceTransparencyEnabled()) return;
+    if (!vc.viewIfLoaded.window || ![prefs() boolForKey:PVGlassHeaderKey] || !NSClassFromString(@"UIGlassEffect")) return;
     static char surfaceKey;
     for (NSString *key in @[ @"pinningItemCategoryView", @"reminderCategoryView" ]) {
         UIView *card = nil;

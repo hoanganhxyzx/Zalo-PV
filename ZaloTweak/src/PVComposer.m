@@ -103,25 +103,21 @@ static UIView *fieldFor(UIViewController *chat) {
     if (_stopped) return;
     UIView *field = fieldFor(self.chat);
     UIView *host = field.superview;
+    Class glass = NSClassFromString(@"UIGlassEffect");
+    // System glass only (iOS 26+); older iOS keeps Zalo's own composer.
     if (!host || ![NSUserDefaults.standardUserDefaults boolForKey:PVComposerGlassKey] ||
-        UIAccessibilityIsReduceTransparencyEnabled() || [host isKindOfClass:UIStackView.class]) {
+        ![glass respondsToSelector:@selector(effectWithStyle:)] || [host isKindOfClass:UIStackView.class]) {
         [self restore]; return;
     }
     if (_field != field || _pane.superview != host) [self restore];
     if (!_pane) {
-        Class glass = NSClassFromString(@"UIGlassEffect");
-        UIVisualEffect *effect = nil;
-        if ([glass respondsToSelector:@selector(effectWithStyle:)])
-            effect = ((id(*)(id,SEL,NSInteger))objc_msgSend)(glass,@selector(effectWithStyle:),1);
-        if (![effect isKindOfClass:UIVisualEffect.class])
-            effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
+        UIVisualEffect *effect = ((id(*)(id,SEL,NSInteger))objc_msgSend)(glass,@selector(effectWithStyle:),1);
+        if (![effect isKindOfClass:UIVisualEffect.class]) { [self restore]; return; }
         _pane = [[UIVisualEffectView alloc] initWithEffect:effect];
         _pane.userInteractionEnabled = NO;
         _pane.accessibilityElementsHidden = YES;
         _pane.clipsToBounds = YES;
         _pane.layer.cornerCurve = kCACornerCurveContinuous;
-        _pane.layer.borderWidth = .65;
-        _pane.layer.borderColor = [UIColor colorWithWhite:1 alpha:.24].CGColor;
         _pane.accessibilityIdentifier = @"PVComposerBackground";
         _field = field;
         _colors = [NSMapTable weakToStrongObjectsMapTable];
