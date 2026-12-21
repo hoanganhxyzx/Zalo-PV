@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#import "PVComposer.h"
 #import "PVExtras.h"
 #import "PVLog.h"
 #import "PVGlass.h"
@@ -919,7 +920,6 @@ static void wallList(UIScrollView *sv);
 static void chatCover(UIScrollView *sv);
 static void repaintPass(UIScrollView *sv);
 static void pullShot(UIScrollView *sv);
-static void glassInput(PVSurfaceState *s, UIView *part);
 static void glassSearchField(UIViewController *vc);
 static void glassRow(UIView *cell, UIViewController *vc);
 static void tintOwn(UITableView *table);
@@ -1517,24 +1517,15 @@ static void chatCover(UIScrollView *sv) {
     [s clearPanel:body];
     for (UIView *part in body.subviews) {
         if (part == sv || part == cover) continue;
-        BOOL input = [NSStringFromClass(part.class) hasPrefix:@"KB"];
+        // Leave the input bar, its children and its touch geometry to the chat controller.
+        if ([NSStringFromClass(part.class) hasPrefix:@"KB"] || PVComposerOwnsSurface(part)) continue;
         BOOL strip = part.bounds.size.width >= screen.width*.9 && part.bounds.size.height >= 30 && part.bounds.size.height <= 60;
-        if (!input && !strip) continue;
-        [s clearPanel:part];
-        for (UIView *child in part.subviews)
-            if ([NSStringFromClass(child.class) hasPrefix:@"KB"]) [s clearPanel:child];
-        // A bar under the header ("Kết bạn") floats over the messages, so it
-        // needs the picture behind it, like the header.
+        if (!strip) continue;
         CGFloat y = [part convertPoint:part.bounds.origin toView:nil].y;
-        if (!input && y >= 80 && y <= 180) headerCover(part,own ? 2 : 1);
-    }
-    // The message box sits beside the navigation bar, not with the messages.
-    for (UIView *part in nav.view.subviews) {
-        if (![NSStringFromClass(part.class) hasPrefix:@"KB"]) continue;
-        [s clearPanel:part];
-        for (UIView *child in part.subviews)
-            if ([NSStringFromClass(child.class) hasPrefix:@"KB"]) [s clearPanel:child];
-        glassInput(s,part);
+        if (y >= 80 && y <= 180) {
+            [s clearPanel:part];
+            headerCover(part,own ? 2 : 1);
+        }
     }
     if (nav) pvMakeNavBarClear(nav.navigationBar);
 }
@@ -1653,19 +1644,6 @@ static UIView *named(UIView *v, NSString *name, int depth) {
         if (found) return found;
     }
     return nil;
-}
-// The message box: three stacked solid layers, swapped for one glass capsule.
-static void clearText(PVSurfaceState *s, UIView *v, int depth) {
-    [s clearPanel:v];
-    if (depth <= 0) return;
-    for (UIView *sub in v.subviews)
-        if ([NSStringFromClass(sub.class) containsString:@"TextView"]) clearText(s,sub,depth-1);
-}
-static void glassInput(PVSurfaceState *s, UIView *part) {
-    UIView *field = named(part,@"HPGrowingTextView",3);
-    if (!field || field.bounds.size.height < 28) return;
-    clearText(s,field,2);
-    backing(field,field.bounds,MIN(19,field.bounds.size.height/2),YES);
 }
 // Zalo's search field paints a flat dark picture behind the words.
 static void glassSearchField(UIViewController *vc) {
@@ -2180,7 +2158,7 @@ UIColor *PVXFilterViewBgColor(UIView *v, UIColor *color) {
         BOOL bigBox = !listOrCell && !nestedCell && v.bounds.size.width >= 260.0 && v.bounds.size.height >= 120.0;
         BOOL topHeader = !listOrCell && !nestedCell && !bigBox && v.frame.origin.y <= 140.0 &&
                          v.bounds.size.width >= 280.0 && v.bounds.size.height >= 40.0 && v.bounds.size.height <= 140.0;
-        if (listOrCell || nestedCell || bigBox || topHeader) {
+        if ((listOrCell || nestedCell || bigBox || topHeader) && !PVComposerOwnsSurface(v)) {
             UIViewController *vc = pvOwningVC(v);
             BOOL okVC = vc && !pvBlockedVC(vc) && ([chats containsObject:vc] ? (chatWall || appWall) : appWall);
             if (topHeader && (!vc || !tabPage(vc))) okVC = NO;

@@ -13,6 +13,7 @@
 // hang-up, when the user has turned it on. Open the screen with a three-finger
 // double tap anywhere in Zalo.
 
+#import "PVComposer.h"
 #import <UIKit/UIKit.h>
 #import <CallKit/CallKit.h>
 #import <UserNotifications/UserNotifications.h>
@@ -939,16 +940,20 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
     PVXCaptureUI(self);
     if (!PVIsChatScreen(self)) return;
     [PVChat setCurrent:self];
+    PVComposerShow(self);
     [PVBookUI attachFloatButtonTo:self];
     PVXApplyChatWallpaper(self);
 }
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
-    if (PVIsChatScreen(self)) [PVBookUI detachFloatButtonFrom:self];
+    if (PVIsChatScreen(self)) { PVComposerHide(self); [PVBookUI detachFloatButtonFrom:self]; }
 }
 - (void)viewDidLayoutSubviews {
     %orig;
-    if (PVIsChatScreen(self) && PVChat.current == self) [PVBookUI attachFloatButtonTo:self];
+    if (PVIsChatScreen(self)) {
+        PVComposerLayout(self);
+        if (PVChat.current == self) [PVBookUI attachFloatButtonTo:self];
+    }
     if (!PVIsChatScreen(self)) PVXApplyAppWallpaper(self);
     PVGlassHeader(self);
 }

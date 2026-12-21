@@ -7,6 +7,7 @@
 // Foundation, either version 3 of the License, or (at your option) any later
 // version. See the LICENSE file at the root of this repository.
 
+#import "PVComposer.h"
 #import "PVStyle.h"
 #import "PVExtras.h"
 #import "PVUtility.h"
@@ -196,7 +197,7 @@ void PVXCheckTabs(UITabBarController *controller) {
 #pragma mark - Start
 
 void PVXStart(void) {
-    [PVXD() registerDefaults:@{ kChatFollows: @YES, kWallDim: @YES, kAppWallDim: @YES, PVInboxGlassKey: @YES, PVGlassHeaderKey: @YES, PVGlassBubbleKey: @YES }];
+    [PVXD() registerDefaults:@{ kChatFollows: @YES, kWallDim: @YES, kAppWallDim: @YES, PVInboxGlassKey: @YES, PVGlassHeaderKey: @YES, PVGlassBubbleKey: @YES, PVComposerGlassKey: @YES }];
     gAccent = PVXHex([PVXD() stringForKey:kAccent]);
 
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
@@ -633,7 +634,7 @@ void PVXApplyPendingRestore(void) {
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad { [super viewDidLoad]; self.title = @"Riêng tư & giao diện"; self.view.tintColor = PVBizOrange(); }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 5; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { static const NSInteger rows[] = { 2, 3, 3, 8, 4 }; return s < 5 ? rows[s] : 0; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { static const NSInteger rows[] = { 2, 3, 3, 8, 5 }; return s < 5 ? rows[s] : 0; }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return @[ @"Ghost Mode", @"Riêng tư", @"Ẩn tab trên thanh dưới", @"Giao diện", @"Liquid Glass" ][s]; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     if (s == 0) return @"Người khác không thấy \"Đã xem\" và \"Đang nhập\" của bạn. Muốn ẩn cả trạng thái online, dùng mục \"Hiện trạng thái truy cập\" trong Cài đặt → Quyền riêng tư của chính Zalo.";
@@ -672,6 +673,7 @@ void PVXApplyPendingRestore(void) {
     else if (ip.section == 1 && ip.row == 2) { title = @"Che danh sách tin nhắn"; detail = @"Làm mờ ảnh, tên, nội dung; chạm vẫn mở được"; icon = @"text.redaction"; key = PVUKeyHideList; }
     else if (ip.section == 1 && ip.row == 0) { title = @"Che màn hình khi ra đa nhiệm"; detail = @"Làm mờ Zalo khi vuốt lên xem các app đang mở"; icon = @"rectangle.on.rectangle.slash"; key = kBlur; }
     else if (ip.section == 1) { title = @"Hỏi lại trước khi gọi"; detail = @"Tránh bấm nhầm gọi thoại / video"; icon = @"phone.badge.checkmark"; key = kCallConfirm; }
+    else if (ip.section == 4 && ip.row == 4) { title = @"Kính ô nhập tin nhắn"; detail = @"Tắt để dùng nền ô nhập gốc của Zalo"; icon = @"text.cursor"; key = PVComposerGlassKey; }
     else if (ip.section == 4 && ip.row == 3) { title = @"Kính trên các tab và danh sách"; detail = @"Năm tab chính và danh sách liên hệ tương thích"; icon = @"rectangle.stack"; key = PVInboxGlassKey; }
     else if (ip.section == 4 && ip.row == 0) { title = @"Bong bóng tin nhắn kính"; detail = @"Tin nhắn chữ, thoại trong khung chat"; icon = @"bubble.left.and.bubble.right.fill"; key = PVGlassBubbleKey; }
     else if (ip.section == 4 && ip.row == 2) { title = @"Thanh tab chỉ có biểu tượng"; detail = @"Bỏ chữ dưới biểu tượng, gọn như iOS 26"; icon = @"dock.rectangle"; key = PVGlassIconTabsKey; }

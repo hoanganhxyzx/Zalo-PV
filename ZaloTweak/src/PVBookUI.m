@@ -7,6 +7,7 @@
 // Foundation, either version 3 of the License, or (at your option) any later
 // version. See the LICENSE file at the root of this repository.
 
+#import "PVComposer.h"
 #import "PVStyle.h"
 #import "PVExtras.h"
 #import "PVBookUI.h"
@@ -728,6 +729,9 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
     [self addTarget:self action:@selector(tapped) forControlEvents:UIControlEventTouchUpInside];
     return self;
 }
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    return [super pointInside:point withEvent:event] && !PVComposerOverlaps(self);
+}
 - (void)placeIfNeeded {
     UIView *sv = self.superview;
     CGRect safe = UIEdgeInsetsInsetRect(sv.bounds, sv.safeAreaInsets);
@@ -832,6 +836,7 @@ static UIView *PVFloatHost(UIViewController *chat) {
     if (!host) return;
     if (b.superview != host) { [host addSubview:b]; [b place]; }
     else [b placeIfNeeded];
+    if (PVComposerOverlaps(b) && b.center.y > 80) b.center = CGPointMake(b.center.x, b.center.y - 58);
     if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
 }
 + (void)detachFloatButtonFrom:(UIViewController *)chat {
