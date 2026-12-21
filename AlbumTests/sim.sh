@@ -26,7 +26,7 @@ dir="$(xcrun simctl get_app_container "$device" "$id" data)"
 style_status="$dir/Documents/style-status"
 xcrun simctl launch --stderr="$PWD/build/style-err" "$device" "$id" -styleTest
 for _ in {1..170}; do
-  for mode in dark light; do
+  for mode in dark light profile; do
     marker="$dir/Documents/capture-$mode"
     if [[ -f "$marker" && ! -f "$marker-done" ]]; then
       xcrun simctl io "$device" screenshot "build/screen-$mode.png" || true

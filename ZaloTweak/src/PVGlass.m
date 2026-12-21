@@ -287,7 +287,7 @@ static BOOL PVIsContainer(UIViewController *vc) {
 
 void PVGlassHeader(UIViewController *vc) {
     NSMutableSet<PVGlassLook *> *pills = objc_getAssociatedObject(vc, &kPillsKey);
-    if (!PVGlassHeaderOn() || PVXInboxActive(vc)) {
+    if (!PVGlassHeaderOn() || PVXHasSearchGlass(vc)) {
         for (UIView *p in pills) [p removeFromSuperview];
         [pills removeAllObjects];
         return;

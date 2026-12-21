@@ -8,6 +8,7 @@
 // version. See the LICENSE file at the root of this repository.
 
 #import "PVStyle.h"
+#import "PVExtras.h"
 #import "PVBookUI.h"
 #include <math.h>
 #import "PVBook.h"
@@ -930,11 +931,7 @@ static char kQuickKey;
         [b addTarget:PVBookUI.class action:@selector(openFromCard) forControlEvents:UIControlEventTouchUpInside];
         objc_setAssociatedObject(vc, &kQuickKey, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (b.superview != host) [host addSubview:b];
-    UIEdgeInsets s = host.safeAreaInsets;
-    CGRect target = CGRectMake(host.bounds.size.width - s.right - 46, host.bounds.size.height - s.bottom - 46,34,34);
-    if (!CGRectEqualToRect(b.frame,target)) b.frame = target;
-    if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
+    PVXPlaceQuickButton(vc,b);
 }
 
 + (void)toast:(NSString *)text {

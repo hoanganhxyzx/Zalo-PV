@@ -538,7 +538,7 @@ void PVXApplyPendingRestore(void) {
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     if (s == 0) return @"Người khác không thấy \"Đã xem\" và \"Đang nhập\" của bạn. Muốn ẩn cả trạng thái online, dùng mục \"Hiện trạng thái truy cập\" trong Cài đặt → Quyền riêng tư của chính Zalo.";
     if (s == 2) return @"Thử nghiệm. Đổi xong thoát hẳn Zalỏ rồi mở lại. Nếu có tab mở sai, hãy bật lại tab đó.";
-    if (s == 3) return @"Ảnh nền chat và nền các tab được đặt riêng trên máy bạn. Màu nhấn áp dụng cho thanh điều hướng, thanh tab và bong bóng tin nhắn kính.";
+    if (s == 3) return @"Ảnh nền riêng của khung chat được ưu tiên hơn nền chung. Màu nhấn áp dụng cho thanh điều hướng, thanh tab và bong bóng tin nhắn kính.";
     if (s == 4) return @"Kính thật của iOS 26 (máy cũ hơn dùng kiểu kính vẽ). Đổi xong mở lại khung chat hoặc màn hình đó. Ý tưởng từ ZaloLiquidGlass của LSNguyen.";
     return nil;
 }
@@ -568,7 +568,7 @@ void PVXApplyPendingRestore(void) {
     if (ip.section == 0) { title = @"Bật Ghost Mode"; detail = @"Ẩn Đã xem và Đang nhập"; icon = @"eye.slash.fill"; key = kGhost; }
     else if (ip.section == 1 && ip.row == 0) { title = @"Che màn hình khi ra đa nhiệm"; detail = @"Làm mờ Zalo khi vuốt lên xem các app đang mở"; icon = @"rectangle.on.rectangle.slash"; key = kBlur; }
     else if (ip.section == 1) { title = @"Hỏi lại trước khi gọi"; detail = @"Tránh bấm nhầm gọi thoại / video"; icon = @"phone.badge.checkmark"; key = kCallConfirm; }
-    else if (ip.section == 4 && ip.row == 3) { title = @"Kính ở tab Tin nhắn"; detail = @"Tìm kiếm, QR, nút thêm và các cuộc trò chuyện"; icon = @"rectangle.stack"; key = PVInboxGlassKey; }
+    else if (ip.section == 4 && ip.row == 3) { title = @"Kính trên các tab và danh sách"; detail = @"Thanh tìm kiếm, thẻ cá nhân và các hàng trong danh sách"; icon = @"rectangle.stack"; key = PVInboxGlassKey; }
     else if (ip.section == 4 && ip.row == 0) { title = @"Bong bóng tin nhắn kính"; detail = @"Tin nhắn chữ, thoại trong khung chat"; icon = @"bubble.left.and.bubble.right.fill"; key = PVGlassBubbleKey; }
     else if (ip.section == 4 && ip.row == 2) { title = @"Thanh tab chỉ có biểu tượng"; detail = @"Bỏ chữ dưới biểu tượng, gọn như iOS 26"; icon = @"dock.rectangle"; key = PVGlassIconTabsKey; }
     else if (ip.section == 4) { title = @"Nút kính trên thanh tiêu đề"; detail = @"Viên kính sau các nút tròn ở đầu màn hình"; icon = @"capsule.fill"; key = PVGlassHeaderKey; }
@@ -590,7 +590,7 @@ void PVXApplyPendingRestore(void) {
     } else if (ip.row == 3) { title = @"Về màu xanh của Zalo"; icon = @"arrow.uturn.backward"; c.selectionStyle = UITableViewCellSelectionStyleDefault; }
     else if (ip.row == 4) {
         title = @"Ảnh nền cả app";
-        detail = [PVXD() boolForKey:kAppWall] ? @"Đang dùng ảnh của bạn · chạm để đổi hoặc bỏ" : @"Nền sau Tin nhắn, Danh bạ, Khám phá, Nhật ký, Cá nhân";
+        detail = [PVXD() boolForKey:kAppWall] ? @"Đang dùng ảnh của bạn · chạm để đổi hoặc bỏ" : @"Các tab, trang danh sách và khung chat chưa có nền riêng";
         icon = @"photo.on.rectangle.angled"; c.accessoryType = UITableViewCellAccessoryDisclosureIndicator; c.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else { title = @"Làm tối nhẹ nền app"; detail = @"Chữ dễ đọc hơn trên ảnh"; icon = @"circle.lefthalf.filled"; key = kAppWallDim; }
     c.textLabel.text = title; c.detailTextLabel.text = detail;

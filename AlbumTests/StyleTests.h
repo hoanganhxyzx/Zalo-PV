@@ -105,7 +105,7 @@ static void exerciseStyle(UIWindow *window) {
                     }];
                     [png writeToURL:[dir URLByAppendingPathComponent:@"style.png"] atomically:YES];
                     [defaults removeObjectForKey:PVStyleActive];
-                    styleResult(@"PASS Style media, profile geometry, offline UI, opt-in, unrelated, ring, answer, hold, outgoing, background, multiple, end");
+                    styleResult(@"PASS five tabs, nested profile, wallpaper on/replace/off, detail, Style media, profile geometry, offline UI, opt-in, unrelated, ring, answer, hold, outgoing, background, multiple, end");
                 });
             });
         });

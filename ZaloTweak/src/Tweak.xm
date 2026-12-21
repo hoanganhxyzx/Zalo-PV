@@ -734,6 +734,7 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
 %hook UIViewController
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
+    if (!PVIsChatScreen(self)) PVXApplyAppWallpaper(self);
     PVGlassHeader(self);
     if (!PVIsChatScreen(self)) return;
     [PVChat setCurrent:self];
@@ -747,7 +748,7 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
 - (void)viewDidLayoutSubviews {
     %orig;
     if (PVIsChatScreen(self) && PVChat.current == self) [PVBookUI attachFloatButtonTo:self];
-    PVXApplyAppWallpaper(self);
+    if (!PVIsChatScreen(self)) PVXApplyAppWallpaper(self);
     PVGlassHeader(self);
 }
 %end

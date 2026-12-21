@@ -20,14 +20,16 @@ FOUNDATION_EXPORT BOOL PVXTabHidden(NSUInteger zaloIndex);
 FOUNDATION_EXPORT NSArray *PVXFilterTabs(NSArray *viewControllers);
 
 FOUNDATION_EXPORT NSString *const PVInboxGlassKey;
-FOUNDATION_EXPORT BOOL PVXInboxActive(UIViewController *vc);
+FOUNDATION_EXPORT void PVXPlaceQuickButton(UIViewController *vc, UIButton *button);
+FOUNDATION_EXPORT BOOL PVXHasSearchGlass(UIViewController *vc);
+FOUNDATION_EXPORT BOOL PVXListGlassActive(UIViewController *vc);
 FOUNDATION_EXPORT void PVXRefreshSurfaces(void);
 FOUNDATION_EXPORT NSURL *PVXWallURL(void);
 FOUNDATION_EXPORT NSURL *PVXAppWallURL(void);
 FOUNDATION_EXPORT void PVXApplyChatWallpaper(UIViewController *chat);
 /// Whole-app wallpaper behind the five tab screens; their lists become see-through.
 FOUNDATION_EXPORT void PVXApplyAppWallpaper(UIViewController *vc);
-/// Only the primary list of a root tab is eligible.
+/// Refresh the primary list after scrolling or row reuse.
 FOUNDATION_EXPORT void PVXWallList(UIScrollView *sv);
 
 FOUNDATION_EXPORT UIViewController *PVXPrivacyController(void);

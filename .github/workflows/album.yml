@@ -33,6 +33,7 @@ jobs:
             build/inbox-dark.png
             build/screen-light.png
             build/screen-dark.png
+            build/screen-profile.png
           retention-days: 1
           if-no-files-found: ignore
   iphone:
