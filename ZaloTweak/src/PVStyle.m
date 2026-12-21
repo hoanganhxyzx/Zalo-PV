@@ -183,7 +183,7 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
 #endif
 }
 - (void)retryPicture {
-    if (_retries >= 6) return; // Key window notification remains available.
+    if (_retries >= 6) { self.pendingPicture = nil; return; }
     NSUInteger ticket = _generation;
     _retries++;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(_retries < 3 ? 250 : 1000)*NSEC_PER_MSEC),dispatch_get_main_queue(),^{

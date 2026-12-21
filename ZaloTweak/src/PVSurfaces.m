@@ -177,7 +177,7 @@ static UIImageView *backdrop(UIImage *image, BOOL soften) {
 @property(nonatomic,strong) UIImage *sample;
 @property(nonatomic,strong) UIView *previous;
 @property(nonatomic,strong) PVPane *search,*tools;
-@property(nonatomic,strong) NSMapTable<UIView *,UIColor *> *colors, *layerColors;
+@property(nonatomic,strong) NSMapTable<UIView *,UIColor *> *colors, *layerColors, *tints;
 @property(nonatomic,strong) NSMapTable<UIView *,UIBackgroundConfiguration *> *configs;
 @property(nonatomic,strong) NSHashTable<PVPane *> *rows;
 @property(nonatomic) BOOL glassEnabled, updating;
@@ -191,6 +191,7 @@ static BOOL neutral(UIColor *color) {
     if ((self = [super init])) {
         _colors = NSMapTable.weakToStrongObjectsMapTable;
         _layerColors = NSMapTable.weakToStrongObjectsMapTable;
+        _tints = NSMapTable.weakToStrongObjectsMapTable;
         _configs = NSMapTable.weakToStrongObjectsMapTable;
         _rows = NSHashTable.weakObjectsHashTable;
     }
@@ -263,8 +264,8 @@ static BOOL neutral(UIColor *color) {
     if (_clip && _list.layer.mask == _clip) _list.layer.mask = nil;
     _clip = nil;
     UIEdgeInsets inset = _list.contentInset;
-    if (_addedBottom > 0 && (fabs(inset.bottom-_appliedBottom)<.5 || inset.bottom>=_addedBottom)) {
-        inset.bottom = _baselineBottom + (inset.bottom-_appliedBottom);
+    if (_addedBottom > 0 && fabs(inset.bottom-_appliedBottom)<.5) {
+        inset.bottom = MAX(0,_baselineBottom);
         _list.contentInset = inset;
     }
     _addedBottom = 0;
@@ -288,6 +289,8 @@ static BOOL neutral(UIColor *color) {
         if (!v.layer.backgroundColor) v.layer.backgroundColor = [_layerColors objectForKey:v].CGColor;
     for (UIView *v in _colors.keyEnumerator.allObjects)
         if ([v.backgroundColor isEqual:UIColor.clearColor]) v.backgroundColor = [_colors objectForKey:v];
+    for (UIView *v in _tints.keyEnumerator.allObjects)
+        v.tintColor = [_tints objectForKey:v];
 }
 @end
 
@@ -599,7 +602,10 @@ static void applySearch(UIViewController *vc, PVSurfaceState *state) {
             tail = MAX(tail,width-CGRectGetMinX(child.frame)+5);
             if (barAccent && [child isKindOfClass:UIButton.class] && ![child.tintColor isEqual:barAccent]) {
                 UIImage *icon = ((UIButton *)child).currentImage;
-                if (icon.isSymbolImage || icon.renderingMode == UIImageRenderingModeAlwaysTemplate) child.tintColor = barAccent;
+                if (icon.isSymbolImage || icon.renderingMode == UIImageRenderingModeAlwaysTemplate) {
+                    if (![state.tints objectForKey:child] && child.tintColor) [state.tints setObject:child.tintColor forKey:child];
+                    child.tintColor = barAccent;
+                }
             }
         }
     }

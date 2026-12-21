@@ -194,6 +194,12 @@ static NSURL *PVXMakeBackup(NSString **problem, unsigned long long *bytesOut,
     uint64_t count = 0;
     unsigned long long done = 0;
     uint8_t *in = malloc(256 * 1024), *zbuf = malloc(256 * 1024);
+    if (!in || !zbuf) {
+        free(in); free(zbuf); fclose(o);
+        [fm removeItemAtURL:zip error:nil];
+        if (problem) *problem = @"Không đủ bộ nhớ để sao lưu";
+        return nil;
+    }
     BOOL failed = NO, cancelled = NO;
     NSData *manifest = [NSJSONSerialization dataWithJSONObject:@{ @"made": @((long long)NSDate.date.timeIntervalSince1970), @"files": @(files.count),
         @"bytes": @(total), @"zalo": [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"" } options:0 error:nil];
@@ -207,6 +213,7 @@ static NSURL *PVXMakeBackup(NSString **problem, unsigned long long *bytesOut,
         @autoreleasepool {
             NSString *src = f[0];
             NSData *nameData = [[name stringByAppendingPathComponent:f[1]] dataUsingEncoding:NSUTF8StringEncoding];
+            if (!nameData.length || nameData.length > 0xFFFF) continue;
             FILE *i = fopen(src.fileSystemRepresentation, "rb");
             if (!i) continue;                                   // gone or locked: skip that one file
             BOOL store = PVXStoreOnly(src);
@@ -224,6 +231,7 @@ static NSURL *PVXMakeBackup(NSString **problem, unsigned long long *bytesOut,
             if (!store && deflateInit2(&z, 6, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK) { failed = YES; fclose(i); break; }
             for (;;) {
                 size_t k = fread(in, 1, 256 * 1024, i);
+                if (ferror(i)) { failed = YES; break; }
                 int flush = (k < 256 * 1024) ? Z_FINISH : Z_NO_FLUSH;
                 crc = crc32(crc, in, (uInt)k);
                 usize += k; done += k;
@@ -250,9 +258,9 @@ static NSURL *PVXMakeBackup(NSString **problem, unsigned long long *bytesOut,
             uint64_t end = (uint64_t)ftello(o);
             uint8_t c4[4]; W32(c4, (uint32_t)crc);
             uint8_t sz[16]; W64(sz, usize); W64(sz + 8, csize);
-            fseeko(o, (off_t)(offset + 14), SEEK_SET); fwrite(c4, 1, 4, o);
-            fseeko(o, (off_t)(offset + 30 + nameData.length + 4), SEEK_SET); fwrite(sz, 1, 16, o);
-            fseeko(o, (off_t)end, SEEK_SET);
+            if (fseeko(o, (off_t)(offset + 14), SEEK_SET) != 0 || fwrite(c4, 1, 4, o) != 4 ||
+                fseeko(o, (off_t)(offset + 30 + nameData.length + 4), SEEK_SET) != 0 || fwrite(sz, 1, 16, o) != 16 ||
+                fseeko(o, (off_t)end, SEEK_SET) != 0) { failed = YES; break; }
             uint8_t ch[46] = {0}, cx[28] = {0};
             W32(ch, 0x02014b50); W16(ch + 4, 0x031E); W16(ch + 6, 45); W16(ch + 8, 0x0800); W16(ch + 10, store ? 0 : 8);
             W16(ch + 12, 0); W16(ch + 14, 0x21); W32(ch + 16, (uint32_t)crc);
