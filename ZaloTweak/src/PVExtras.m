@@ -583,13 +583,13 @@ void PVXApplyPendingRestore(void) {
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad { [super viewDidLoad]; self.title = @"Riêng tư & giao diện"; self.view.tintColor = PVBizOrange(); }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 5; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { static const NSInteger rows[] = { 1, 2, 3, 4, 2 }; return s < 5 ? rows[s] : 0; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { static const NSInteger rows[] = { 1, 2, 3, 4, 3 }; return s < 5 ? rows[s] : 0; }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return @[ @"Ghost Mode", @"Riêng tư", @"Ẩn tab trên thanh dưới", @"Giao diện", @"Liquid Glass" ][s]; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     if (s == 0) return @"Người khác không thấy \"Đã xem\" và \"Đang nhập\" của bạn. Muốn ẩn cả trạng thái online, dùng mục \"Hiện trạng thái truy cập\" trong Cài đặt → Quyền riêng tư của chính Zalo.";
     if (s == 2) return @"Thử nghiệm. Đổi xong thoát hẳn Zalỏ rồi mở lại. Nếu có tab mở sai, hãy bật lại tab đó.";
     if (s == 3) return @"Ảnh nền áp cho mọi khung chat, chỉ trên máy bạn. Màu nhấn thay màu xanh của Zalo; đổi xong mở lại Zalỏ.";
-    if (s == 4) return @"Kiểu kính vẽ riêng: nền trong, viền sáng, luôn rõ cả khi nền đen. Đổi xong mở lại khung chat hoặc màn hình đó. Ý tưởng từ ZaloLiquidGlass của LSNguyen.";
+    if (s == 4) return @"Kính thật của iOS 26 (máy cũ hơn dùng kiểu kính vẽ). Đổi xong mở lại khung chat hoặc màn hình đó. Ý tưởng từ ZaloLiquidGlass của LSNguyen.";
     return nil;
 }
 - (UISwitch *)sw:(NSString *)key sel:(SEL)sel {
@@ -617,6 +617,7 @@ void PVXApplyPendingRestore(void) {
     else if (ip.section == 1 && ip.row == 0) { title = @"Che màn hình khi ra đa nhiệm"; detail = @"Làm mờ Zalo khi vuốt lên xem các app đang mở"; icon = @"rectangle.on.rectangle.slash"; key = kBlur; }
     else if (ip.section == 1) { title = @"Hỏi lại trước khi gọi"; detail = @"Tránh bấm nhầm gọi thoại / video"; icon = @"phone.badge.checkmark"; key = kCallConfirm; }
     else if (ip.section == 4 && ip.row == 0) { title = @"Bong bóng tin nhắn kính"; detail = @"Tin nhắn chữ, thoại trong khung chat"; icon = @"bubble.left.and.bubble.right.fill"; key = PVGlassBubbleKey; }
+    else if (ip.section == 4 && ip.row == 2) { title = @"Thanh tab chỉ có biểu tượng"; detail = @"Bỏ chữ dưới biểu tượng, gọn như iOS 26"; icon = @"dock.rectangle"; key = PVGlassIconTabsKey; }
     else if (ip.section == 4) { title = @"Nút kính trên thanh tiêu đề"; detail = @"Viên kính sau các nút tròn ở đầu màn hình"; icon = @"capsule.fill"; key = PVGlassHeaderKey; }
     else if (ip.section == 2) {
         title = @[ @"Ẩn tab Danh bạ", @"Ẩn tab Khám phá", @"Ẩn tab Nhật ký" ][ip.row];

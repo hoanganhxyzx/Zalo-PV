@@ -8,6 +8,10 @@
 
 FOUNDATION_EXPORT NSString *const PVGlassBubbleKey;   // pvx.glass.bubble
 FOUNDATION_EXPORT NSString *const PVGlassHeaderKey;   // pvx.glass.header
+FOUNDATION_EXPORT NSString *const PVGlassIconTabsKey; // pvx.glass.icontabs: tab bar shows icons only
+
+/// iOS 26: lets UIKit use its new design in full for Zalo. Call first thing at launch.
+FOUNDATION_EXPORT void PVGlassStartSystem(void);
 
 FOUNDATION_EXPORT BOOL PVGlassBubblesOn(void);
 FOUNDATION_EXPORT BOOL PVGlassHeaderOn(void);
@@ -19,3 +23,5 @@ FOUNDATION_EXPORT UIImage *PVGlassBubbleImage(UIButton *bubble, UIImage *image, 
 FOUNDATION_EXPORT void PVGlassBubbleCell(UIView *cell);
 /// After a screen lays out: glass pills behind the buttons in its header.
 FOUNDATION_EXPORT void PVGlassHeader(UIViewController *vc);
+/// Before the tab bar lays out: drops or brings back the words under the icons.
+FOUNDATION_EXPORT void PVGlassTabBar(UITabBar *bar);

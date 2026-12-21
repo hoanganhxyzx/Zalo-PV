@@ -397,6 +397,10 @@ static void PVAttachTabPress(UIView *v) {
 }
 
 %hook UITabBar
+- (void)layoutSubviews {
+    PVGlassTabBar(self);
+    %orig;
+}
 - (void)didMoveToWindow {
     %orig;
     if (self.window) PVAttachTabPress(self);
@@ -798,6 +802,7 @@ static int PVIgnoringTouches(void) { return UIApplication.sharedApplication.isIg
 #pragma clang diagnostic pop
 
 %ctor {
+    PVGlassStartSystem();
     PVXApplyPendingRestore();   // a restored backup goes in place before Zalo opens its data
     PVXStart();
     PVFontLoad();

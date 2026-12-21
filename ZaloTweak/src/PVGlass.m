@@ -8,6 +8,7 @@
 
 NSString *const PVGlassBubbleKey = @"pvx.glass.bubble";
 NSString *const PVGlassHeaderKey = @"pvx.glass.header";
+NSString *const PVGlassIconTabsKey = @"pvx.glass.icontabs";
 
 BOOL PVGlassBubblesOn(void) { return [NSUserDefaults.standardUserDefaults boolForKey:PVGlassBubbleKey]; }
 BOOL PVGlassHeaderOn(void) { return [NSUserDefaults.standardUserDefaults boolForKey:PVGlassHeaderKey]; }
@@ -21,6 +22,26 @@ static void PVGlassSay(void) {
         PVLog(@"ui: glass bubbles=%@ header=%@ native=%@", PVGlassBubblesOn() ? @"on" : @"off",
               PVGlassHeaderOn() ? @"on" : @"off", NSClassFromString(@"UIGlassEffect") ? @"yes" : @"no");
     });
+}
+
+void PVGlassStartSystem(void) {
+    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26) return;
+    if ([NSBundle.mainBundle.bundlePath.pathExtension.lowercaseString isEqualToString:@"appex"]) return;
+    // The Info.plist key alone leaves parts of iOS 26's design off for this app; these
+    // let UIKit use it in full (floating tab bar, glass that shows its true colours).
+    CFPreferencesSetAppValue(CFSTR("com.apple.SwiftUI.IgnoreSolariumLinkedOnCheck"), kCFBooleanTrue, kCFPreferencesCurrentApplication);
+    CFPreferencesSetAppValue(CFSTR("com.apple.SwiftUI.IgnoreSolariumOptOut"), kCFBooleanTrue, kCFPreferencesCurrentApplication);
+    CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
+}
+
+/// iOS 26 glass, clear style, not reacting to touch; nil before iOS 26.
+static UIVisualEffect *PVClearGlass(UIColor *tint) {
+    Class c = NSClassFromString(@"UIGlassEffect");
+    if (!c || ![c respondsToSelector:@selector(effectWithStyle:)]) return nil;
+    id e = ((id (*)(id, SEL, NSInteger))objc_msgSend)(c, @selector(effectWithStyle:), 1);
+    if ([e respondsToSelector:@selector(setInteractive:)]) ((void (*)(id, SEL, BOOL))objc_msgSend)(e, @selector(setInteractive:), NO);
+    if (tint && [e respondsToSelector:@selector(setTintColor:)]) ((void (*)(id, SEL, id))objc_msgSend)(e, @selector(setTintColor:), tint);
+    return e;
 }
 
 static UIColor *PVAccent(void) {
@@ -42,10 +63,13 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
 @interface PVGlassLook : UIView
 @property (nonatomic) PVGlassKind kind;
 - (instancetype)initWithKind:(PVGlassKind)kind;
+- (void)setRadius:(CGFloat)r;
 @end
 
 @implementation PVGlassLook {
     CAGradientLayer *_shine;
+    UIVisualEffectView *_glass;   // iOS 26: real glass; the drawn look is only the fallback
+    UIView *_tint;                // outgoing colour over the glass, so reused cells never swap effects
     NSInteger _styled;   // kind*2+dark+1 last drawn, 0 = never
 }
 - (instancetype)initWithKind:(PVGlassKind)kind {
@@ -59,8 +83,38 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
         _shine.endPoint = CGPointMake(0.5, 1);
         _shine.locations = @[ @0, @0.55 ];
         [self.layer addSublayer:_shine];
+        if (PVClearGlass(nil)) {
+            _shine.hidden = YES;
+            _glass = [[UIVisualEffectView alloc] initWithEffect:nil];
+            _glass.userInteractionEnabled = NO;
+            _glass.clipsToBounds = YES;
+            _glass.layer.cornerCurve = kCACornerCurveContinuous;
+            _glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            [self addSubview:_glass];
+            _tint = [UIView new];
+            _tint.userInteractionEnabled = NO;
+            _tint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            [_glass.contentView addSubview:_tint];
+        }
     }
     return self;
+}
+
+- (void)setRadius:(CGFloat)r { self.layer.cornerRadius = r; _glass.layer.cornerRadius = r; }
+
+- (void)styleGlass:(BOOL)dark {
+    BOOL pill = _kind == PVGlassPill;
+    // Headers keep dark polarity so Zalo's white icons stay crisp; bubbles follow the app.
+    UIUserInterfaceStyle look = pill || dark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    UIColor *tint = pill ? [UIColor colorWithWhite:0 alpha:dark ? 0.08 : 0.14] : nil;
+    [UIView performWithoutAnimation:^{
+        self->_glass.overrideUserInterfaceStyle = look;
+        if (!self->_glass.effect || pill) self->_glass.effect = PVClearGlass(tint);
+        self->_tint.hidden = self->_kind != PVGlassOutgoing;
+        self->_tint.backgroundColor = [PVAccent() colorWithAlphaComponent:dark ? 0.30 : 0.16];
+    }];
+    self.backgroundColor = UIColor.clearColor;
+    self.layer.borderWidth = 0;
 }
 - (void)setKind:(PVGlassKind)kind { if (_kind != kind) { _kind = kind; _styled = 0; [self setNeedsLayout]; } }
 - (void)traitCollectionDidChange:(UITraitCollection *)prev { [super traitCollectionDidChange:prev]; _styled = 0; [self setNeedsLayout]; }
@@ -68,7 +122,10 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
     [super layoutSubviews];
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     NSInteger want = _kind * 2 + (dark ? 1 : 0) + 1;
-    if (_styled != want) {
+    if (_styled != want && _glass) {
+        _styled = want;
+        [self styleGlass:dark];
+    } else if (_styled != want) {
         _styled = want;
         UIColor *fill, *rim; CGFloat shine;
         switch (_kind) {
@@ -97,6 +154,11 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
     [CATransaction setDisableActions:YES];
     _shine.frame = self.bounds;
     [CATransaction commit];
+    if (_glass) {
+        _glass.frame = self.bounds;
+        _tint.frame = _glass.contentView.bounds;
+        _glass.layer.cornerRadius = self.layer.cornerRadius;
+    }
 }
 @end
 
@@ -167,7 +229,7 @@ void PVGlassBubbleCell(UIView *cell) {
         if (g.superview != b) PVInsertAtBack(b, g);
         else if (b.subviews.firstObject != g) [b sendSubviewToBack:g];
         g.frame = b.bounds;
-        g.layer.cornerRadius = MIN(18.0, s.height / 2);
+        [g setRadius:MIN(18.0, s.height / 2)];
     }];
     // Only now, with the glass in place, take Zalo's bubble image off (the hook keeps it).
     UIImage *cur = [b backgroundImageForState:UIControlStateNormal];
@@ -190,20 +252,6 @@ static BOOL PVGlassyName(UIView *v) {
     return [v isKindOfClass:UIVisualEffectView.class] || [n containsString:@"Glass"] || [n containsString:@"Platter"];
 }
 
-/// The magnifier next to "Tìm kiếm" is one half of a search bar: a pill round
-/// the icon alone looks broken, so a button with words right beside it is left out.
-static BOOL PVHasWordsBeside(UIView *c) {
-    for (UIView *s in c.superview.subviews) {
-        if (s == c || s.hidden || s.alpha < 0.05) continue;
-        BOOL words = ([s isKindOfClass:UILabel.class] && ((UILabel *)s).text.length) || [s isKindOfClass:UITextField.class];
-        if (!words) continue;
-        CGRect a = c.frame, b = s.frame;
-        if (CGRectGetMaxY(b) < CGRectGetMinY(a) || CGRectGetMinY(b) > CGRectGetMaxY(a)) continue;
-        if (CGRectGetMinX(b) - CGRectGetMaxX(a) < 20 && CGRectGetMaxX(b) - CGRectGetMinX(a) > -20) return YES;
-    }
-    return NO;
-}
-
 static void PVCollect(UIView *v, UIWindow *w, CGFloat top, BOOL inGlass, NSMutableArray<UIControl *> *out, int depth) {
     if (depth > 10 || v.hidden || v.alpha < 0.05 || v.tag == kPillTag) return;
     CGRect r = [v convertRect:v.bounds toView:w];
@@ -217,7 +265,7 @@ static void PVCollect(UIView *v, UIWindow *w, CGFloat top, BOOL inGlass, NSMutab
         if (cw < 20 || ch < 20 || cw > 64 || ch > 56) return;
         if (CGRectGetMinY(r) < top - 8 || CGRectGetMaxY(r) > top + 64) return;
         if (CGRectGetMaxX(r) <= 0 || CGRectGetMinX(r) >= w.bounds.size.width) return;
-        if (PVHasGlassInside(v, 0) || PVHasWordsBeside(v)) return;
+        if (PVHasGlassInside(v, 0)) return;
         [out addObject:(UIControl *)v];
         return;
     }
@@ -292,7 +340,7 @@ void PVGlassHeader(UIViewController *vc) {
             if (p.superview != sup || [sup.subviews indexOfObject:p] > [sup.subviews indexOfObject:back])
                 [sup insertSubview:p belowSubview:back];
             if (!CGRectEqualToRect(p.frame, f)) p.frame = f;
-            p.layer.cornerRadius = h / 2;
+            [p setRadius:h / 2];
         }];
     }
     // A button gone for good: its pill goes too. One that only failed the check for
@@ -302,5 +350,23 @@ void PVGlassHeader(UIViewController *vc) {
         if (p.superview.window) { p.hidden = YES; continue; }
         [p removeFromSuperview];
         [pills removeObject:p];
+    }
+}
+
+#pragma mark - Tab bar
+
+static char kTabTitleKey;
+
+void PVGlassTabBar(UITabBar *bar) {
+    BOOL bare = [NSUserDefaults.standardUserDefaults boolForKey:PVGlassIconTabsKey];
+    for (UITabBarItem *item in bar.items) {
+        NSString *saved = objc_getAssociatedObject(item, &kTabTitleKey);
+        if (bare) {
+            if (!saved && item.title.length) objc_setAssociatedObject(item, &kTabTitleKey, item.title, OBJC_ASSOCIATION_COPY_NONATOMIC);
+            if (item.title) item.title = nil;
+        } else if (saved) {
+            objc_setAssociatedObject(item, &kTabTitleKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
+            item.title = saved;
+        }
     }
 }
