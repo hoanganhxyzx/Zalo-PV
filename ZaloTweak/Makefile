@@ -5,12 +5,12 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = ZaloPV
 ZaloPV_FILES = src/PVLog.m src/PVAudioTap.c src/PVRecorder.m src/PVAutoReply.m src/PVCallUI.m src/PVBook.m src/PVBookUI.m src/PVAntiRecall.m src/PVMedia.m src/Tweak.xm src/PVRebind.c
-ZaloPV_FILES += src/PVAlbum.m src/PVClip.m src/PVPreview.m src/PVListen.m src/PVShare.m src/PVRemux.c src/PVBizPlus.m
+ZaloPV_FILES += src/PVAlbum.m src/PVClip.m src/PVPreview.m src/PVListen.m src/PVShare.m src/PVRemux.c src/PVBizPlus.m src/PVFont.m
 ZaloPV_CFLAGS = -fobjc-arc -Wno-unused-function -Wno-deprecated-declarations
 ifneq ($(wildcard $(CURDIR)/../build/iphoneos/lib/libavformat.a),)
 ZaloPV_CFLAGS += -DPV_LOCAL_TS -I$(CURDIR)/../build/iphoneos/include
 ZaloPV_LDFLAGS += -L$(CURDIR)/../build/iphoneos/lib -lavformat -lavcodec -lavutil
 endif
-ZaloPV_FRAMEWORKS = QuartzCore LocalAuthentication UIKit AVFoundation AVKit AudioToolbox CallKit UserNotifications UniformTypeIdentifiers Photos PhotosUI
+ZaloPV_FRAMEWORKS = QuartzCore LocalAuthentication UIKit AVFoundation AVKit AudioToolbox CallKit UserNotifications UniformTypeIdentifiers Photos PhotosUI CoreText
 
 include $(THEOS_MAKE_PATH)/tweak.mk

@@ -20,8 +20,9 @@
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
 #import "PVBizPlus.h"
+#import "PVFont.h"
 
-NSString *PVVersion(void) { return @"3.7.2"; }
+NSString *PVVersion(void) { return @"3.8"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -531,7 +532,7 @@ static UIViewController *PVTopController(void) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return _chat ? 4 : 3; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
-    return k == 0 ? (PVChat.isGroup ? 2 : 3) : k == 1 ? 8 : k == 2 ? 7 : 3;
+    return k == 0 ? (PVChat.isGroup ? 2 : 3) : k == 1 ? 8 : k == 2 ? 8 : 3;
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
@@ -596,6 +597,11 @@ static UIViewController *PVTopController(void) {
         sw.on = PVMedia.shared.blockAds;
         [sw addTarget:self action:@selector(adsToggled:) forControlEvents:UIControlEventValueChanged];
         c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if (ip.row == 7) {
+        c.textLabel.text = @"Phông chữ và cỡ chữ";
+        c.detailTextLabel.text = PVFontCurrentName();
+        icon = @"textformat";
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (ip.row == 6) {
         c.textLabel.text = @"Thông báo khi chạy nền";
         c.detailTextLabel.text = [@"Báo tin khi app đang chạy nền. Chạm dòng này để gửi thông báo thử (3 giây). " stringByAppendingString:PVAutoReply.pushSummary];
@@ -654,7 +660,7 @@ static UIViewController *PVTopController(void) {
     if (k == 0) vc = ip.row == 0 ? [PVBookUI templatesControllerPicking:YES] : ip.row == 1 ? [PVBizPlus catalogControllerPicking:YES] : [PVBookUI controllerForCurrentChat];
     else if (k == 1) vc = ip.row == 0 ? [PVBookUI customersController] : ip.row == 1 ? [PVBookUI templatesControllerPicking:NO] : ip.row == 2 ? [PVBookUI appointmentsController]
         : ip.row == 3 ? [PVBizPlus catalogControllerPicking:NO] : ip.row == 4 ? [PVBizPlus broadcastController] : ip.row == 5 ? [PVBizPlus statsController] : nil;
-    else if (k == 2) vc = ip.row == 0 ? [PVRecordsController new] : ip.row == 1 ? [PVAutoReplyController new] : ip.row == 2 ? [PVAntiRecall archiveController] : ip.row == 4 ? [PVMedia videosController] : nil;
+    else if (k == 2) vc = ip.row == 0 ? [PVRecordsController new] : ip.row == 1 ? [PVAutoReplyController new] : ip.row == 2 ? [PVAntiRecall archiveController] : ip.row == 4 ? [PVMedia videosController] : ip.row == 7 ? PVFontPicker() : nil;
     if (k == 2 && ip.row == 6) {
         [PVAutoReply sendTestNotification:^(NSString *msg, BOOL ok) {
             [PVBookUI toast:msg];

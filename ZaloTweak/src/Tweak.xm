@@ -24,6 +24,7 @@
 #import "PVBookUI.h"
 #import "PVAntiRecall.h"
 #import "PVBizPlus.h"
+#import "PVFont.h"
 #import "PVMedia.h"
 #import "PVLog.h"
 #import <AVFoundation/AVFoundation.h>
@@ -258,6 +259,16 @@ static NSString *const kPVParserEntity = @"pv.parserEntity";
 %end
 
 // Chặn quảng cáo: ad views are hidden as soon as they appear.
+// Phông chữ: Zalo's system font in the family and size chosen in Zalỏ.
+%hook UIFont
++ (UIFont *)systemFontOfSize:(CGFloat)size { return PVFontSwap(%orig); }
++ (UIFont *)boldSystemFontOfSize:(CGFloat)size { return PVFontSwap(%orig); }
++ (UIFont *)italicSystemFontOfSize:(CGFloat)size { return PVFontSwap(%orig); }
++ (UIFont *)systemFontOfSize:(CGFloat)size weight:(UIFontWeight)weight { return PVFontSwap(%orig); }
++ (UIFont *)preferredFontForTextStyle:(UIFontTextStyle)style { return PVFontSwap(%orig); }
++ (UIFont *)preferredFontForTextStyle:(UIFontTextStyle)style compatibleWithTraitCollection:(UITraitCollection *)traits { return PVFontSwap(%orig); }
+%end
+
 %hook UIView
 - (void)didMoveToWindow {
     %orig;
@@ -703,6 +714,7 @@ static int PVIgnoringTouches(void) { return UIApplication.sharedApplication.isIg
 #pragma clang diagnostic pop
 
 %ctor {
+    PVFontLoad();
     PVLog(@"ZaloPV %@ loaded", PVVersion()); PVLog(@"ZaloPV loaded in %@ %@", NSBundle.mainBundle.bundleIdentifier, [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
     [PVRecorder.shared start];
     [PVCallUI.shared start];
