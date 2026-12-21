@@ -2062,6 +2062,17 @@ static UIViewController *pvOwningVC(UIView *v) {
     }
     return nil;
 }
+// A screen that belongs to one of the tabs (the tab's root, or a page inside it
+// such as Danh bạ's friend list). Zalo shows its whole tab bar controller as a
+// presented screen, so the "presented and short" test below blocked the list
+// pages that sit under a header: their rows stayed solid grey/black.
+static BOOL pvWallScreen(UIViewController *vc) {
+    for (int i = 0; vc && i < 6; i++, vc = vc.parentViewController) {
+        if ([vc isKindOfClass:UINavigationController.class] || [vc isKindOfClass:UITabBarController.class]) return NO;
+        if (tabPage(vc) || profilePage(vc)) return YES;
+    }
+    return NO;
+}
 static BOOL pvBlockedVC(UIViewController *vc) {
     if (!vc) return NO;
     NSString *cls = NSStringFromClass(vc.class);
@@ -2069,6 +2080,10 @@ static BOOL pvBlockedVC(UIViewController *vc) {
         [vc isKindOfClass:UIActivityViewController.class] || [vc isKindOfClass:UIImagePickerController.class] ||
         [vc isKindOfClass:UIDocumentPickerViewController.class]) return YES;
     NSString *low = cls.lowercaseString;
+    if (pvWallScreen(vc)) {
+        return [low containsString:@"popup"] || [low containsString:@"popover"] || [low containsString:@"alert"] ||
+               [low containsString:@"sheet"] || [low containsString:@"picker"];
+    }
     if ([low containsString:@"photo"] || [low containsString:@"media"] || [low containsString:@"viewer"] ||
         [low containsString:@"camera"] || [low containsString:@"gallery"] || [low containsString:@"picker"] ||
         [low containsString:@"sheet"] || [low containsString:@"popup"] || [low containsString:@"popover"] ||
@@ -2255,6 +2270,35 @@ BOOL PVXShouldKeepCellClear(UIView *cell, UIColor *color) {
     if (!objc_getAssociatedObject(cell, &pvCellClearedKey)) return NO;
     return pvCellWallActive(cell) && neutralFor(color, cell.traitCollection);
 }
+// The list that holds a cleared cell, on a tab page: its own background, its
+// header and footer, and plain pages between it and the screen (Danh bạ's pager).
+static PVSurfaceState *looseState;   // put back by PVXRefreshSurfaces
+static void pvClearListChrome(UIView *cell, UIViewController *vc) {
+    UIView *list = cell.superview;
+    for (int i = 0; list && i < 4 && !isList(list); i++) list = list.superview;
+    if (!list || !isList(list) || !pvWallScreen(vc)) return;
+    static char listStampKey;
+    CFTimeInterval now = CACurrentMediaTime();
+    NSNumber *stamp = objc_getAssociatedObject(list,&listStampKey);
+    if (stamp && now - stamp.doubleValue < .5) return;
+    objc_setAssociatedObject(list,&listStampKey,@(now),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!looseState) looseState = [PVSurfaceState new];
+    [looseState clearPanel:list];
+    UIView *bg = [(id)list backgroundView];
+    if (bg && ![bg isKindOfClass:UIImageView.class]) { [looseState clearPanel:bg]; clearShells(looseState,bg,list.bounds.size.width,0); }
+    if ([list isKindOfClass:UITableView.class]) {
+        UIView *ends[2] = { ((UITableView *)list).tableHeaderView, ((UITableView *)list).tableFooterView };
+        for (int i = 0; i < 2; i++) {
+            if (!ends[i]) continue;
+            [looseState clearPanel:ends[i]]; clearShells(looseState,ends[i],list.bounds.size.width,0);
+        }
+    }
+    UIView *top = vc.viewIfLoaded;
+    for (UIView *v = list.superview; v && top && v != top.superview && [v isDescendantOfView:top]; v = v.superview) {
+        if ([v isKindOfClass:UIScrollView.class] && !isList(v)) { [looseState clearPanel:v]; continue; }
+        if (v.bounds.size.width >= list.bounds.size.width*.78) [looseState clearPanel:v];
+    }
+}
 void PVXMakeCellTransparent(UIView *cell) {
 #if !TARGET_OS_SIMULATOR
     if (cell.window && ([cell isKindOfClass:UITableViewCell.class] || [cell isKindOfClass:UICollectionViewCell.class])) {
@@ -2289,6 +2333,7 @@ void PVXMakeCellTransparent(UIView *cell) {
     }
 #endif
     if (!pvCellWallActive(cell)) return;
+    if ([prefs() boolForKey:@"pvx.appwall"]) pvClearListChrome(cell, pvOwningVC(cell));
     UIView *content = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
     UIView *existingBg = [cell respondsToSelector:@selector(backgroundView)] ? [(id)cell backgroundView] : nil;
     CFTimeInterval now = CACurrentMediaTime();
@@ -2343,6 +2388,7 @@ void PVXMakeCellTransparent(UIView *cell) {
 }
 
 void PVXRefreshSurfaces(void) {
+    [looseState reset]; looseState = nil;
     appImage = chatImage = nil;
     [UIView performWithoutAnimation:^{
         for (PVWallSlice *cover in covers.allObjects) {

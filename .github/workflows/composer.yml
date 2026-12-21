@@ -1,7 +1,7 @@
 name: Chat composer
 on:
   push:
-    branches: [fix/composer-334, fix/wall-video-335]
+    branches: [fix/composer-334, fix/wall-video-335, fix/glass-wallpaper-335]
 permissions:
   contents: read
 jobs:
@@ -47,7 +47,7 @@ jobs:
           path: |
             build/ZaloPV.dylib
             build/component.sha256
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
   simulator:
     runs-on: macos-15

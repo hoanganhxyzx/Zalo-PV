@@ -86,6 +86,7 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
     CAGradientLayer *_shine;
     UIVisualEffectView *_glass;   // iOS 26: real glass; the drawn look is only the fallback
     UIView *_tint;                // outgoing colour over the glass, so reused cells never swap effects
+    NSInteger _effectShade;       // which shade the glass effect was made with, 0 = none
     NSInteger _styled;   // kind*2+dark+1 last drawn, 0 = never
 }
 - (instancetype)initWithKind:(PVGlassKind)kind {
@@ -125,7 +126,13 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
     UIColor *tint = pill ? [UIColor colorWithWhite:0 alpha:dark ? 0.08 : 0.14] : nil;
     [UIView performWithoutAnimation:^{
         self->_glass.overrideUserInterfaceStyle = look;
-        if (!self->_glass.effect || pill) self->_glass.effect = PVClearGlass(tint);   // bubbles and pills bend the picture
+        // Setting a glass effect again replays its appear animation: the pills
+        // blinked on every restyle. Set it only when it is missing or its shade changes.
+        NSInteger shadeKey = pill ? (dark ? 2 : 1) : 3;
+        if (!self->_glass.effect || self->_effectShade != shadeKey) {
+            self->_effectShade = shadeKey;
+            self->_glass.effect = PVClearGlass(tint);   // bubbles and pills bend the picture
+        }
         // Clear glass lets a bright picture through; a light shade keeps names readable.
         BOOL shade = self->_kind == PVGlassIncoming && dark;
         self->_tint.hidden = self->_kind != PVGlassOutgoing && !shade;
@@ -508,9 +515,28 @@ void PVGlassHeader(UIViewController *vc) {
     }
     // A button gone for good: its pill goes too. One that only failed the check for
     // a moment keeps its pill, hidden, instead of the pill being rebuilt (the flicker).
+    // A pill is hidden only after its button has been missing for a while: a single
+    // pass that misses it (mid-scroll, mid-layout) no longer makes it blink.
+    static char kSeenKey;
     for (PVGlassLook *p in pills.allObjects) {
-        if ([used containsObject:p]) { p.hidden = NO; continue; }
-        if (p.superview.window) { p.hidden = YES; continue; }
+        if ([used containsObject:p]) {
+            objc_setAssociatedObject(p, &kSeenKey, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (p.hidden) p.hidden = NO;
+            continue;
+        }
+        if (p.superview.window) {
+            NSNumber *seen = objc_getAssociatedObject(p, &kSeenKey);
+            if (!p.hidden && (!seen || now - seen.doubleValue > 0.6)) p.hidden = YES;
+            else if (!p.hidden) {
+                // Look again once the grace time is over, in case nothing lays out meanwhile.
+                __weak UIViewController *weakVC = vc;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    UIViewController *again = weakVC;
+                    if (again.viewIfLoaded.window) PVGlassHeader(again);
+                });
+            }
+            continue;
+        }
         PVRestoreControls(p);
         [p removeFromSuperview];
         [pills removeObject:p];
@@ -521,7 +547,50 @@ void PVGlassHeader(UIViewController *vc) {
 
 static char kTabTitleKey;
 
+static BOOL PVTabLookMatches(UITabBarAppearance *a, UITabBarAppearance *ref) {
+    if (!a) return YES;
+    if (a.backgroundImage || a.shadowImage) return NO;
+    if ((a.backgroundEffect == nil) != (ref.backgroundEffect == nil)) return NO;
+    UIColor *c = a.backgroundColor, *r = ref.backgroundColor;
+    if (!c || !r) return (c == nil || CGColorGetAlpha(c.CGColor) < .01) == (r == nil || CGColorGetAlpha(r.CGColor) < .01);
+    return [c isEqual:r];
+}
+static UITabBarAppearance *PVTabGlassCopy(UITabBarAppearance *a) {
+    UITabBarAppearance *c = a ? [a copy] : [UITabBarAppearance new];
+    [c configureWithDefaultBackground];   // iOS 26: the system's Liquid Glass bar; item colours stay
+    c.shadowColor = UIColor.clearColor;
+    return c;
+}
+/// iOS 26 draws the floating tab bar in Liquid Glass unless the app gives it a
+/// solid look; Zalo does (solid dark on most tabs). Put the system glass back
+/// each time Zalo sets its look again.
+static void PVTabBarGlass(UITabBar *bar) {
+    if (@available(iOS 26.0, *)) {
+        if (!PVGlassHeaderOn()) return;
+        static UITabBarAppearance *ref;
+        if (!ref) { ref = [UITabBarAppearance new]; [ref configureWithDefaultBackground]; }
+        if (!PVTabLookMatches(bar.standardAppearance, ref) || !PVTabLookMatches(bar.scrollEdgeAppearance, ref)) {
+            bar.standardAppearance = PVTabGlassCopy(bar.standardAppearance);
+            bar.scrollEdgeAppearance = PVTabGlassCopy(bar.scrollEdgeAppearance ?: bar.standardAppearance);
+        }
+        if (bar.backgroundImage) bar.backgroundImage = nil;
+        if (bar.barTintColor) bar.barTintColor = nil;
+        if (bar.backgroundColor && CGColorGetAlpha(bar.backgroundColor.CGColor) > .01) bar.backgroundColor = nil;
+        if (!bar.translucent) bar.translucent = YES;
+        // A solid plate Zalo laid under the items (its own view, not UIKit's).
+        for (UIView *v in bar.subviews) {
+            NSString *n = NSStringFromClass(v.class);
+            if (v.hidden || [n hasPrefix:@"_"] || [n hasPrefix:@"UI"] || [v isKindOfClass:UIControl.class] ||
+                v.bounds.size.width < bar.bounds.size.width * .9 || v.bounds.size.height < bar.bounds.size.height * .6) continue;
+            BOOL plate = [v isKindOfClass:UIImageView.class] ||
+                (v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor) > .45 && !v.subviews.count);
+            if (plate) v.hidden = YES;
+        }
+    }
+}
+
 void PVGlassTabBar(UITabBar *bar) {
+    PVTabBarGlass(bar);
     BOOL bare = [NSUserDefaults.standardUserDefaults boolForKey:PVGlassIconTabsKey];
     for (UITabBarItem *item in bar.items) {
         NSString *saved = objc_getAssociatedObject(item, &kTabTitleKey);
