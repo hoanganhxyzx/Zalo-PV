@@ -44,6 +44,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
         else if ([body hasPrefix:@"push: entitlements "] && body.length < 160) event = body;   // flags and counts only
         else if ([body hasPrefix:@"notify: collapsed "] && body.length < 80) event = body;
         else if ([body hasPrefix:@"record: tidied "] && body.length < 30) event = body;
+        else if (([body hasPrefix:@"tabs: hidden "] || [body hasPrefix:@"backup: restored "]) && body.length < 40) event = body;
         else if ([body hasPrefix:@"record: route="]) {
             NSString *route = [body substringFromIndex:14];
             if ([@[@"speaker", @"receiver", @"headphones", @"bluetooth", @"other"] containsObject:route]) event = body;
@@ -63,7 +64,8 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
         else if ([body isEqualToString:@"ui: glass=system"] || [body isEqualToString:@"ui: glass=solid"]) event = body;
         else if ([@[@"share: presented", @"share: left app", @"share: finished", @"share: back", @"share: closed by Zalỏ",
                      @"share: already gone", @"share: gave up", @"share: busy", @"share: cleared leftover", @"share: hid extra window",
-                     @"catalog: photo sent", @"catalog: photo failed", @"broadcast: done", @"font: custom", @"font: downloaded"] containsObject:body]) event = body;
+                     @"catalog: photo sent", @"catalog: photo failed", @"broadcast: done", @"font: custom", @"font: downloaded",
+                     @"ghost: on", @"backup: made", @"backup: staged"] containsObject:body]) event = body;
         // Compat layer (Zalo's extensions): only these exact shapes, counts and flags.
         else if (PVCompatLineOK(body)) event = body;
         else if ([body hasPrefix:@"zch: "]) event = [body containsString:@"(none)"] ? @"video: no source" : @"video: event";

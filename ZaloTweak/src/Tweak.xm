@@ -25,6 +25,7 @@
 #import "PVAntiRecall.h"
 #import "PVBizPlus.h"
 #import "PVFont.h"
+#import "PVExtras.h"
 #import "PVMedia.h"
 #import "PVLog.h"
 #import <AVFoundation/AVFoundation.h>
@@ -259,6 +260,55 @@ static NSString *const kPVParserEntity = @"pv.parserEntity";
 %end
 
 // Chặn quảng cáo: ad views are hidden as soon as they appear.
+// Ghost Mode: no "Đã xem" and no "Đang nhập" leave the phone while it is on.
+%hook ChatSendSeenDataManager
+- (void)sendSeenWithChatEntity:(id)chat { if (PVXGhost()) return; %orig; }
+- (void)forceSendSeenServer { if (PVXGhost()) return; %orig; }
+- (void)sendSeenServer { if (PVXGhost()) return; %orig; }
+- (void)sendSeenLastMessageWithThreadIds:(id)ids withMessageType:(unsigned long long)type { if (PVXGhost()) return; %orig; }
+- (void)_sendSeenMessageWithSeenData:(id)data messageType:(unsigned long long)type { if (PVXGhost()) return; %orig; }
+%end
+%hook ChatSocketCmdHelper
++ (unsigned long long)sendStatusTyping:(unsigned long long)status withCommand:(long long)cmd withSubCommand:(unsigned long long)sub withDestType:(long long)dest withGlobalMessageId:(long long)gid {
+    if (PVXGhost()) return 0;
+    return %orig;
+}
+%end
+%hook FeatureManager
+- (BOOL)isEnableTypingMessage { return PVXGhost() ? NO : %orig; }
+%end
+
+// Hỏi lại trước khi gọi.
+@interface ZrtpVoipService : NSObject
+- (void)makeCallToUserId:(long long)uid withCallType:(long long)type fromSource:(long long)src withParams:(id)params;
+- (void)makeCallGroupToGroupID:(long long)gid partners:(id)partners withCallType:(long long)type groupName:(id)name groupAvatar:(id)avatar useCallKit:(BOOL)ck fromSource:(long long)src withParams:(id)params;
+@end
+static BOOL gPVCallConfirmed;
+%hook ZrtpVoipService
+- (void)makeCallToUserId:(long long)uid withCallType:(long long)type fromSource:(long long)src withParams:(id)params {
+    if (!PVXCallConfirm() || gPVCallConfirmed) { %orig; return; }
+    __weak ZrtpVoipService *me = self;
+    PVXConfirmCall(NO, ^{ gPVCallConfirmed = YES; [me makeCallToUserId:uid withCallType:type fromSource:src withParams:params]; gPVCallConfirmed = NO; });
+}
+- (void)makeCallGroupToGroupID:(long long)gid partners:(id)partners withCallType:(long long)type groupName:(id)name groupAvatar:(id)avatar useCallKit:(BOOL)ck fromSource:(long long)src withParams:(id)params {
+    if (!PVXCallConfirm() || gPVCallConfirmed) { %orig; return; }
+    __weak ZrtpVoipService *me = self;
+    PVXConfirmCall(NO, ^{
+        gPVCallConfirmed = YES;
+        [me makeCallGroupToGroupID:gid partners:partners withCallType:type groupName:name groupAvatar:avatar useCallKit:ck fromSource:src withParams:params];
+        gPVCallConfirmed = NO;
+    });
+}
+%end
+
+// Màu nhấn: Zalo's blue becomes the colour chosen in Zalỏ.
+%hook UIColor
++ (UIColor *)colorWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a { return PVXAccentOn() ? PVXAccentFor(%orig) : %orig; }
+- (UIColor *)initWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a { return PVXAccentOn() ? PVXAccentFor(%orig) : %orig; }
++ (UIColor *)colorNamed:(NSString *)name { return PVXAccentOn() ? PVXAccentFor(%orig) : %orig; }
++ (UIColor *)colorNamed:(NSString *)name inBundle:(NSBundle *)bundle compatibleWithTraitCollection:(UITraitCollection *)traits { return PVXAccentOn() ? PVXAccentFor(%orig) : %orig; }
+%end
+
 // Phông chữ: Zalo's system font in the family and size chosen in Zalỏ.
 %hook UIFont
 + (UIFont *)systemFontOfSize:(CGFloat)size { return PVFontSwap(%orig); }
@@ -416,6 +466,25 @@ static void PVAttachTabPress(UIView *v) {
 %end
 
 %hook ZaloTabBarViewController
+// Ẩn tab: the hidden tabs never reach the bar; indices Zalo asks for are kept in range.
+- (void)setViewControllers:(NSArray *)vcs animated:(BOOL)animated { %orig(PVXFilterTabs(vcs), animated); }
+- (void)setViewControllers:(NSArray *)vcs { %orig(PVXFilterTabs(vcs)); }
+- (void)setSelectedIndex:(NSUInteger)index {
+    NSUInteger n = [[(UITabBarController *)self viewControllers] count];
+    %orig(index < n ? index : 0);
+}
+- (void)changeSelectedTabIndex:(NSUInteger)index {
+    NSUInteger n = [[(UITabBarController *)self viewControllers] count];
+    %orig(index < n ? index : 0);
+}
+- (id)getItemAtIndex:(long long)index {
+    if (index < 0 || index >= (long long)[[(UITabBarController *)self tabBar].items count]) return nil;
+    return %orig;
+}
+- (id)getTabbarViewWithIndex:(long long)index {
+    if (index < 0 || index >= (long long)[[(UITabBarController *)self tabBar].items count]) return nil;
+    return %orig;
+}
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     UIView *bar = nil;
@@ -653,6 +722,7 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
     if (!PVIsChatScreen(self)) return;
     [PVChat setCurrent:self];
     [PVBookUI attachFloatButtonTo:self];
+    PVXApplyChatWallpaper(self);
 }
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
@@ -715,6 +785,8 @@ static int PVIgnoringTouches(void) { return UIApplication.sharedApplication.isIg
 #pragma clang diagnostic pop
 
 %ctor {
+    PVXApplyPendingRestore();   // a restored backup goes in place before Zalo opens its data
+    PVXStart();
     PVFontLoad();
     PVLog(@"ZaloPV %@ loaded", PVVersion()); PVLog(@"ZaloPV loaded in %@ %@", NSBundle.mainBundle.bundleIdentifier, [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
     [PVRecorder.shared start];

@@ -1,0 +1,639 @@
+// Zalo PV — iOSVN (iosvn.com.vn)
+// Copyright (C) 2026 iOSVN
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// This program is free software: you can redistribute it and/or modify it under
+// the terms of the GNU General Public License as published by the Free Software
+// Foundation, either version 3 of the License, or (at your option) any later
+// version. See the LICENSE file at the root of this repository.
+
+#import "PVExtras.h"
+#import "PVBookUI.h"
+#import "PVLog.h"
+#import <PhotosUI/PhotosUI.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <zlib.h>
+#import <objc/runtime.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static NSString *const kGhost = @"pvx.ghost";
+static NSString *const kBlur = @"pvx.blur";
+static NSString *const kCallConfirm = @"pvx.callconfirm";
+static NSString *const kHideTab = @"pvx.hidetab.%lu";      // 1 Danh bạ, 2 Khám phá, 3 Nhật ký
+static NSString *const kAccent = @"pvx.accent";            // "RRGGBB", empty = Zalo's blue
+static NSString *const kWall = @"pvx.wall";                // BOOL: wallpaper file present and on
+static NSString *const kWallDim = @"pvx.walldim";          // BOOL, default YES
+static NSString *const kRestore = @"pvx.restore";          // {stage, group} waiting for the next launch
+
+static NSUserDefaults *PVXD(void) { return NSUserDefaults.standardUserDefaults; }
+
+#pragma mark - Ghost Mode, calls
+
+BOOL PVXGhost(void) { return [PVXD() boolForKey:kGhost]; }
+BOOL PVXCallConfirm(void) { return [PVXD() boolForKey:kCallConfirm]; }
+
+void PVXConfirmCall(BOOL video, void (^go)(void)) {
+    if (!go) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *top = PVBizTop();
+        if (!top) { go(); return; }
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Xác nhận cuộc gọi"
+                                                                   message:@"Bạn có chắc muốn thực hiện cuộc gọi này không?"
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+        [a addAction:[UIAlertAction actionWithTitle:@"Gọi" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { go(); }]];
+        [top presentViewController:a animated:YES completion:nil];
+    });
+}
+
+#pragma mark - App switcher cover
+
+static UIView *gCover;
+
+static void PVXShowCover(void) {
+    if (![PVXD() boolForKey:kBlur] || gCover) return;
+    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
+        if (![sc isKindOfClass:UIWindowScene.class]) continue;
+        UIWindow *w = nil;
+        for (UIWindow *x in ((UIWindowScene *)sc).windows) if (x.isKeyWindow) { w = x; break; }
+        w = w ?: ((UIWindowScene *)sc).windows.firstObject;
+        if (!w) continue;
+        UIVisualEffectView *v = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial]];
+        v.frame = w.bounds;
+        v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        UIImageView *lock = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"lock.fill"
+            withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:44 weight:UIImageSymbolWeightSemibold]]];
+        lock.tintColor = UIColor.secondaryLabelColor;
+        lock.center = CGPointMake(CGRectGetMidX(w.bounds), CGRectGetMidY(w.bounds));
+        lock.autoresizingMask = UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin |
+                                UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
+        [v.contentView addSubview:lock];
+        [w addSubview:v];
+        gCover = v;
+        return;
+    }
+}
+static void PVXHideCover(void) { [gCover removeFromSuperview]; gCover = nil; }
+
+#pragma mark - Accent colour
+
+static UIColor *gAccent;          // created once, outside the colour hooks
+static __thread int gColorDepth;
+
+BOOL PVXAccentOn(void) { return gAccent != nil; }
+
+static UIColor *PVXHex(NSString *hex) {
+    unsigned v = 0;
+    if (hex.length != 6 || ![[NSScanner scannerWithString:hex] scanHexInt:&v]) return nil;
+    return [UIColor colorWithRed:((v >> 16) & 0xFF) / 255.0 green:((v >> 8) & 0xFF) / 255.0 blue:(v & 0xFF) / 255.0 alpha:1];
+}
+
+/// Zalo's blue (#0068FF and its close variants): little red, mid green, full blue.
+UIColor *PVXAccentFor(UIColor *c) {
+    if (!gAccent || !c || gColorDepth) return c;
+    gColorDepth++;
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    UIColor *out = c;
+    if ([c getRed:&r green:&g blue:&b alpha:&a] && r < 0.2 && g > 0.3 && g < 0.62 && b > 0.85 && a > 0.05)
+        out = a < 0.99 ? [gAccent colorWithAlphaComponent:a] : gAccent;
+    gColorDepth--;
+    return out;
+}
+
+#pragma mark - Tabs
+
+BOOL PVXTabHidden(NSUInteger i) { return i >= 1 && i <= 3 && [PVXD() boolForKey:[NSString stringWithFormat:kHideTab, (unsigned long)i]]; }
+
+NSArray *PVXFilterTabs(NSArray *vcs) {
+    // Zalo's bar has five tabs: Tin nhắn, Danh bạ, Khám phá, Nhật ký, Cá nhân.
+    if (vcs.count != 5 || !(PVXTabHidden(1) || PVXTabHidden(2) || PVXTabHidden(3))) return vcs;
+    NSMutableArray *out = [NSMutableArray array];
+    [vcs enumerateObjectsUsingBlock:^(id vc, NSUInteger i, BOOL *stop) { if (!PVXTabHidden(i)) [out addObject:vc]; }];
+    PVLog(@"tabs: hidden %lu", (unsigned long)(vcs.count - out.count));
+    return out;
+}
+
+#pragma mark - Chat wallpaper
+
+static NSURL *PVXWallURL(void) {
+    NSURL *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *d = [docs URLByAppendingPathComponent:@"PVBusiness" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:d withIntermediateDirectories:YES attributes:nil error:nil];
+    return [d URLByAppendingPathComponent:@"chat-wallpaper.jpg"];
+}
+static UIImage *gWall;
+static char kWallViewKey;
+
+void PVXApplyChatWallpaper(UIViewController *chat) {
+    if (![PVXD() boolForKey:kWall]) return;
+    if (!gWall) gWall = [UIImage imageWithContentsOfFile:PVXWallURL().path];
+    if (!gWall) return;
+    UITableView *table = nil;
+    @try { id t = [chat valueForKey:@"tableView"]; if ([t isKindOfClass:UITableView.class]) table = t; } @catch (NSException *e) {}
+    if (!table) for (UIView *v in chat.view.subviews) if ([v isKindOfClass:UITableView.class]) { table = (UITableView *)v; break; }
+    if (!table) return;
+    UIView *bg = objc_getAssociatedObject(table, &kWallViewKey);
+    if (bg && table.backgroundView == bg) return;
+    UIImageView *img = [[UIImageView alloc] initWithImage:gWall];
+    img.contentMode = UIViewContentModeScaleAspectFill;
+    img.clipsToBounds = YES;
+    if ([PVXD() boolForKey:kWallDim]) {
+        UIView *dim = [UIView new];
+        dim.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+            return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithWhite:0 alpha:0.35] : [UIColor colorWithWhite:1 alpha:0.3];
+        }];
+        dim.frame = img.bounds;
+        dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [img addSubview:dim];
+    }
+    table.backgroundColor = UIColor.clearColor;
+    table.backgroundView = img;
+    objc_setAssociatedObject(table, &kWallViewKey, img, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+#pragma mark - Start
+
+void PVXStart(void) {
+    [PVXD() registerDefaults:@{ kWallDim: @YES }];
+    gAccent = PVXHex([PVXD() stringForKey:kAccent]);
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { PVXShowCover(); }];
+    [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { PVXHideCover(); }];
+    if (PVXGhost()) PVLog(@"ghost: on");
+}
+
+#pragma mark - Backup: what goes in
+
+static NSURL *PVXHome(void) { return [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES]; }
+static NSURL *PVXGroup(void) {
+    // The compat layer maps Zalo's group to the signer's; this is the real folder.
+    NSURL *g = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:@"group.vn.com.vng.zingalo"];
+    return g;
+}
+
+/// Caches, logs and other things Zalo rebuilds by itself stay out of the backup.
+static BOOL PVXSkip(NSString *rel) {
+    NSString *l = rel.lowercaseString;
+    for (NSString *p in @[ @"library/caches", @"library/splashboard", @"library/webkit", @"library/saved application state",
+                           @"library/cookies", @"library/httpstorages", @"library/logs", @"documents/logs", @"tmp",
+                           @"library/pvrestore", @"documents/pvbackup", @"library/application support/com.crashlytics",
+                           @"library/application support/firebase", @"library/application support/google" ])
+        if ([l isEqualToString:p] || [l hasPrefix:[p stringByAppendingString:@"/"]]) return YES;
+    return [l hasSuffix:@".lock"] || [l containsString:@"/caches/"] || [l containsString:@"/cache/"];
+}
+
+/// Mirrors a folder into `dst` with hard links (no copying: instant, no extra space).
+static NSUInteger PVXLinkTree(NSURL *src, NSURL *dst, NSString *prefix, unsigned long long *bytes) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSUInteger n = 0;
+    NSDirectoryEnumerator *en = [fm enumeratorAtURL:src includingPropertiesForKeys:@[ NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey, NSURLFileSizeKey ]
+                                            options:0 errorHandler:^BOOL(NSURL *u, NSError *e) { return YES; }];
+    for (NSURL *u in en) {
+        NSString *rel = [u.path substringFromIndex:MIN(src.path.length + 1, u.path.length)];
+        NSString *full = [prefix stringByAppendingPathComponent:rel];
+        if (PVXSkip(full)) { NSNumber *dir = nil; [u getResourceValue:&dir forKey:NSURLIsDirectoryKey error:nil]; if (dir.boolValue) [en skipDescendants]; continue; }
+        NSNumber *dir = nil, *isLink = nil, *size = nil;
+        [u getResourceValue:&dir forKey:NSURLIsDirectoryKey error:nil];
+        [u getResourceValue:&isLink forKey:NSURLIsSymbolicLinkKey error:nil];
+        if (isLink.boolValue) continue;
+        NSURL *t = [dst URLByAppendingPathComponent:rel];
+        if (dir.boolValue) { [fm createDirectoryAtURL:t withIntermediateDirectories:YES attributes:nil error:nil]; continue; }
+        [fm createDirectoryAtURL:t.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        if (link(u.path.fileSystemRepresentation, t.path.fileSystemRepresentation) != 0 &&
+            ![fm copyItemAtURL:u toURL:t error:nil]) continue;
+        [u getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+        if (bytes) *bytes += size.unsignedLongLongValue;
+        n++;
+    }
+    return n;
+}
+
+/// Builds the .zip in Documents/PVBackup. Runs off the main thread.
+static NSURL *PVXMakeBackup(NSString **problem, unsigned long long *bytesOut) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSDateFormatter *df = [NSDateFormatter new]; df.dateFormat = @"yyyyMMdd-HHmm";
+    NSString *name = [@"ZaloBackup-" stringByAppendingString:[df stringFromDate:NSDate.date]];
+    NSURL *work = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"pvbackup" isDirectory:YES];
+    [fm removeItemAtURL:work error:nil];
+    NSURL *root = [work URLByAppendingPathComponent:name isDirectory:YES];
+    [fm createDirectoryAtURL:root withIntermediateDirectories:YES attributes:nil error:nil];
+    unsigned long long bytes = 0;
+    NSUInteger files = 0;
+    files += PVXLinkTree([PVXHome() URLByAppendingPathComponent:@"Documents"], [root URLByAppendingPathComponent:@"Documents"], @"Documents", &bytes);
+    files += PVXLinkTree([PVXHome() URLByAppendingPathComponent:@"Library"], [root URLByAppendingPathComponent:@"Library"], @"Library", &bytes);
+    NSURL *group = PVXGroup();
+    if (group) files += PVXLinkTree(group, [root URLByAppendingPathComponent:@"AppGroup"], @"AppGroup", &bytes);
+    if (!files) { if (problem) *problem = @"Không tìm thấy dữ liệu để sao lưu"; return nil; }
+    NSDictionary *info = @{ @"made": @((long long)NSDate.date.timeIntervalSince1970), @"files": @(files), @"bytes": @(bytes),
+                            @"zalo": [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"" };
+    [[NSJSONSerialization dataWithJSONObject:info options:0 error:nil] writeToURL:[root URLByAppendingPathComponent:@"zalo-backup.json"] atomically:YES];
+
+    NSURL *outDir = [[PVXHome() URLByAppendingPathComponent:@"Documents"] URLByAppendingPathComponent:@"PVBackup" isDirectory:YES];
+    [fm removeItemAtURL:outDir error:nil];
+    [fm createDirectoryAtURL:outDir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSURL *zip = [outDir URLByAppendingPathComponent:[name stringByAppendingPathExtension:@"zip"]];
+    __block BOOL ok = NO;
+    NSError *err = nil;
+    // Asking to read a folder "for uploading" hands back the folder as one .zip.
+    [[[NSFileCoordinator alloc] initWithFilePresenter:nil] coordinateReadingItemAtURL:root options:NSFileCoordinatorReadingForUploading error:&err byAccessor:^(NSURL *zipped) {
+        ok = [fm moveItemAtURL:zipped toURL:zip error:nil] || [fm copyItemAtURL:zipped toURL:zip error:nil];
+    }];
+    [fm removeItemAtURL:work error:nil];
+    if (!ok) { if (problem) *problem = @"Không nén được dữ liệu (máy có thể đã hết dung lượng)"; return nil; }
+    NSNumber *size = nil; [zip getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+    if (bytesOut) *bytesOut = size.unsignedLongLongValue;
+    PVLog(@"backup: made");
+    return zip;
+}
+
+#pragma mark - Backup: reading the .zip back
+
+static uint16_t U16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
+static uint32_t U32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+static uint64_t U64(const uint8_t *p) { return (uint64_t)U32(p) | (uint64_t)U32(p + 4) << 32; }
+
+/// A clean relative path inside the archive (no "..", no absolute path), with
+/// the archive's own top folder taken off.
+static NSString *PVXCleanPath(NSString *raw) {
+    NSMutableArray *parts = [NSMutableArray array];
+    for (NSString *p in [raw componentsSeparatedByString:@"/"]) {
+        if (!p.length || [p isEqualToString:@"."]) continue;
+        if ([p isEqualToString:@".."]) return nil;
+        [parts addObject:p];
+    }
+    if (parts.count < 2) return nil;
+    [parts removeObjectAtIndex:0];
+    NSString *top = parts.firstObject;
+    if (![@[ @"Documents", @"Library", @"AppGroup", @"zalo-backup.json" ] containsObject:top]) return nil;
+    return [parts componentsJoinedByString:@"/"];
+}
+
+/// Unpacks a .zip (stored or deflate, zip64 aware) into `dst`. Off the main thread.
+static BOOL PVXUnzip(NSURL *zipURL, NSURL *dst, NSUInteger *countOut, NSString **problem) {
+    FILE *f = fopen(zipURL.path.fileSystemRepresentation, "rb");
+    if (!f) { if (problem) *problem = @"Không mở được tệp"; return NO; }
+    BOOL ok = NO;
+    uint8_t *tail = NULL, *cd = NULL;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    @try {
+        fseeko(f, 0, SEEK_END);
+        off_t size = ftello(f);
+        size_t tl = (size_t)MIN((off_t)(65536 + 22), size);
+        tail = malloc(tl);
+        fseeko(f, size - (off_t)tl, SEEK_SET);
+        if (fread(tail, 1, tl, f) != tl) @throw [NSException exceptionWithName:@"zip" reason:@"read" userInfo:nil];
+        long e = -1;
+        for (long i = (long)tl - 22; i >= 0; i--) if (U32(tail + i) == 0x06054b50) { e = i; break; }
+        if (e < 0) @throw [NSException exceptionWithName:@"zip" reason:@"Không tìm thấy cấu trúc ZIP" userInfo:nil];
+        uint64_t entries = U16(tail + e + 10), cdSize = U32(tail + e + 12), cdOff = U32(tail + e + 16);
+        if ((entries == 0xFFFF || cdSize == 0xFFFFFFFF || cdOff == 0xFFFFFFFF) && e >= 20 && U32(tail + e - 20) == 0x07064b50) {
+            uint64_t z64 = U64(tail + e - 20 + 8);
+            uint8_t rec[56];
+            fseeko(f, (off_t)z64, SEEK_SET);
+            if (fread(rec, 1, 56, f) == 56 && U32(rec) == 0x06064b50) { entries = U64(rec + 32); cdSize = U64(rec + 40); cdOff = U64(rec + 48); }
+        }
+        if (cdSize > 512ULL * 1024 * 1024 || cdOff + cdSize > (uint64_t)size) @throw [NSException exceptionWithName:@"zip" reason:@"Tệp hỏng" userInfo:nil];
+        cd = malloc((size_t)cdSize);
+        fseeko(f, (off_t)cdOff, SEEK_SET);
+        if (fread(cd, 1, (size_t)cdSize, f) != cdSize) @throw [NSException exceptionWithName:@"zip" reason:@"read" userInfo:nil];
+        size_t p = 0; NSUInteger written = 0;
+        uint8_t *in = malloc(256 * 1024), *outb = malloc(256 * 1024);
+        for (uint64_t n = 0; n < entries && p + 46 <= cdSize; n++) {
+            const uint8_t *h = cd + p;
+            if (U32(h) != 0x02014b50) break;
+            uint16_t method = U16(h + 10), nameLen = U16(h + 28), extraLen = U16(h + 30), commentLen = U16(h + 32);
+            uint64_t csize = U32(h + 20), usize = U32(h + 24), loff = U32(h + 42);
+            if (p + 46 + nameLen + extraLen > cdSize) break;
+            NSString *name = [[NSString alloc] initWithBytes:h + 46 length:nameLen encoding:NSUTF8StringEncoding];
+            const uint8_t *x = h + 46 + nameLen, *xe = x + extraLen;
+            while (x + 4 <= xe) {               // zip64 sizes and offset, in that order, only for the fields that overflowed
+                uint16_t id = U16(x), len = U16(x + 2);
+                if (id == 0x0001) {
+                    const uint8_t *q = x + 4;
+                    if (usize == 0xFFFFFFFF && q + 8 <= x + 4 + len) { usize = U64(q); q += 8; }
+                    if (csize == 0xFFFFFFFF && q + 8 <= x + 4 + len) { csize = U64(q); q += 8; }
+                    if (loff == 0xFFFFFFFF && q + 8 <= x + 4 + len) { loff = U64(q); q += 8; }
+                }
+                x += 4 + len;
+            }
+            p += 46 + nameLen + extraLen + commentLen;
+            NSString *rel = name ? PVXCleanPath(name) : nil;
+            if (!rel || [name hasSuffix:@"/"]) continue;
+            if (method != 0 && method != 8) continue;
+            uint8_t lh[30];
+            fseeko(f, (off_t)loff, SEEK_SET);
+            if (fread(lh, 1, 30, f) != 30 || U32(lh) != 0x04034b50) continue;
+            fseeko(f, (off_t)(loff + 30 + U16(lh + 26) + U16(lh + 28)), SEEK_SET);
+            NSURL *t = [dst URLByAppendingPathComponent:rel];
+            [fm createDirectoryAtURL:t.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+            FILE *o = fopen(t.path.fileSystemRepresentation, "wb");
+            if (!o) continue;
+            uint64_t left = csize, produced = 0;
+            BOOL good = YES;
+            if (method == 0) {
+                while (left) {
+                    size_t k = (size_t)MIN(left, (uint64_t)(256 * 1024));
+                    if (fread(in, 1, k, f) != k || fwrite(in, 1, k, o) != k) { good = NO; break; }
+                    left -= k; produced += k;
+                }
+            } else {
+                z_stream z = {0};
+                if (inflateInit2(&z, -MAX_WBITS) != Z_OK) good = NO;
+                int st = Z_OK;
+                while (good && st != Z_STREAM_END) {
+                    if (!z.avail_in) {
+                        if (!left) { good = NO; break; }
+                        size_t k = (size_t)MIN(left, (uint64_t)(256 * 1024));
+                        if (fread(in, 1, k, f) != k) { good = NO; break; }
+                        left -= k; z.next_in = in; z.avail_in = (uInt)k;
+                    }
+                    z.next_out = outb; z.avail_out = 256 * 1024;
+                    st = inflate(&z, Z_NO_FLUSH);
+                    if (st != Z_OK && st != Z_STREAM_END) { good = NO; break; }
+                    size_t got = 256 * 1024 - z.avail_out;
+                    if (got && fwrite(outb, 1, got, o) != got) { good = NO; break; }
+                    produced += got;
+                }
+                inflateEnd(&z);
+            }
+            fclose(o);
+            if (!good || produced != usize) { [fm removeItemAtURL:t error:nil]; @throw [NSException exceptionWithName:@"zip" reason:@"Tệp sao lưu bị hỏng hoặc không đủ dung lượng" userInfo:nil]; }
+            written++;
+        }
+        free(in); free(outb);
+        if (countOut) *countOut = written;
+        ok = written > 0;
+        if (!ok && problem) *problem = @"Tệp này không phải bản sao lưu của Zalỏ";
+    } @catch (NSException *ex) {
+        if (problem) *problem = [ex.reason isEqualToString:@"read"] ? @"Không đọc được tệp" : ex.reason;
+        ok = NO;
+    }
+    free(tail); free(cd);
+    fclose(f);
+    return ok;
+}
+
+/// Runs at launch, before Zalo opens its databases: files from the imported
+/// backup replace the current ones, then the staging folder goes.
+void PVXApplyPendingRestore(void) {
+    NSDictionary *job = [PVXD() dictionaryForKey:kRestore];
+    if (!job) return;
+    [PVXD() removeObjectForKey:kRestore];
+    [PVXD() synchronize];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *stage = [NSURL fileURLWithPath:job[@"stage"] ?: @""];
+    if (![fm fileExistsAtPath:stage.path]) return;
+    NSString *groupPath = job[@"group"];
+    NSDictionary *targets = @{ @"Documents": [PVXHome() URLByAppendingPathComponent:@"Documents"],
+                               @"Library": [PVXHome() URLByAppendingPathComponent:@"Library"] };
+    NSMutableDictionary *map = [targets mutableCopy];
+    if (groupPath.length && [fm fileExistsAtPath:groupPath]) map[@"AppGroup"] = [NSURL fileURLWithPath:groupPath];
+    NSUInteger moved = 0;
+    for (NSString *top in map) {
+        NSURL *from = [stage URLByAppendingPathComponent:top];
+        NSDirectoryEnumerator *en = [fm enumeratorAtURL:from includingPropertiesForKeys:@[ NSURLIsDirectoryKey ] options:0 errorHandler:nil];
+        for (NSURL *u in en) {
+            NSNumber *dir = nil; [u getResourceValue:&dir forKey:NSURLIsDirectoryKey error:nil];
+            if (dir.boolValue) continue;
+            NSString *rel = [u.path substringFromIndex:MIN(from.path.length + 1, u.path.length)];
+            NSURL *t = [map[top] URLByAppendingPathComponent:rel];
+            [fm createDirectoryAtURL:t.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+            [fm removeItemAtURL:t error:nil];
+            if ([fm moveItemAtURL:u toURL:t error:nil]) moved++;
+        }
+    }
+    [fm removeItemAtURL:stage error:nil];
+    PVLog(@"backup: restored %lu", (unsigned long)moved);
+}
+
+#pragma mark - Settings: Riêng tư & giao diện
+
+@interface PVXPrivacyCtl : UITableViewController <PHPickerViewControllerDelegate, UIColorPickerViewControllerDelegate>
+@end
+@implementation PVXPrivacyCtl
+- (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+- (void)viewDidLoad { [super viewDidLoad]; self.title = @"Riêng tư & giao diện"; self.view.tintColor = PVBizOrange(); }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 4; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { static const NSInteger rows[] = { 1, 2, 3, 4 }; return s < 4 ? rows[s] : 0; }
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return @[ @"Ghost Mode", @"Riêng tư", @"Ẩn tab trên thanh dưới", @"Giao diện" ][s]; }
+- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+    if (s == 0) return @"Người khác không thấy \"Đã xem\" và \"Đang nhập\" của bạn. Muốn ẩn cả trạng thái online, dùng mục \"Hiện trạng thái truy cập\" trong Cài đặt → Quyền riêng tư của chính Zalo.";
+    if (s == 2) return @"Thử nghiệm. Đổi xong thoát hẳn Zalỏ rồi mở lại. Nếu có tab mở sai, hãy bật lại tab đó.";
+    if (s == 3) return @"Ảnh nền áp cho mọi khung chat, chỉ trên máy bạn. Màu nhấn thay màu xanh của Zalo; đổi xong mở lại Zalỏ.";
+    return nil;
+}
+- (UISwitch *)sw:(NSString *)key sel:(SEL)sel {
+    UISwitch *s = [UISwitch new]; s.onTintColor = PVBizOrange(); s.on = [PVXD() boolForKey:key];
+    objc_setAssociatedObject(s, @selector(sw:sel:), key, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [s addTarget:self action:sel forControlEvents:UIControlEventValueChanged];
+    return s;
+}
+- (void)flip:(UISwitch *)s {
+    NSString *key = objc_getAssociatedObject(s, @selector(sw:sel:));
+    if (!key) return;
+    [PVXD() setBool:s.on forKey:key];
+    if ([key hasPrefix:@"pvx.hidetab"]) [PVBookUI toast:@"Thoát hẳn Zalỏ rồi mở lại để áp dụng"];
+    if ([key isEqualToString:kWallDim]) gWall = nil;
+}
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    c.textLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+    c.detailTextLabel.numberOfLines = 0; c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    c.imageView.tintColor = PVBizOrange();
+    c.selectionStyle = UITableViewCellSelectionStyleNone;
+    NSString *title = nil, *detail = nil, *icon = nil, *key = nil;
+    if (ip.section == 0) { title = @"Bật Ghost Mode"; detail = @"Ẩn Đã xem và Đang nhập"; icon = @"eye.slash.fill"; key = kGhost; }
+    else if (ip.section == 1 && ip.row == 0) { title = @"Che màn hình khi ra đa nhiệm"; detail = @"Làm mờ Zalo khi vuốt lên xem các app đang mở"; icon = @"rectangle.on.rectangle.slash"; key = kBlur; }
+    else if (ip.section == 1) { title = @"Hỏi lại trước khi gọi"; detail = @"Tránh bấm nhầm gọi thoại / video"; icon = @"phone.badge.checkmark"; key = kCallConfirm; }
+    else if (ip.section == 2) {
+        title = @[ @"Ẩn tab Danh bạ", @"Ẩn tab Khám phá", @"Ẩn tab Nhật ký" ][ip.row];
+        icon = @[ @"person.2.fill", @"square.grid.2x2.fill", @"clock.fill" ][ip.row];
+        key = [NSString stringWithFormat:kHideTab, (unsigned long)ip.row + 1];
+    } else if (ip.row == 0) {
+        title = @"Ảnh nền khung chat";
+        detail = [PVXD() boolForKey:kWall] ? @"Đang dùng ảnh của bạn · chạm để đổi hoặc bỏ" : @"Chọn ảnh từ thư viện";
+        icon = @"photo.fill"; c.accessoryType = UITableViewCellAccessoryDisclosureIndicator; c.selectionStyle = UITableViewCellSelectionStyleDefault;
+    } else if (ip.row == 1) { title = @"Làm mờ nhẹ ảnh nền"; detail = @"Chữ và tin nhắn dễ đọc hơn"; icon = @"circle.lefthalf.filled"; key = kWallDim; }
+    else if (ip.row == 2) {
+        title = @"Màu nhấn";
+        NSString *hex = [PVXD() stringForKey:kAccent];
+        detail = hex.length ? [@"#" stringByAppendingString:hex] : @"Xanh của Zalo";
+        icon = @"paintpalette.fill"; c.accessoryType = UITableViewCellAccessoryDisclosureIndicator; c.selectionStyle = UITableViewCellSelectionStyleDefault;
+        UIColor *col = PVXHex(hex); if (col) c.imageView.tintColor = col;
+    } else { title = @"Về màu xanh của Zalo"; icon = @"arrow.uturn.backward"; c.selectionStyle = UITableViewCellSelectionStyleDefault; }
+    c.textLabel.text = title; c.detailTextLabel.text = detail;
+    c.imageView.image = [UIImage systemImageNamed:icon];
+    if (key) c.accessoryView = [self sw:key sel:@selector(flip:)];
+    return c;
+}
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [t deselectRowAtIndexPath:ip animated:YES];
+    if (ip.section != 3) return;
+    if (ip.row == 0) {
+        UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Ảnh nền khung chat" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+        [s addAction:[UIAlertAction actionWithTitle:@"Chọn ảnh từ thư viện" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            PHPickerConfiguration *cfg = [PHPickerConfiguration new]; cfg.filter = PHPickerFilter.imagesFilter; cfg.selectionLimit = 1;
+            PHPickerViewController *p = [[PHPickerViewController alloc] initWithConfiguration:cfg]; p.delegate = self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self presentViewController:p animated:YES completion:nil]; });
+        }]];
+        if ([PVXD() boolForKey:kWall])
+            [s addAction:[UIAlertAction actionWithTitle:@"Bỏ ảnh nền" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+                [PVXD() setBool:NO forKey:kWall]; gWall = nil;
+                [NSFileManager.defaultManager removeItemAtURL:PVXWallURL() error:nil];
+                [self.tableView reloadData];
+                [PVBookUI toast:@"Mở lại khung chat để thấy nền gốc"];
+            }]];
+        [s addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+        s.popoverPresentationController.sourceView = [t cellForRowAtIndexPath:ip];
+        [self presentViewController:s animated:YES completion:nil];
+    } else if (ip.row == 2) {
+        UIColorPickerViewController *p = [UIColorPickerViewController new];
+        p.delegate = self; p.supportsAlpha = NO;
+        p.selectedColor = PVXHex([PVXD() stringForKey:kAccent]) ?: [UIColor colorWithRed:0 green:0.41 blue:1 alpha:1];
+        [self presentViewController:p animated:YES completion:nil];
+    } else if (ip.row == 3) {
+        [PVXD() removeObjectForKey:kAccent];
+        [t reloadData];
+        [PVBookUI toast:@"Thoát hẳn Zalỏ rồi mở lại để về màu gốc"];
+    }
+}
+- (void)colorPickerViewControllerDidFinish:(UIColorPickerViewController *)p { [self saveColor:p.selectedColor]; }
+- (void)saveColor:(UIColor *)c {
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (![c getRed:&r green:&g blue:&b alpha:&a]) return;
+    NSString *hex = [NSString stringWithFormat:@"%02X%02X%02X", (int)lround(MIN(MAX(r, 0), 1) * 255), (int)lround(MIN(MAX(g, 0), 1) * 255), (int)lround(MIN(MAX(b, 0), 1) * 255)];
+    [PVXD() setObject:hex forKey:kAccent];
+    [self.tableView reloadData];
+    [PVBookUI toast:@"Thoát hẳn Zalỏ rồi mở lại để đổi màu"];
+}
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    NSItemProvider *ip = results.firstObject.itemProvider;
+    if (![ip canLoadObjectOfClass:UIImage.class]) return;
+    [ip loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> obj, NSError *e) {
+        if (![(id)obj isKindOfClass:UIImage.class]) return;
+        UIImage *img = (UIImage *)obj;
+        CGFloat k = MIN(1, 2000 / MAX(img.size.width, img.size.height));
+        CGSize s = CGSizeMake(round(img.size.width * k), round(img.size.height * k));
+        UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat]; fmt.scale = 1; fmt.opaque = YES;
+        UIImage *small = [[[UIGraphicsImageRenderer alloc] initWithSize:s format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) { [img drawInRect:CGRectMake(0, 0, s.width, s.height)]; }];
+        BOOL ok = [UIImageJPEGRepresentation(small, 0.88) writeToURL:PVXWallURL() atomically:YES];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (ok) { [PVXD() setBool:YES forKey:kWall]; gWall = nil; }
+            [self.tableView reloadData];
+            [PVBookUI toast:ok ? @"Đã đặt ảnh nền, mở một khung chat để xem" : @"Không lưu được ảnh"];
+        });
+    }];
+}
+@end
+
+UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
+
+#pragma mark - Settings: Sao lưu & khôi phục
+
+@interface PVXBackupCtl : UITableViewController <UIDocumentPickerDelegate>
+@end
+@implementation PVXBackupCtl { BOOL _busy; NSString *_status; }
+- (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+- (void)viewDidLoad { [super viewDidLoad]; self.title = @"Sao lưu & khôi phục"; self.view.tintColor = PVBizOrange(); }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 1; }
+- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+    if (s == 0) return @"Gói tin nhắn, ảnh, video và cài đặt của Zalo trên máy này thành một tệp .zip, rồi bạn chọn nơi lưu (Tệp, iCloud Drive, Google Drive…). Bộ nhớ đệm không được gói. Cần trống dung lượng bằng cỡ dữ liệu Zalo.";
+    return @"Chọn tệp .zip đã xuất. Zalỏ giải nén trước, rồi đặt dữ liệu vào chỗ ở lần mở Zalỏ tiếp theo. Dữ liệu hiện có sẽ bị thay bằng bản sao lưu. Nên đăng nhập đúng tài khoản cũ trước khi khôi phục.";
+}
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    c.textLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+    c.textLabel.textColor = PVBizOrange();
+    c.detailTextLabel.numberOfLines = 0; c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    c.imageView.tintColor = PVBizOrange();
+    c.textLabel.text = ip.section == 0 ? @"Xuất bản sao lưu (.zip)" : @"Khôi phục từ tệp .zip";
+    c.imageView.image = [UIImage systemImageNamed:ip.section == 0 ? @"archivebox.fill" : @"arrow.down.doc.fill"];
+    if (_busy && _status) {
+        c.detailTextLabel.text = _status;
+        UIActivityIndicatorView *spin = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        [spin startAnimating]; c.accessoryView = spin;
+    }
+    return c;
+}
+- (void)setBusy:(BOOL)b status:(NSString *)s { _busy = b; _status = s; [self.tableView reloadData]; }
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [t deselectRowAtIndexPath:ip animated:YES];
+    if (_busy) { [PVBookUI toast:@"Đang xử lý, chờ chút"]; return; }
+    if (ip.section == 0) {
+        [self setBusy:YES status:@"Đang gom tin nhắn, ảnh, video…"];
+        UIBackgroundTaskIdentifier bg = [UIApplication.sharedApplication beginBackgroundTaskWithExpirationHandler:nil];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSString *problem = nil; unsigned long long bytes = 0;
+            NSURL *zip = PVXMakeBackup(&problem, &bytes);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [UIApplication.sharedApplication endBackgroundTask:bg];
+                [self setBusy:NO status:nil];
+                if (!zip) { [PVBookUI toast:problem ?: @"Không tạo được bản sao lưu"]; return; }
+                [PVBookUI toast:[NSString stringWithFormat:@"Đã tạo bản sao lưu %.0f MB, chọn nơi lưu", bytes / 1048576.0]];
+                UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[ zip ] asCopy:YES];
+                p.delegate = self;
+                [self presentViewController:p animated:YES completion:nil];
+            });
+        });
+    } else {
+        UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeZIP ] asCopy:YES];
+        p.delegate = self;
+        [self presentViewController:p animated:YES completion:nil];
+    }
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)c didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *u = urls.firstObject;
+    // The export picker also reports here: the copy in Documents is no longer needed.
+    NSURL *ours = [[PVXHome() URLByAppendingPathComponent:@"Documents"] URLByAppendingPathComponent:@"PVBackup" isDirectory:YES];
+    if (c.documentPickerMode == UIDocumentPickerModeExportToService || !u) {
+        [NSFileManager.defaultManager removeItemAtURL:ours error:nil];
+        if (u) [PVBookUI toast:@"Đã lưu bản sao lưu"];
+        return;
+    }
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Khôi phục bản sao lưu?"
+        message:@"Tin nhắn, ảnh, video và cài đặt Zalo hiện có trên máy này sẽ bị thay bằng dữ liệu trong tệp. Không hoàn tác được."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Khôi phục" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) { [self restoreFrom:u]; }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)c {
+    if (c.documentPickerMode == UIDocumentPickerModeExportToService)
+        [NSFileManager.defaultManager removeItemAtURL:[[PVXHome() URLByAppendingPathComponent:@"Documents"] URLByAppendingPathComponent:@"PVBackup" isDirectory:YES] error:nil];
+}
+- (void)restoreFrom:(NSURL *)u {
+    [self setBusy:YES status:@"Đang giải nén bản sao lưu…"];
+    UIBackgroundTaskIdentifier bg = [UIApplication.sharedApplication beginBackgroundTaskWithExpirationHandler:nil];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL scoped = [u startAccessingSecurityScopedResource];
+        NSURL *stage = [[PVXHome() URLByAppendingPathComponent:@"Library"] URLByAppendingPathComponent:@"PVRestore" isDirectory:YES];
+        [NSFileManager.defaultManager removeItemAtURL:stage error:nil];
+        NSString *problem = nil; NSUInteger n = 0;
+        BOOL ok = PVXUnzip(u, stage, &n, &problem);
+        if (scoped) [u stopAccessingSecurityScopedResource];
+        [NSFileManager.defaultManager removeItemAtURL:u error:nil];   // the picker's copy
+        if (ok) {
+            NSMutableDictionary *job = [@{ @"stage": stage.path } mutableCopy];
+            NSString *group = PVXGroup().path; if (group) job[@"group"] = group;
+            [PVXD() setObject:job forKey:kRestore];
+            [PVXD() synchronize];
+            PVLog(@"backup: staged");
+        } else [NSFileManager.defaultManager removeItemAtURL:stage error:nil];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [UIApplication.sharedApplication endBackgroundTask:bg];
+            [self setBusy:NO status:nil];
+            if (!ok) { [PVBookUI toast:problem ?: @"Không khôi phục được"]; return; }
+            UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Sẵn sàng khôi phục"
+                message:[NSString stringWithFormat:@"Đã giải nén %lu tệp. Thoát hẳn Zalỏ (vuốt tắt) rồi mở lại: dữ liệu sẽ được đặt vào trước khi Zalo mở.", (unsigned long)n]
+                preferredStyle:UIAlertControllerStyleAlert];
+            [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+            [self presentViewController:a animated:YES completion:nil];
+        });
+    });
+}
+@end
+
+UIViewController *PVXBackupController(void) { return [PVXBackupCtl new]; }

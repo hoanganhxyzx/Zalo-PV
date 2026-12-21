@@ -1,0 +1,29 @@
+// Zalo PV — iOSVN (iosvn.com.vn)
+// Copyright (C) 2026 iOSVN
+// SPDX-License-Identifier: GPL-3.0-or-later
+#import <UIKit/UIKit.h>
+
+/// Riêng tư & giao diện, and Sao lưu: Ghost Mode, a cover in the app switcher,
+/// a question before calls, hidden tabs, an accent colour, one chat wallpaper,
+/// and a .zip backup of Zalo's data that can be restored after reinstalling.
+
+FOUNDATION_EXPORT void PVXStart(void);               // observers; call once at launch
+FOUNDATION_EXPORT void PVXApplyPendingRestore(void); // before Zalo opens its data: puts a restored backup in place
+
+FOUNDATION_EXPORT BOOL PVXGhost(void);               // no "Đã xem", no "Đang nhập"
+FOUNDATION_EXPORT BOOL PVXCallConfirm(void);
+/// Asks before an outgoing call; `go` runs only after "Gọi".
+FOUNDATION_EXPORT void PVXConfirmCall(BOOL video, void (^go)(void));
+
+/// Tabs 1 Danh bạ, 2 Khám phá, 3 Nhật ký (Zalo's own order) that are switched off.
+FOUNDATION_EXPORT BOOL PVXTabHidden(NSUInteger zaloIndex);
+FOUNDATION_EXPORT NSArray *PVXFilterTabs(NSArray *viewControllers);
+
+/// Zalo's blue swapped for the chosen accent; the same colour when none is chosen.
+FOUNDATION_EXPORT BOOL PVXAccentOn(void);
+FOUNDATION_EXPORT UIColor *PVXAccentFor(UIColor *c);
+
+FOUNDATION_EXPORT void PVXApplyChatWallpaper(UIViewController *chat);
+
+FOUNDATION_EXPORT UIViewController *PVXPrivacyController(void);
+FOUNDATION_EXPORT UIViewController *PVXBackupController(void);
