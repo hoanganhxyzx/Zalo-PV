@@ -35,23 +35,49 @@ static BOOL PVIsShareLeftover(UIViewController *vc) {
     UIWindowScene *scene = self.scene;
     NSHashTable *before = self.windowsBefore;
     if (!scene || !before) return;
+    UIWindow *mine = self.owner.viewIfLoaded.window ?: self.host.viewIfLoaded.window;
+    BOOL tookKey = NO;
     for (UIWindow *w in scene.windows) {
-        if (w.hidden || w.isKeyWindow || [before containsObject:w] || w.alpha < 0.01) continue;
+        if (w == mine || w.hidden || [before containsObject:w] || w.alpha < 0.01) continue;
         if ([NSStringFromClass(w.class) isEqualToString:@"PVPillWindow"]) continue;
         if (!CGRectContainsRect(w.frame, scene.coordinateSpace.bounds)) continue;
-        PVLog(@"share: hid extra window");
+        // Even one that became the key window: then nothing in Zalỏ was key.
+        if (w.isKeyWindow) tookKey = YES;
+        PVLog(@"share: hid extra window %@ key=%d", NSStringFromClass(w.class), w.isKeyWindow);
         w.hidden = YES;
     }
+    if (tookKey && mine && !mine.hidden) [mine makeKeyWindow];
 }
 // After a share that stayed inside Zalo (3.34 log: "share: finished", "already
 // gone", then no touch worked until Zalo was restarted) something invisible was
 // left over the screen. Close any share controller still presented anywhere in
 // the window, and when nothing is presented any more, let touches pass through
 // a presentation container UIKit forgot in the window.
+// Where a tap in the middle of the screen would land: the window and the first
+// views on the way down. Logged after each share, so a log taken after a
+// restart shows what held every touch (3.35.3 still locked after a share).
+- (NSString *)touchTarget {
+    UIWindowScene *scene = self.scene ?: self.owner.viewIfLoaded.window.windowScene;
+    NSArray<UIWindow *> *wins = [scene.windows sortedArrayUsingComparator:^NSComparisonResult(UIWindow *a, UIWindow *b) {
+        return a.windowLevel > b.windowLevel ? NSOrderedAscending : a.windowLevel < b.windowLevel ? NSOrderedDescending : NSOrderedSame;
+    }];
+    for (UIWindow *win in wins) {
+        if (win.hidden || win.alpha < .01) continue;
+        CGPoint c = CGPointMake(CGRectGetMidX(win.bounds), CGRectGetMidY(win.bounds));
+        UIView *hit = [win hitTest:c withEvent:nil];
+        if (!hit) continue;
+        NSMutableArray *chain = [NSMutableArray array];
+        for (UIView *v = hit; v && chain.count < 4; v = v.superview) [chain addObject:NSStringFromClass(v.class)];
+        return [NSString stringWithFormat:@"%@(level %.0f key=%d)>%@", NSStringFromClass(win.class), win.windowLevel,
+                win.isKeyWindow, [chain componentsJoinedByString:@"<"]];
+    }
+    return @"-";
+}
 - (void)releaseStuckOverlays {
     UIWindow *w = self.owner.viewIfLoaded.window ?: self.host.viewIfLoaded.window;
     UIViewController *root = w.rootViewController;
     if (!w || !root) return;
+    PVLog(@"share: touch goes to %@", [self touchTarget]);
     for (UIViewController *vc = root.presentedViewController; vc; vc = vc.presentedViewController) {
         if (vc.isBeingDismissed || vc.isBeingPresented || !PVIsShareLeftover(vc)) continue;
         PVLog(@"share: closed %@", NSStringFromClass(vc.class));
@@ -75,9 +101,13 @@ static BOOL PVIsShareLeftover(UIViewController *vc) {
     UIViewController *host = self.host;
     if (!host) return;
     // Inside Zalo too, not only after a visit to another app.
-    for (NSNumber *ms in @[ @300, @1200 ])
+    for (NSNumber *ms in @[ @300, @1200, @2500 ])
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms.longLongValue * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [self releaseStuckOverlays];
+            if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+            // A window the share sheet or its extension opened (it stayed over
+            // Zalỏ even when the share never left the app) goes too.
+            [self hideExtraWindows];
+            [self releaseStuckOverlays];
         });
     if (!self.leftApp) return;
     // The sheet usually closes while the user is still in the other app: wait
