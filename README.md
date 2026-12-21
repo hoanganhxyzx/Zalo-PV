@@ -1,33 +1,60 @@
-# iOSVN · Zalo PV
+# iOSVN · Zalỏ
 
-Bộ công cụ bán hàng cho Zalo trên iPhone: một dylib (`ZaloTweak/`) tiêm vào IPA Zalo gốc, thêm Sổ khách, mẫu trả lời nhanh, lịch hẹn, chống thu hồi, chặn quảng cáo, tải Story/video, xem Story ẩn danh, ghi âm cuộc gọi và tự trả lời khi vắng.
+**Zalỏ** (tên trong ứng dụng: **Zalỏ Business**) là bản Zalo tùy chỉnh cho iPhone của iOSVN: một thư viện (`ZaloTweak/`, tệp `ZaloPV.dylib`) tiêm vào IPA Zalo gốc, thêm công cụ bán hàng, chống thu hồi, chặn quảng cáo, tải ảnh/video, ghi âm cuộc gọi, hình nền video và giao diện Liquid Glass của iOS 26.
 
-Ứng dụng riêng "PV Sổ khách" trước đây đã được gỡ khỏi kho mã; Sổ khách nay nằm ngay trong Zalo PV.
+Đây là bản không chính thức. Bản quyền © 2026 iOSVN ([iosvn.com.vn](https://iosvn.com.vn)), phát hành theo giấy phép **GNU GPL phiên bản 3**. Hỏi đáp, báo lỗi, bản mới: kênh Telegram [t.me/ioscrackvn](https://t.me/ioscrackvn).
 
-Bản quyền © 2026 iOSVN ([iosvn.com.vn](https://iosvn.com.vn)). Phát hành theo giấy phép **GNU GPL phiên bản 3** — xem mục [Giấy phép và bản quyền](#giấy-phép-và-bản-quyền).
+## Tải và cài đặt
+
+1. Tải tệp IPA ở mục [Releases](https://github.com/iOSVNNews/Zalo-PV/releases) mới nhất, đối chiếu SHA-256 ghi trong bản phát hành.
+2. Ký lại IPA bằng chứng chỉ của bạn (chứng chỉ nên có ít nhất một App Group để thông báo chạy được).
+3. Bản dùng mã gói gốc `vn.com.vng.zingalo` nên sẽ thay Zalo App Store. Hãy sao lưu tin nhắn trước khi cài.
+
+Trên màn hình chính ứng dụng tên **Zalỏ**.
 
 ## Tính năng
 
-Đều bật/tắt được trong menu Zalo PV:
+Hầu hết tính năng bật/tắt được trong menu **Zalỏ Business**.
 
-- **Bán hàng:** Sổ khách (tên, SĐT, nhãn, ghi chú, đơn hàng, lịch hẹn có nhắc), lưu người đang chat vào sổ, mẫu trả lời nhanh có `{tên}` chèn thẳng vào ô chat, xuất/nhập sao lưu JSON.
-- **Chống thu hồi:** giữ bản sao tin nhận trong 48 giờ; khi người gửi thu hồi, nội dung gốc hiện ngay trong bong bóng chat (màu cam) và được lưu vào danh sách riêng.
-- **Chặn quảng cáo:** không tải tin "Được tài trợ" ở danh sách chat, quảng cáo Nhật ký và Story quảng cáo; ẩn banner khuyến mãi, quảng cáo kênh Video.
-- **Tải Story, ảnh, video:** nút ⬇︎ trên màn xem toàn màn hình; mở khoá nút Lưu có sẵn của Zalo cho Story/Nhật ký của người khác.
-- **Gửi ảnh, video nguyên độ phân giải:** không để Zalo nén khi gửi.
-- **Mở link bằng Safari:** link web ngoài mở thẳng bằng Safari thay vì trình duyệt trong Zalo.
-- **Xem Story ẩn danh:** không gửi lượt xem.
-- **Ghi âm cuộc gọi:** tự ghi khi cuộc gọi kết nối, có 2 tiếng bíp báo cho đầu bên kia; nghe, chia sẻ, vuốt để xoá nhanh.
+**Mở menu:** nút bánh răng nhỏ ở tab Cá nhân, thẻ "Zalỏ Business" đầu màn Cài đặt của Zalo, giữ lâu thanh tab, hoặc chạm 2 lần bằng 3 ngón. Trong khung chat có nút cặp hồ sơ nhỏ để gửi mẫu và lưu khách.
+
+### Bán hàng
+- **Sổ khách:** tên, số điện thoại, nhãn, ghi chú, đơn hàng, lịch hẹn có nhắc; lưu người đang chat vào sổ; xuất/nhập sao lưu.
+- **Mẫu trả lời nhanh** có `{tên}`, gửi nhanh hoặc chèn vào ô chat.
+- **Danh mục sản phẩm** (ảnh, giá, mô tả) gửi vào chat, **gửi tin theo nhãn** (tối đa 30 người mỗi lượt, cách nhau 6–12 giây), **giờ làm việc** cho tự trả lời, **thống kê bán hàng**.
 - **Tự trả lời khi vắng:** trả lời tin 1-1 khi Zalo chạy nền, theo từ khoá hoặc tin vắng mặt, mỗi người một lần trong khoảng chờ.
 
-**Mở menu:** nút bánh răng nhỏ ở tab Cá nhân, thẻ "Zalo PV Business" đầu màn Cài đặt, giữ lâu thanh tab, hoặc chạm 2 lần bằng 3 ngón. Trong khung chat có nút cặp hồ sơ nhỏ để gửi mẫu và lưu khách.
+### Tin nhắn và nội dung
+- **Chống thu hồi:** giữ bản sao tin nhận; khi người gửi thu hồi, nội dung gốc hiện ngay trong bong bóng chat (màu cam) và được lưu vào danh sách riêng.
+- **Chặn quảng cáo:** tin "Được tài trợ" ở danh sách chat, quảng cáo Nhật ký, Story quảng cáo, banner khuyến mãi, quảng cáo kênh Video.
+- **Tải Story, ảnh, video:** nút ⬇︎ trên màn xem toàn màn hình và trên Zalo Video; mở nút Lưu có sẵn của Zalo cho Story/Nhật ký của người khác.
+- **Gửi ảnh, video nguyên độ phân giải**, **mở link bằng Safari**, **xem Story ẩn danh**.
+- **Gửi video hoặc âm thanh thành tin thoại** (tối đa 5 phút đầu, hỏi trước khi gửi).
 
-**Cài đặt:** ký lại `Zalo-PV.ipa` (Zalo gốc 26.12.02.1 đã giải mã + `ZaloPV.dylib`) bằng công cụ ký của bạn. Bản dùng mã gói gốc `vn.com.vng.zingalo` nên sẽ thay Zalo App Store — hãy sao lưu tin nhắn trước.
+### Cuộc gọi
+- **Ghi âm cuộc gọi:** tự ghi khi cuộc gọi kết nối, có 2 tiếng bíp báo cho đầu bên kia; nghe lại (phát, tạm dừng, tua 10 giây), chia sẻ, vuốt để xoá.
+- **Phong cách cuộc gọi trên máy này:** ảnh/video nền khi đổ chuông và khi kết nối, nhạc chuông, nhạc chờ, thẻ cá nhân.
 
-**Build dylib:** cần [Theos](https://theos.dev). Trong `ZaloTweak/` chạy `make FINALPACKAGE=1`, rồi tiêm bằng [cyan](https://github.com/asdfzxcvbn/pyzule-rw):
-`cyan -i Zalo.ipa -o Zalo-PV.ipa -f .theos/obj/ZaloPV.dylib -n "Zalo PV Biz" -k icon.png -s`. Chi tiết kỹ thuật (các lớp/hàm Zalo được hook) ở `ZaloTweak/README.md`.
+### Giao diện
+- **Liquid Glass của iOS 26:** thanh tab kính, dải kính trên thanh tiêu đề chat, viên kính sau các nút trên thanh tiêu đề, bong bóng tin nhắn kính, kính ô nhập tin nhắn. Ý tưởng từ ZaloLiquidGlass của LSNguyen; mã trong Zalỏ được viết riêng (`PVGlass.m`).
+- **Hình nền ảnh hoặc video** cho toàn ứng dụng và cho khung chat, có làm dịu nền.
+- **Phông chữ và cỡ chữ** (Google Fonts có tiếng Việt, hoặc tệp .ttf/.otf của bạn), **màu nhấn**.
+- **Riêng tư:** chế độ ẩn (Ghost Mode), che màn hình trong trình chuyển ứng dụng, hỏi trước khi gọi, ẩn tab Danh bạ/Khám phá/Nhật ký.
 
-**Lưu ý:** kho mã không chứa IPA hay mã nguồn của Zalo. Tự trả lời, chống thu hồi và xem Story ẩn danh có thể trái điều khoản sử dụng của Zalo; người dùng tự chịu rủi ro với tài khoản của mình. Ghi âm cuộc gọi chỉ khi các bên đồng ý.
+### Sao lưu
+- **Sao lưu và khôi phục** tin nhắn, ảnh, video và cài đặt của Zalo thành một tệp .zip, lưu vào Tệp, iCloud Drive hoặc nơi khác. Từ iOS 26 việc sao lưu vẫn chạy khi bạn thoát Zalỏ.
+
+**Lưu ý:** tự trả lời, gửi tin theo nhãn, chống thu hồi và xem Story ẩn danh có thể trái điều khoản sử dụng của Zalo; bạn tự chịu rủi ro với tài khoản của mình. Chỉ ghi âm cuộc gọi khi các bên đồng ý. Kho mã không chứa mã nguồn của Zalo.
+
+## Thông báo và chia sẻ tệp trên bản cài lại (ZaloCompat)
+
+Tin nhắn Zalo được mã hoá đầu cuối: phần xử lý thông báo của Zalo (NotificationServiceExtension) giải mã bằng khoá lưu trong App Group và keychain dùng chung. Bản cài lại mất các nhóm này nên thông báo bị mất, phần chia sẻ tệp vào Zalo cũng lỗi. `ZaloCompat/` (`ZaloPVCompat.dylib`) được gắn vào Zalỏ **và mọi extension**, chuyển App Group, NSUserDefaults nhóm và keychain sang nhóm mà chứng chỉ ký cấp.
+
+Nguồn gốc: lớp tương thích lấy từ [zxPluginsInject](https://github.com/asdfzxcvbn/zxPluginsInject) (asdfzxcvbn) qua Facebook PV (GPL-3.0), iOSVN chỉnh cho Zalo.
+
+## Build
+
+Cần [Theos](https://theos.dev). Trong `ZaloTweak/` chạy `make FINALPACKAGE=1` để có `ZaloPV.dylib`, trong `ZaloCompat/` để có `ZaloPVCompat.dylib`; đóng gói bằng `Packaging/build-ipa.sh`. GitHub Actions build hai thư viện này và chạy thử trên trình giả lập. Chi tiết kỹ thuật (các lớp/hàm Zalo được hook) ở [`ZaloTweak/README.md`](ZaloTweak/README.md). Tên tệp `ZaloPV.dylib`, `ZaloPVCompat.dylib` và tên kho mã giữ nguyên để không làm hỏng đường nạp thư viện.
 
 ## Giấy phép và bản quyền
 
@@ -57,9 +84,3 @@ Tóm tắt nghĩa vụ khi dùng lại mã:
 Tin nhắn Zalo được mã hoá đầu cuối: phần xử lý thông báo của Zalo (NotificationServiceExtension) giải mã bằng khoá lưu trong App Group và keychain dùng chung. Bản cài lại mất các nhóm này nên thông báo bị mất, phần chia sẻ tệp vào Zalo cũng lỗi. `ZaloCompat/` (ZaloPVCompat.dylib) được gắn vào Zalo **và mọi extension**, chuyển App Group, NSUserDefaults nhóm và keychain sang nhóm mà chứng chỉ ký cấp. Cần chứng chỉ có ít nhất một App Group. Đóng gói bằng `Packaging/build-ipa.sh`.
 
 Nguồn gốc: lớp tương thích lấy từ [zxPluginsInject](https://github.com/asdfzxcvbn/zxPluginsInject) (asdfzxcvbn) qua Facebook PV (GPL-3.0), iOSVN chỉnh cho Zalo.
-
-## Liquid Glass
-
-Bản đóng gói đặt `UIDesignRequiresCompatibility = false` để Zalo dùng giao diện Liquid Glass của iOS 26; nút và thông báo của Zalỏ dùng `UIGlassEffect`.
-
-Trong Cài đặt Zalỏ → Riêng tư & giao diện → Liquid Glass có thêm hai công tắc: bong bóng tin nhắn kính và viên kính sau các nút trên thanh tiêu đề. Ý tưởng từ ZaloLiquidGlass của LSNguyen; mã trong Zalỏ được viết riêng (`PVGlass.m`).
