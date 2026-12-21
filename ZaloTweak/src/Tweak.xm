@@ -947,10 +947,12 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
 }
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
+    PVStyleCallLayout(self, YES);
     if (PVIsChatScreen(self)) { PVComposerHide(self); [PVBookUI detachFloatButtonFrom:self]; }
 }
 - (void)viewDidLayoutSubviews {
     %orig;
+    PVStyleCallLayout(self, NO);
     if (PVIsChatScreen(self)) {
         PVComposerLayout(self);
         if (PVChat.current == self) [PVBookUI attachFloatButtonTo:self];

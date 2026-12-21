@@ -49,3 +49,11 @@ jobs:
             build/component.sha256
           retention-days: 1
           if-no-files-found: error
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash AlbumTests/composer.sh

@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Standalone UIKit fixtures. No app binary, device data, calls or messaging.
+#import "PVSurfaces.m"
+#import "PVStyle.m"
+static __weak UIWindow *testWindow;
+UIViewController *PVBizTop(void) { return testWindow.rootViewController; }
+void PVLog(NSString *fmt, ...) {}
+BOOL PVUHasMessageSound(void) { return NO; }
+void PVUChooseMessageSound(UIViewController *vc, void (^done)(void)) {}
+@implementation PVBookUI
++ (void)toast:(NSString *)message {}
+@end
+#define BOX(Name,Base) @interface Name : Base @end @implementation Name @end
+BOX(KBChatInputComponentView,UIView)
+BOX(HPGrowingTextView,UIView)
+BOX(MyTextView,UIView)
+BOX(HPTextViewInternal,UITextView)
+BOX(ZaloCallViewController,UIViewController)
+BOX(ZACallbackgroundView,UIView)
+static void result(NSString *s) {
+    NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/result"];
+    [s writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+#define EXPECT(x) if (!(x)) { result([NSString stringWithFormat:@"FAIL line %d: %s",__LINE__,#x]); return; }
+static void later(double delay, dispatch_block_t block) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay*NSEC_PER_SEC)),dispatch_get_main_queue(),block);
+}
+static int panes(UIView *v) {
+    int count = 0;
+    for (UIView *child in v.subviews)
+        if ([child.accessibilityIdentifier isEqual:@"PVComposerBackground"] && !child.userInteractionEnabled) count++;
+    return count;
+}
+static void calls(UIWindow *w, UIImage *picture) {
+    UIViewController *chat = [UIViewController new];
+    w.rootViewController = chat;
+    PVStyleEngine *e = [PVStyleEngine new];
+    e.phase = PVIncoming; e.pendingPicture = picture;
+    [e placePicture];
+    EXPECT(!e.wall && e.pendingPicture);
+    ZaloCallViewController *call = [ZaloCallViewController new];
+    UIViewController *container = [UIViewController new];
+    w.rootViewController = container;
+    [container addChildViewController:call];
+    call.view.frame = container.view.bounds;
+    [container.view addSubview:call.view];
+    [call didMoveToParentViewController:container];
+    UIView *blue = [[ZACallbackgroundView alloc] initWithFrame:call.view.bounds];
+    blue.backgroundColor = UIColor.systemBlueColor;
+    [call.view addSubview:blue];
+    UIButton *answer = [UIButton buttonWithType:UIButtonTypeSystem];
+    answer.frame = CGRectMake(25,180,80,64);
+    [call.view addSubview:answer];
+    [w layoutIfNeeded]; [e placePicture];
+    EXPECT(e.wall && e.wall.superview == blue && !e.wall.userInteractionEnabled);
+    EXPECT([call.view hitTest:answer.center withEvent:nil] == answer);
+    e.phase = PVConnected;
+    call.view.frame = CGRectMake(10,50,110,55);
+    [e placePicture];
+    EXPECT(!e.wall.superview);
+    w.rootViewController = chat;
+    [e placePicture];
+    EXPECT(!e.wall.superview);
+    w.rootViewController = container;
+    call.view.frame = container.view.bounds; [w layoutIfNeeded];
+    [e placePicture];
+    EXPECT(e.wall.superview == blue && blue.subviews.count == 1);
+    [e clear]; EXPECT(!e.wall && !blue.subviews.count);
+    result(@"PASS editor, keyboard, focus, native touch, resize, replacement, restore, 10 wallpaper cycles, moving video, call-only background, minimize, return and end");
+}
+static void video(UIWindow *w, UIViewController *chat) {
+    NSURL *url = [NSBundle.mainBundle URLForResource:@"test" withExtension:@"mp4"];
+    UIImage *image = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(100,100)] imageWithActions:^(UIGraphicsImageRendererContext *c){
+        [UIColor.yellowColor setFill]; UIRectFill(CGRectMake(0,0,100,100));
+    }];
+    PVLoopWallView *wall = [[PVLoopWallView alloc] initWithVideo:url poster:image soften:NO];
+    wall.frame = chat.view.bounds;
+    [chat.view insertSubview:wall atIndex:0];
+    PVWallSlice *head = [[PVWallSlice alloc] initWithPicture:image soften:YES];
+    head.header = YES; head.chatOnly = YES;
+    head.frame = CGRectMake(0,0,chat.view.bounds.size.width,100);
+    covers = NSHashTable.weakObjectsHashTable;
+    [covers addObject:head];
+    [chat.view addSubview:head];
+    bindChatPlayer(chat,wall);
+    for (int i=0;i<10;i++) {
+        [head removeFromSuperview]; [chat.view addSubview:head]; [head align];
+    }
+    UIImageView *poster = (id)head.subviews.firstObject;
+    AVPlayerLayer *layer = (id)poster.layer.sublayers.firstObject;
+    EXPECT([layer isKindOfClass:AVPlayerLayer.class] && layer.player == wall.wallPlayer);
+    EXPECT(!head.userInteractionEnabled && CGRectEqualToRect(layer.frame,poster.bounds));
+    later(2,^{
+        EXPECT(layer.readyForDisplay && layer.player.rate > 0);
+        double t = CMTimeGetSeconds(layer.player.currentTime);
+        later(.6,^{
+            EXPECT(CMTimeGetSeconds(layer.player.currentTime) > t+.1);
+            [head removeFromSuperview]; EXPECT(!layer.player);
+            [wall stopLoop];
+            calls(w,image);
+        });
+    });
+}
+static void exercise(UIWindow *w) {
+    UIViewController *chat = [UIViewController new];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:chat];
+    w.rootViewController = nav; [w layoutIfNeeded];
+    [prefs() setBool:YES forKey:PVComposerGlassKey];
+    UIView *part = [[KBChatInputComponentView alloc] initWithFrame:CGRectMake(0,145,310,115)];
+    [chat.view addSubview:part];
+    UIView *field = [[HPGrowingTextView alloc] initWithFrame:CGRectMake(15,5,258,38)];
+    field.backgroundColor = UIColor.whiteColor;
+    [part addSubview:field];
+    UIView *shell = [[MyTextView alloc] initWithFrame:field.bounds];
+    [field addSubview:shell];
+    UITextView *editor = [[HPTextViewInternal alloc] initWithFrame:shell.bounds];
+    editor.backgroundColor = UIColor.blackColor;
+    editor.text = @"Fixture";
+    [shell addSubview:editor];
+    [editor becomeFirstResponder];
+    PVComposerShow(chat);
+    for (int i=0;i<100;i++) PVComposerLayout(chat);
+    later(.65,^{
+        EXPECT(panes(part)==1 && field.subviews.firstObject == shell && editor.isFirstResponder);
+        UIView *hit = [part hitTest:field.center withEvent:nil];
+        EXPECT(hit == editor || [hit isDescendantOfView:editor]);
+        EXPECT([editor.backgroundColor isEqual:UIColor.clearColor]);
+        editor.backgroundColor = UIColor.whiteColor;
+        field.frame = CGRectMake(15,5,240,74);
+        [editor resignFirstResponder];
+        [nav.view addSubview:part];
+        [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardDidHideNotification object:nil];
+        later(.6,^{
+            EXPECT(panes(part)==1 && CGRectEqualToRect(part.subviews.firstObject.frame,field.frame));
+            EXPECT([editor.backgroundColor isEqual:UIColor.clearColor]);
+            [field removeFromSuperview];
+            UIView *replacement = [[HPGrowingTextView alloc] initWithFrame:CGRectMake(10,10,180,0)];
+            replacement.backgroundColor = UIColor.whiteColor;
+            [part addSubview:replacement];
+            PVComposerLayout(chat);
+            later(.1,^{
+                EXPECT(!panes(part) && [editor.backgroundColor isEqual:UIColor.whiteColor]);
+                EXPECT([field.backgroundColor isEqual:UIColor.whiteColor]);
+                replacement.frame = CGRectMake(10,10,180,40);
+                [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+                later(.2,^{
+                    EXPECT(panes(part)==1);
+                    PVComposerHide(chat);
+                    EXPECT(!panes(part) && [replacement.backgroundColor isEqual:UIColor.whiteColor]);
+                    [prefs() setBool:NO forKey:PVComposerGlassKey]; PVComposerShow(chat);
+                    later(.45,^{
+                        EXPECT(!panes(part) && [editor.text isEqual:@"Fixture"]);
+                        PVComposerHide(chat); [part removeFromSuperview]; video(w,chat);
+                    });
+                });
+            });
+        });
+    });
+}
+@interface CheckApp : UIResponder <UIApplicationDelegate>
+@property(nonatomic,strong) UIWindow *window;
+@end
+@implementation CheckApp
+- (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
+    self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    testWindow = self.window;
+    self.window.rootViewController = [UIViewController new];
+    [self.window makeKeyAndVisible];
+    later(.5,^{ exercise(self.window); });
+    return YES;
+}
+@end
+int main(int argc,char **argv) { @autoreleasepool { return UIApplicationMain(argc,argv,nil,NSStringFromClass(CheckApp.class)); } }

@@ -15,3 +15,5 @@ FOUNDATION_EXPORT void PVStyleStart(void);
 FOUNDATION_EXPORT NSURL *PVStyleReplaceSoundURL(NSURL *url);
 FOUNDATION_EXPORT NSURL *PVStyleReplaceBundleResource(NSString *name, NSString *ext);
 FOUNDATION_EXPORT void PVStylePrepareAudioSessionForRingback(void);
+
+FOUNDATION_EXPORT void PVStyleCallLayout(UIViewController *vc, BOOL leaving);

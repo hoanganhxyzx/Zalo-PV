@@ -1,0 +1,56 @@
+#!/bin/bash
+set -euo pipefail
+app=build/Composer.app
+id=com.iosvn.testing.composer
+mkdir -p "$app"
+device="$(xcrun simctl list -j devices available | python3 -c 'import json,sys; print(next(d["udid"] for k,v in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if "iOS" in k for d in v if "iPhone" in d["name"]))')"
+xcrun simctl boot "$device"
+trap 'xcrun simctl shutdown "$device" || true' EXIT
+python3 - <<'PY'
+import plistlib
+with open('build/Composer.app/Info.plist','wb') as f:
+    plistlib.dump(dict(CFBundleIdentifier='com.iosvn.testing.composer',CFBundleName='Composer',CFBundleExecutable='Composer',CFBundlePackageType='APPL',CFBundleVersion='1',CFBundleShortVersionString='1.0',MinimumOSVersion='15.1',UILaunchScreen={}),f)
+PY
+xcrun --sdk iphonesimulator clang -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios15.1-simulator" -fobjc-arc -Wno-deprecated-declarations -Wno-incomplete-implementation -IZaloTweak/src AlbumTests/ComposerCheck.m ZaloTweak/src/PVComposer.m ZaloTweak/src/PVGlass.m -framework CallKit -framework ImageIO -framework PhotosUI -framework CoreGraphics -framework QuartzCore -framework UniformTypeIdentifiers -framework AVKit -framework UIKit -framework Foundation -framework AVFoundation -framework Photos -framework CoreMedia -o "$app/Composer"
+python3 -m venv build/env
+build/env/bin/pip -q install imageio-ffmpeg==0.6.0
+ff="$(build/env/bin/python -c 'import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())')"
+"$ff" -loglevel error -f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440 -t 4 -c:v libx264 -c:a aac -y "$app/test.mp4"
+"$ff" -loglevel error -i "$app/test.mp4" -vn -c:a pcm_s16le -y build/test.wav
+"$ff" -loglevel error -i "$app/test.mp4" -an -c:v copy -y build/silent.mp4
+codesign --force --sign - --timestamp=none "$app"
+xcrun simctl bootstatus "$device" -b
+xcrun simctl install "$device" "$app"
+dir="$(xcrun simctl get_app_container "$device" "$id" data)"
+xcrun simctl launch --stderr="$PWD/build/check.log" "$device" "$id"
+for _ in {1..75}; do
+  if [[ -s "$dir/Documents/result" ]]; then break; fi
+  sleep .5
+done
+cat "$dir/Documents/result" || true
+echo
+if ! grep -q '^PASS' "$dir/Documents/result"; then tail -40 build/check.log; exit 1; fi
+# Compile only the production file converter. No chat backend in the test.
+{
+ echo '#import <AVFoundation/AVFoundation.h>'
+ echo '#import <AudioToolbox/AudioToolbox.h>'
+ sed -n '/^static const double kRate/p; /^static double makeVoice(/,/^}/p' ZaloTweak/src/PVVoice.m
+ cat <<'EOF'
+int main(int argc,char **argv) {
+ @autoreleasepool {
+  for (int i=1; i<argc; ++i) {
+   NSURL *file = [NSURL fileURLWithPath:@(argv[i])];
+   NSURL *out = [file URLByAppendingPathExtension:@"aac"];
+   BOOL cut = NO;
+   double duration = makeVoice(file,out,&cut);
+   printf("Voice fixture %d: %.3f seconds\n",i,duration);
+   if (i==3 ? duration!=0 : (fabs(duration-4)>.15 || cut)) return 1;
+  }
+ }
+ return 0;
+}
+EOF
+} >build/check.m
+clang -fobjc-arc -Wno-deprecated-declarations build/check.m -framework AVFoundation -framework Foundation -framework CoreMedia -framework AudioToolbox -o build/check
+build/check "$app/test.mp4" build/test.wav build/silent.mp4
+for f in "$app/test.mp4.aac" build/test.wav.aac; do "$ff" -v error -xerror -i "$f" -f null -; done

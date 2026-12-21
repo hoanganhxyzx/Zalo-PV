@@ -191,7 +191,9 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
 @property(nonatomic,copy) AVAudioSessionCategory prevCategory;
 @property(nonatomic,copy) AVAudioSessionMode prevMode;
 @property(nonatomic) AVAudioSessionCategoryOptions prevOptions;
-@property(nonatomic,strong) NSMapTable<UIView *,UIColor *> *clearedBgs;
+@property(nonatomic,weak) UIViewController *visibleCall;
+@property(nonatomic) BOOL reflow;
+- (void)detachPicture;
 - (void)placePicture;
 - (void)refresh;
 - (void)stopPreview;
@@ -205,7 +207,6 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
     dispatch_once(&once,^{
         engine = [PVStyleEngine new];
         engine.known = [NSMutableSet set];
-        engine.clearedBgs = NSMapTable.weakToStrongObjectsMapTable;
         NSURL *testSound = PVBundledTestSound();
         NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
         if (testSound && ![d boolForKey:@"pv.style.testseeded.v1"]) {
@@ -262,9 +263,12 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
     [_wallPlayer pause]; [_wallLooper disableLooping]; _wallLayer.player = nil;
     _wallPlayer = nil; _wallLooper = nil; _wallLayer = nil;
     [_wall removeFromSuperview]; _wall = nil; _phase = PVIdle; _current = nil;
-    for (UIView *v in _clearedBgs.keyEnumerator.allObjects)
-        if ([v.backgroundColor isEqual:UIColor.clearColor]) v.backgroundColor = [_clearedBgs objectForKey:v];
-    [_clearedBgs removeAllObjects];
+    _visibleCall = nil;
+}
+- (void)detachPicture {
+    [_wallPlayer pause];
+    [_wall removeFromSuperview];
+    _visibleCall = nil;
 }
 - (void)stopPreview { if (_phase == PVIdle) [self silence]; }
 - (void)preloadAudio {
@@ -377,8 +381,7 @@ static BOOL PVIsCallVC(UIViewController *vc) {
     if ([NSStringFromClass(vc.class) isEqualToString:@"SampleCall"]) return YES;
 #endif
     NSString *name = NSStringFromClass(vc.class);
-    return [name containsString:@"ZaloCallViewController"] || [name containsString:@"ZAPiPVideoCallViewController"] ||
-           [name containsString:@"ZAPictureInPictureVideoCallViewController"];
+    return [name hasSuffix:@"ZaloCallViewController"];
 }
 // A call can arrive before the in-app controller, or in a different
 // window. Follow the foreground call only, never draw on the chat fallback.
@@ -409,41 +412,57 @@ static UIWindow *PVFindCallWindow(void) {
     }
     return fallback;
 }
-static BOOL PVNeutralOpaque(UIColor *c) {
-    CGFloat r=0,g=0,b=0,a=0;
-    return c && [c getRed:&r green:&g blue:&b alpha:&a] && a > .5 && MAX(r,MAX(g,b))-MIN(r,MIN(g,b)) < .08;
+// Stay inside the full-screen call UI. The minimized badge and the chat
+// behind it are never candidates. Prefer the dedicated blue backdrop.
+static BOOL fullCall(UIView *v) {
+    UIWindow *w = v.window;
+    if (!w || w.hidden || w.alpha < .05 || v.hidden || v.alpha < .05) return NO;
+    CGRect screen = w.screen.bounds;
+    CGRect r = CGRectIntersection(w.bounds,[v convertRect:v.bounds toView:w]);
+    return !CGRectIsEmpty(r) && r.size.width >= screen.size.width*.75 && r.size.height >= screen.size.height*.65;
+}
+static UIView *callBackdrop(UIView *v, int depth) {
+    if (depth < 0 || !fullCall(v)) return nil;
+    if ([NSStringFromClass(v.class) hasSuffix:@"ZACallbackgroundView"]) return v;
+    for (UIView *sub in v.subviews) {
+        if ([sub isKindOfClass:UIControl.class] || [sub isKindOfClass:UIScrollView.class] ||
+            [sub isKindOfClass:UIImageView.class]) continue;
+        UIView *result = callBackdrop(sub,depth-1);
+        if (result) return result;
+    }
+    return nil;
+}
+static void mountCallArt(UIImageView *wall, UIView *host) {
+    UIView *anchor = nil;
+    // A full-size background picture or plain blue fill may be added after
+    // viewDidAppear. Stay below the first interactive/content view.
+    for (UIView *v in host.subviews) {
+        if (v == wall || v.hidden) continue;
+        BOOL paint = [v isMemberOfClass:UIView.class] && !v.subviews.count && v.backgroundColor;
+        if (!fullCall(v) || (!paint && ![v isMemberOfClass:UIImageView.class])) break;
+        anchor = v;
+    }
+    if (anchor) {
+        if ([host.subviews indexOfObject:wall] != [host.subviews indexOfObject:anchor]+1)
+            [host insertSubview:wall aboveSubview:anchor];
+    } else if (host.subviews.firstObject != wall) [host insertSubview:wall atIndex:0];
+    if (!CGRectEqualToRect(wall.frame,host.bounds)) wall.frame = host.bounds;
 }
 - (void)placePicture {
     if ((!_pendingPicture && !_wall) || _phase == PVIdle) return;
     UIWindow *window = PVFindCallWindow();
     UIViewController *vc = PVVisibleCall(window.rootViewController,0);
-    UIView *host = vc.viewIfLoaded;
-    if (!vc || window.hidden || host.window != window || CGRectIsEmpty(host.bounds) ||
-        [host isKindOfClass:UIScrollView.class]) { [self retryPicture]; return; }
+    UIView *root = vc.viewIfLoaded;
+    if (!vc || !fullCall(root) || root.window != window || [root isKindOfClass:UIScrollView.class]) {
+        [self detachPicture]; [self retryPicture]; return;
+    }
+    UIView *host = callBackdrop(root,5) ?: root;
     _callWindow = window;
+    _visibleCall = vc;
     _retries = 0;
-    if (_wall && _wall.superview != host) {
-        for (UIView *v in _clearedBgs.keyEnumerator.allObjects)
-            if ([v.backgroundColor isEqual:UIColor.clearColor]) v.backgroundColor = [_clearedBgs objectForKey:v];
-        [_clearedBgs removeAllObjects];
-    }
-    {
-        if (PVNeutralOpaque(host.backgroundColor)) {
-            if (![_clearedBgs objectForKey:host]) [_clearedBgs setObject:host.backgroundColor forKey:host];
-            host.backgroundColor = UIColor.clearColor;
-        }
-        for (UIView *sub in host.subviews) {
-            if (sub.hidden || sub.bounds.size.width < host.bounds.size.width*.9 || sub.bounds.size.height < host.bounds.size.height*.9) continue;
-            if ([sub isMemberOfClass:UIView.class] && PVNeutralOpaque(sub.backgroundColor)) {
-                if (![_clearedBgs objectForKey:sub]) [_clearedBgs setObject:sub.backgroundColor forKey:sub];
-                sub.backgroundColor = UIColor.clearColor;
-            }
-        }
-    }
     if (_wall) {
-        if (_wall.superview != host) [host insertSubview:_wall atIndex:0];
-        _wall.frame = host.bounds;
-        _wallLayer.frame = _wall.bounds;
+        mountCallArt(_wall,host);
+        if (!CGRectEqualToRect(_wallLayer.frame,_wall.bounds)) _wallLayer.frame = _wall.bounds;
         if (_wallPlayer && _wallPlayer.rate == 0) [_wallPlayer play];
         return;
     }
@@ -473,7 +492,7 @@ static BOOL PVNeutralOpaque(UIColor *c) {
         self.wallPlayer = qp;
         [qp play];
     }
-    [host insertSubview:wall atIndex:0];
+    mountCallArt(wall,host);
     [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled()?0:0.22 animations:^{
         wall.alpha = PVStyleSetting(PVStyleOpacity,0.55f,0.95f);
     }];
@@ -547,6 +566,21 @@ void PVStyleCallsChanged(CXCallObserver *calls, CXCall *changed) {
     [engine refresh];
 }
 
+void PVStyleCallLayout(UIViewController *vc, BOOL leaving) {
+    if (!PVIsCallVC(vc)) return;
+    PVStyleEngine *e = PVStyleEngine.shared;
+    if (leaving) {
+        if (e.visibleCall == vc) [e detachPicture];
+        return;
+    }
+    if (e.phase == PVIdle || e.reflow || (!e.wall && !e.pendingPicture)) return;
+    e.reflow = YES;
+    __weak UIViewController *weak = vc;
+    dispatch_async(dispatch_get_main_queue(),^{
+        e.reflow = NO;
+        if (weak.viewIfLoaded.window && !weak.isBeingDismissed) [e placePicture];
+    });
+}
 void PVStyleScreenAppeared(UIViewController *vc) {
     if (!PVIsCallVC(vc)) return;
     PVStyleEngine *engine = PVStyleEngine.shared;
