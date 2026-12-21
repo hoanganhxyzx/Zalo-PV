@@ -93,6 +93,17 @@ BOOL prepareDefaultsContainer(NSURL *container) {
 // call to the extension's private Documents directory, which the app does not
 // share — so the group defaults read empty and the extension decides the user
 // is logged out.
+static BOOL zcIsOriginalZaloAppGroup(NSString *group) {
+	if (![group isKindOfClass:NSString.class] || group.length == 0) return NO;
+	return [group isEqualToString:@"group.vn.com.vng.zingalo"] ||
+	       [group isEqualToString:@"group.noti.vn.com.vng.zingalo"] ||
+	       [group isEqualToString:@"group.zcontacts.vn.com.vng.zingalo"] ||
+	       [group isEqualToString:@"group.zfriends.vn.com.vng.zingalo"] ||
+	       [group isEqualToString:@"group.zgroups.vn.com.vng.zingalo"] ||
+	       [group isEqualToString:@"group.zsettings.vn.com.vng.zingalo"] ||
+	       [group hasSuffix:@".vn.com.vng.zingalo"];
+}
+
 NSURL *getAppGroupPathIfExists() {
 	static NSURL *cachedAppGroupPath = nil;
 	static NSObject *resolutionLock = nil;
@@ -142,10 +153,10 @@ NSURL *getAppGroupPathIfExists() {
 			if (![group isKindOfClass:[NSString class]]) {
 				continue;
 			}
-			// Meta-owned ids can never belong to a third-party signer, so one here
+			// VNG-owned Zalo ids can never belong to a third-party signer, so one here
 			// is a leftover from the original entitlements, not a usable container.
-			if ([group hasPrefix:@"group.com.facebook."] || [group hasPrefix:@"group.com.metaplatforms."]) {
-				PILog(@"skipping Meta-owned app group: %@", group);
+			if (zcIsOriginalZaloAppGroup((NSString *)group)) {
+				PILog(@"skipping VNG-owned Zalo app group: %@", group);
 				continue;
 			}
 			[candidates addObject:(NSString *)group];
@@ -159,6 +170,13 @@ NSURL *getAppGroupPathIfExists() {
 		[candidates sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
 			return [a compare:b options:NSLiteralSearch];
 		}];
+		// Optional pinned group choice (mirrors ZaloTool's ZaloToolGroupChoiceID)
+		// so both app and NotificationServiceExtension always pick the same group.
+		NSString *pinned = NSBundle.mainBundle.infoDictionary[@"ZaloPVGroupChoiceID"];
+		if ([pinned isKindOfClass:NSString.class] && pinned.length && [candidates containsObject:pinned]) {
+			[candidates removeObject:pinned];
+			[candidates insertObject:pinned atIndex:0];
+		}
 		PILog(@"app group candidates (sorted): %@", candidates);
 
 		NSDictionary *appGroupsPaths = bundleProxy.groupContainerURLs;
@@ -306,9 +324,9 @@ BOOL fbpProcessHasOriginalEntitlements(void) {
 		if (!fbpProcessEntitlements()) {
 			return NO;  // unreadable for now; ask again rather than settle on a miss
 		}
-		original = fbpProcessHoldsAppGroup(@"group.com.facebook.Facebook");
+		original = fbpProcessHoldsAppGroup(@"group.vn.com.vng.zingalo");
 		settled = YES;
-		PILog(@"entitlements are %@", original ? @"Facebook's own (no redirects needed)"
+		PILog(@"entitlements are %@", original ? @"Zalo's own (no redirects needed)"
 		                                      : @"a signer's (redirects active)");
 		FBPDiagLog(@"entitlements: %@", original ? @"ORIGINAL — redirect layer standing down"
 		                                        : @"re-signed — redirect layer active");

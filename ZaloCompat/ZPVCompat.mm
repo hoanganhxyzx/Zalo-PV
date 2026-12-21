@@ -107,6 +107,72 @@ void ZCLog(NSString *format, ...) {
 }
 @end
 
+#pragma mark - Shared delivery marker & counters (NSE <-> app)
+
+static NSURL *ZCStatusFile(void) {
+	NSURL *group = getAppGroupPathIfExists();
+	if (!group) return nil;
+	return [group URLByAppendingPathComponent:@"zalopv-nse-status.plist"];
+}
+
+static NSString *ZCMsgIDFromRequest(UNNotificationRequest *request) {
+	NSDictionary *info = request.content.userInfo;
+	for (NSString *k in @[ @"msgId", @"msg_id", @"globalMsgId", @"global_msg_id", @"messageId", @"id" ]) {
+		id v = info[k];
+		if ([v isKindOfClass:NSString.class] && ((NSString *)v).length) return (NSString *)v;
+		if ([v isKindOfClass:NSNumber.class]) return [(NSNumber *)v stringValue];
+	}
+	return request.identifier.length ? request.identifier : nil;
+}
+
+static BOOL ZCIsGenericText(NSString *body) {
+	NSString *t = [body.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+	return !t.length || [t isEqualToString:@"bạn có tin nhắn mới"] || [t isEqualToString:@"tin nhắn mới"] ||
+	       [t isEqualToString:@"new message"] || [t isEqualToString:@"you have a new message"];
+}
+
+static NSDictionary *ZCUpdateStatus(void (^mutate)(NSMutableDictionary *d)) {
+	NSURL *file = ZCStatusFile();
+	if (!file) return nil;
+	@synchronized ([NSFileManager class]) {
+		NSMutableDictionary *d = [[NSDictionary dictionaryWithContentsOfURL:file] mutableCopy] ?: [NSMutableDictionary dictionary];
+		if (mutate) mutate(d);
+		d[@"lastGroup"] = file.URLByDeletingLastPathComponent.lastPathComponent ?: @"?";
+		NSData *data = [NSPropertyListSerialization dataWithPropertyList:d format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+		if (data) {
+			[data writeToURL:file options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
+		}
+		return [d copy];
+	}
+}
+
+static void ZCRecordPush(NSString *msgId, NSString *text, BOOL generic) {
+	ZCUpdateStatus(^(NSMutableDictionary *d) {
+		NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+		NSMutableDictionary *recent = [d[@"recent"] isKindOfClass:NSDictionary.class]
+		    ? [d[@"recent"] mutableCopy] : [NSMutableDictionary dictionary];
+		// Prune entries older than 48h and cap at 80 records.
+		NSTimeInterval cutoff = now - 48.0 * 3600.0;
+		for (NSString *k in recent.allKeys) {
+			NSDictionary *entry = recent[k];
+			if (![entry isKindOfClass:NSDictionary.class] || [entry[@"ts"] doubleValue] < cutoff) {
+				[recent removeObjectForKey:k];
+			}
+		}
+		if (recent.count >= 80) {
+			NSArray *sorted = [recent keysSortedByValueUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+				return [a[@"ts"] compare:b[@"ts"]];
+			}];
+			for (NSUInteger i = 0; i + 79 < sorted.count; i++) [recent removeObjectForKey:sorted[i]];
+		}
+		if (msgId.length && text.length && !generic) {
+			recent[msgId] = @{ @"text": text.length > 180 ? [text substringToIndex:180] : text, @"ts": @(now) };
+			d[@"savedWithText"] = @([d[@"savedWithText"] unsignedLongValue] + 1);
+		}
+		d[@"recent"] = recent;
+	});
+}
+
 #pragma mark - Never lose a notification
 
 // If Zalo's extension still cannot read a message, it may hand back empty
@@ -123,8 +189,17 @@ void ZCLog(NSString *format, ...) {
                        withContentHandler:(void (^)(UNNotificationContent *))handler {
 	UNNotificationContent *incoming = request.content;
 	NSDate *start = NSDate.date;
-	ZCLog(@"push in: title=%lu body=%lu keys=%lu", (unsigned long)incoming.title.length,
-	      (unsigned long)incoming.body.length, (unsigned long)incoming.userInfo.count);
+	NSString *msgId = ZCMsgIDFromRequest(request);
+	BOOL inHasText = incoming.title.length || incoming.body.length;
+	ZCUpdateStatus(^(NSMutableDictionary *d) {
+		d[@"nseReceived"] = @([d[@"nseReceived"] unsignedLongValue] + 1);
+		d[@"nseReceivedAt"] = @(start.timeIntervalSince1970);
+		if (msgId.length) d[@"nseWithId"] = @([d[@"nseWithId"] unsignedLongValue] + 1);
+		if (inHasText) d[@"nseWithText"] = @([d[@"nseWithText"] unsignedLongValue] + 1);
+	});
+	ZCLog(@"push in: id=%@ title=%lu body=%lu keys=%lu", msgId ? @"yes" : @"no",
+	      (unsigned long)incoming.title.length, (unsigned long)incoming.body.length,
+	      (unsigned long)incoming.userInfo.count);
 	// Zalo may answer from one thread while the time-out fires on another:
 	// only the first answer is passed on.
 	NSObject *once = [NSObject new];
@@ -137,13 +212,25 @@ void ZCLog(NSString *format, ...) {
 		BOOL empty = !out.title.length && !out.body.length;
 		BOOL hadText = incoming.title.length || incoming.body.length;
 		BOOL changed = ![out.body isEqualToString:incoming.body ?: @""] || ![out.title isEqualToString:incoming.title ?: @""];
-		ZCLog(@"push out after %.1fs: %@", -start.timeIntervalSinceNow,
+		UNNotificationContent *finalOut = (empty && hadText) ? incoming : out;
+		BOOL generic = ZCIsGenericText(finalOut.body);
+		ZCUpdateStatus(^(NSMutableDictionary *d) {
+			d[@"nseCallbacks"] = @([d[@"nseCallbacks"] unsignedLongValue] + 1);
+			if (empty && hadText) d[@"nseEmptyFallback"] = @([d[@"nseEmptyFallback"] unsignedLongValue] + 1);
+			if (changed && !empty) d[@"nseRewritten"] = @([d[@"nseRewritten"] unsignedLongValue] + 1);
+		});
+		ZCRecordPush(msgId, finalOut.body, generic);
+		ZCLog(@"push out after %.1fs: %@ generic=%d", -start.timeIntervalSinceNow,
 		      empty ? (hadText ? @"EMPTY -> keeping Apple's text" : @"empty (silent push)")
-		            : (changed ? @"decrypted / rewritten by Zalo" : @"unchanged"));
-		if (handler) handler(empty && hadText ? incoming : out);
+		            : (changed ? @"decrypted / rewritten by Zalo" : @"unchanged"),
+		      generic);
+		if (handler) handler(finalOut);
 	}];
 }
 - (void)zpv_serviceExtensionTimeWillExpire {
+	ZCUpdateStatus(^(NSMutableDictionary *d) {
+		d[@"nseTimeouts"] = @([d[@"nseTimeouts"] unsignedLongValue] + 1);
+	});
 	ZCLog(@"push: Zalo's extension ran out of time");
 	[self zpv_serviceExtensionTimeWillExpire];
 }
@@ -188,9 +275,23 @@ __attribute__((constructor)) static void ZPVCompatInit(void) {
 		}
 
 		NSURL *group = getAppGroupPathIfExists();
-		ZCLog(@"loaded: original-entitlements=%d appgroup=%@ keychain=%@ container=%d suite=%d",
+		BOOL isNSE = [point isEqualToString:@"com.apple.usernotifications.service"];
+		NSDictionary *status = ZCUpdateStatus(^(NSMutableDictionary *d) {
+			NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+			if (isNSE) {
+				d[@"nseLoaded"] = @([d[@"nseLoaded"] unsignedLongValue] + 1);
+				d[@"nseLoadedAt"] = @(now);
+			} else if (!fbpIsAppExtensionProcess()) {
+				d[@"appLaunchedAt"] = @(now);
+			}
+		});
+		ZCLog(@"loaded: original-entitlements=%d appgroup=%@ keychain=%@ container=%d suite=%d grp=%@ nseLoaded=%lu nseRecv=%lu nseCb=%lu saved=%lu",
 		      fbpProcessHasOriginalEntitlements(), group ? @"yes" : @"NONE", fbpResolvedAccessGroup() ? @"yes" : @"?",
-		      container, suite);
+		      container, suite, group.lastPathComponent ?: @"-",
+		      [status[@"nseLoaded"] unsignedLongValue],
+		      [status[@"nseReceived"] unsignedLongValue],
+		      [status[@"nseCallbacks"] unsignedLongValue],
+		      [status[@"savedWithText"] unsignedLongValue]);
 		if (!group) NSLog(@"[Zalo PV] this certificate grants no App Group: extensions cannot share Zalo's data");
 	}
 }

@@ -338,12 +338,32 @@ static void PVWrappedWillPresent(id self, SEL _cmd, UNUserNotificationCenter *ce
     PVLog(@"notify: delegate wrapped");
 }
 
+static BOOL PVIsGenericPushBody(NSString *body) {
+    NSString *t = [body.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return !t.length || [t isEqualToString:@"bạn có tin nhắn mới"] || [t isEqualToString:@"tin nhắn mới"] ||
+           [t isEqualToString:@"new message"] || [t isEqualToString:@"you have a new message"];
+}
+
 + (void)noteNativeNotification:(id)request {
     if (![request isKindOfClass:UNNotificationRequest.class]) return;
-    NSString *ident = ((UNNotificationRequest *)request).identifier ?: @"";
+    UNNotificationRequest *req = (UNNotificationRequest *)request;
+    NSString *ident = req.identifier ?: @"";
     if (!ident.length || [ident hasPrefix:@"pv."] || [ident hasPrefix:@"pvbook."]) return;
     PVLog(@"push: native request");
-    NSString *thread = ((UNNotificationRequest *)request).content.threadIdentifier;
+    NSString *thread = req.content.threadIdentifier;
+    BOOL realText = !PVIsGenericPushBody(req.content.body);
+    if (realText) {
+        [UNUserNotificationCenter.currentNotificationCenter getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *list) {
+            NSMutableArray<NSString *> *drop = [NSMutableArray array];
+            for (UNNotification *n in list) {
+                NSString *nid = n.request.identifier;
+                if (!nid.length || [nid isEqualToString:ident] || [nid hasPrefix:@"pv."] || [nid hasPrefix:@"pvbook."]) continue;
+                if (thread.length && ![thread isEqualToString:n.request.content.threadIdentifier ?: @""]) continue;
+                if (PVIsGenericPushBody(n.request.content.body)) [drop addObject:nid];
+            }
+            if (drop.count) [UNUserNotificationCenter.currentNotificationCenter removeDeliveredNotificationsWithIdentifiers:drop];
+        }];
+    }
     if (thread.length) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [PVAutoReply collapseFor:thread]; });
 }
 
