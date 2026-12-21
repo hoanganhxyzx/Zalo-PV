@@ -1457,6 +1457,14 @@ static int headerKind(UIView *view, BOOL solid) {
     // Elsewhere only a solid header is replaced: a profile's cover photo stays.
     return app && solid && ([tabs containsObject:top] || screenEligible(top) || pushedScreen(top) || searchScreen(top)) ? 1 : 0;
 }
+// The slice is on top of Zalo's header background, with only the chat capsule above it.
+static BOOL sliceOnTop(UIView *view, UIView *cover) {
+    NSArray<UIView *> *subs = view.subviews;
+    NSUInteger n = subs.count;
+    if (!n) return NO;
+    if (subs[n-1] == cover) return YES;
+    return n >= 2 && subs[n-2] == cover && [subs[n-1].accessibilityIdentifier isEqualToString:@"PVChatHeaderGlass"];
+}
 static void headerCover(UIView *view, int kind) {
     PVWallSlice *cover = coverIn(view);
     BOOL own = kind == 2;
@@ -1480,7 +1488,7 @@ static void headerCover(UIView *view, int kind) {
     }
     if (cover.hidden) cover.hidden = NO;
     [cover align];
-    if (view.subviews.lastObject != cover && [NSStringFromClass(view.class) containsString:@"NavigationBarBackgroundView"])
+    if (!sliceOnTop(view,cover) && [NSStringFromClass(view.class) containsString:@"NavigationBarBackgroundView"])
         [view bringSubviewToFront:cover];
 }
 // Zalo's colour is passed on untouched under our copy, since its pages decide
@@ -1496,12 +1504,12 @@ static BOOL zaloBlue(UIColor *color, UITraitCollection *traits) {
 }
 // Zalo adds its own background after asking for the colour: stay above it.
 void PVXHeaderLayout(UIView *view) {
-    PVGlassReorderHeader(view);
     PVWallSlice *cover = coverIn(view);
     if (cover && !cover.hidden) {
         [cover align];
-        if (view.subviews.lastObject != cover) [view bringSubviewToFront:cover];
+        if (!sliceOnTop(view,cover)) [view bringSubviewToFront:cover];
     }
+    PVGlassReorderHeader(view);   // after the slice, so the chat capsule stays on top of it
 }
 UIColor *PVXHeaderColor(UIView *view, UIColor *color) {
     objc_setAssociatedObject(view,&headerColorKey,color,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1510,6 +1518,7 @@ UIColor *PVXHeaderColor(UIView *view, UIColor *color) {
     unanimated(^{
         headerCover(view,kind);
         coverIn(view).shaded = blue;
+        PVGlassReorderHeader(view);
     });
     static BOOL said;
     if (blue && kind && !said) { said = YES; PVLog(@"ui: cover header=blue"); }

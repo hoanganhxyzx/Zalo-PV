@@ -302,7 +302,6 @@ static UIView *PVBarContent(UINavigationBar *bar) {
     }
     return nil;
 }
-static char kChatBarKey;
 static void PVOrderChatPane(UIView *pane, UIView *content) {
     UIView *parent = content.superview;
     if (!parent || !pane) return;
@@ -312,7 +311,29 @@ static void PVOrderChatPane(UIView *pane, UIView *content) {
     // The video background can be inserted *between* the pane and the controls.
     if (!index || views[index-1] != pane) [parent insertSubview:pane belowSubview:content];
 }
+// Zalo's own header background (_ZDSNavigationBarBackgroundView) next to the bar.
+// The video slice sits in it, so a capsule anywhere below it is hidden (3.34 log:
+// "chatbar=UXNavigationBar own=0", the capsule was behind the header background).
+static UIView *PVBarBackground(UINavigationBar *bar) {
+    CGRect barRect = bar.frame;
+    for (UIView *parent in @[bar, bar.superview ?: bar]) {
+        for (UIView *v in parent.subviews.reverseObjectEnumerator) {
+            if (v.hidden || v.alpha <= .01 || ![NSStringFromClass(v.class) containsString:@"NavigationBarBackgroundView"]) continue;
+            if (v.bounds.size.width < bar.bounds.size.width*.9) continue;
+            CGRect r = parent == bar ? [bar convertRect:v.frame toView:bar.superview] : v.frame;
+            if (CGRectIntersectsRect(r, barRect)) return v;
+        }
+    }
+    return nil;
+}
+static char kChatBarKey;
 void PVGlassReorderHeader(UIView *background) {
+    // The capsule lives inside the header background: keep it above the video slice.
+    for (UIView *v in background.subviews.reverseObjectEnumerator) {
+        if (![v.accessibilityIdentifier isEqualToString:@"PVChatHeaderGlass"]) continue;
+        if (!v.hidden && background.subviews.lastObject != v) [background bringSubviewToFront:v];
+        return;
+    }
     UIView *host = background.superview;
     UINavigationBar *bar = [host isKindOfClass:UINavigationBar.class] ? (id)host : nil;
     if (!bar) for (UIView *v in host.subviews)
@@ -336,7 +357,8 @@ void PVGlassChatBar(UIViewController *vc) {
     if (!want) { pane.hidden = YES; return; }
     // Below the words and buttons: under Zalo's own bar when it has one.
     UIView *content = PVBarContent(bar);
-    UIView *host = content ? content.superview : bar;
+    UIView *back = content ? nil : PVBarBackground(bar);
+    UIView *host = content ? content.superview : (back ?: bar);
     if (!pane) {
         pane = [[PVGlassLook alloc] initWithKind:PVGlassPill];
         pane.tag = kPillTag;
@@ -350,6 +372,12 @@ void PVGlassChatBar(UIViewController *vc) {
             CGRect rect = [bar convertRect:frame toView:host];
             rect.origin.y = round(CGRectGetMidY(content.frame) - rect.size.height/2);
             if (!CGRectEqualToRect(pane.frame,rect)) pane.frame = rect;
+        } else if (back) {
+            // One strip from the back button to the menu, on top of the video slice.
+            if (pane.superview != back) [back addSubview:pane];
+            else if (back.subviews.lastObject != pane) [back bringSubviewToFront:pane];
+            CGRect rect = [bar convertRect:frame toView:back];
+            if (!CGRectEqualToRect(pane.frame,rect)) pane.frame = rect;
         } else {
             if (pane.superview != bar) PVInsertAtBack(bar, pane);
             pane.frame = frame;
@@ -361,7 +389,7 @@ void PVGlassChatBar(UIViewController *vc) {
     }];
     pane.hidden = NO;
     static BOOL said;
-    if (!said) { said = YES; PVLog(@"ui: cover chatbar=%@ own=%d", NSStringFromClass(host.class), content != nil); }
+    if (!said) { said = YES; PVLog(@"ui: cover chatbar=%@ own=%d back=%d", NSStringFromClass(host.class), content != nil, back != nil); }
 }
 
 #pragma mark - Header buttons
@@ -378,6 +406,27 @@ static BOOL PVHasGlassInside(UIView *v, int depth) {
 static BOOL PVGlassyName(UIView *v) {
     NSString *n = NSStringFromClass(v.class);
     return [v isKindOfClass:UIVisualEffectView.class] || [n containsString:@"Glass"] || [n containsString:@"Platter"];
+}
+
+// The magnifier at the start of a search prompt ("Tìm kiếm", "Tra hóa đơn"): its
+// words sit right next to it. It already lies on the search glass; a pill of its
+// own peeked out above the field in the top-left corner and shook with the video.
+static BOOL PVSearchPromptIcon(UIView *c) {
+    UIView *row = c.superview;
+    for (int level = 0; row && level < 2; level++, row = row.superview) {
+        CGRect me = [c convertRect:c.bounds toView:row];
+        for (UIView *s in row.subviews) {
+            if (s == c || s.hidden || s.alpha < .05) continue;
+            BOOL words = ([s isKindOfClass:UILabel.class] && ((UILabel *)s).text.length) ||
+                         [s isKindOfClass:UITextField.class];
+            if (!words) continue;
+            CGRect r = s.frame;
+            CGFloat gap = CGRectGetMinX(r) - CGRectGetMaxX(me);
+            CGFloat overlap = MIN(CGRectGetMaxY(r), CGRectGetMaxY(me)) - MAX(CGRectGetMinY(r), CGRectGetMinY(me));
+            if (gap >= -6 && gap <= 30 && overlap >= MIN(r.size.height, me.size.height) * .5) return YES;
+        }
+    }
+    return NO;
 }
 
 static void PVCollect(UIView *v, UIWindow *w, CGFloat top, BOOL inGlass, NSMutableArray<UIControl *> *out, int depth) {
@@ -400,6 +449,7 @@ static void PVCollect(UIView *v, UIWindow *w, CGFloat top, BOOL inGlass, NSMutab
                 icon.size.width >= 28 && icon.size.height >= 28) return;
         }
         if (PVHasGlassInside(v, 0)) return;
+        if (PVSearchPromptIcon(v)) return;
         [out addObject:(UIControl *)v];
         return;
     }
