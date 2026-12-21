@@ -66,7 +66,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
         else if ([@[@"share: presented", @"share: left app", @"share: finished", @"share: back", @"share: closed by Zalỏ",
                      @"share: already gone", @"share: gave up", @"share: busy", @"share: cleared leftover", @"share: hid extra window",
                      @"catalog: photo sent", @"catalog: photo failed", @"broadcast: done", @"font: custom", @"font: downloaded",
-                     @"ghost: on", @"backup: made", @"backup: staged"] containsObject:body]) event = body;
+                     @"ghost: on", @"backup: made", @"backup: staged", @"ui: app wallpaper on"] containsObject:body]) event = body;
         // Compat layer (Zalo's extensions): only these exact shapes, counts and flags.
         else if (PVCompatLineOK(body)) event = body;
         else if ([body hasPrefix:@"zch: "]) event = [body containsString:@"(none)"] ? @"video: no source" : @"video: event";

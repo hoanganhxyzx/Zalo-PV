@@ -400,6 +400,7 @@ static void PVAttachTabPress(UIView *v) {
 - (void)layoutSubviews {
     %orig;
     PVGlassScrollView(self);
+    PVXWallList(self);
 }
 %end
 
@@ -755,6 +756,7 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
     %orig;
     if (PVIsChatScreen(self) && PVChat.current == self) [PVBookUI attachFloatButtonTo:self];
     PVGlassHeader(self);
+    PVXApplyAppWallpaper(self);
 }
 %end
 

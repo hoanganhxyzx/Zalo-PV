@@ -26,6 +26,8 @@ static NSString *const kHideTab = @"pvx.hidetab.%lu";      // 1 Danh bạ, 2 Kh�
 static NSString *const kAccent = @"pvx.accent";            // "RRGGBB", empty = Zalo's blue
 static NSString *const kWall = @"pvx.wall";                // BOOL: wallpaper file present and on
 static NSString *const kWallDim = @"pvx.walldim";          // BOOL, default YES
+static NSString *const kAppWall = @"pvx.appwall";          // BOOL: whole-app wallpaper file present and on
+static NSString *const kAppWallDim = @"pvx.appwalldim";    // BOOL, default YES
 static NSString *const kRestore = @"pvx.restore";          // {stage, group} waiting for the next launch
 
 static NSUserDefaults *PVXD(void) { return NSUserDefaults.standardUserDefaults; }
@@ -154,10 +156,106 @@ void PVXApplyChatWallpaper(UIViewController *chat) {
     objc_setAssociatedObject(table, &kWallViewKey, img, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+#pragma mark - Whole-app wallpaper
+
+static NSURL *PVXAppWallURL(void) { return [PVXWallURL().URLByDeletingLastPathComponent URLByAppendingPathComponent:@"app-wallpaper.jpg"]; }
+static UIImage *gAppWall;
+static char kAppWallViewKey, kWallListKey;
+
+/// Zalo's plain greys, whites and blacks: the panels to see through. Coloured
+/// views (badges, buttons, banners) keep their colour.
+static BOOL PVXNeutral(UIColor *c) {
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (!c || ![c getRed:&r green:&g blue:&b alpha:&a] || a < 0.5) return NO;
+    return MAX(r, MAX(g, b)) - MIN(r, MIN(g, b)) < 0.08;
+}
+static void PVXSeeThrough(UIView *v) {
+    if (PVXNeutral(v.backgroundColor)) v.backgroundColor = UIColor.clearColor;
+    if (v.layer.backgroundColor && PVXNeutral([UIColor colorWithCGColor:v.layer.backgroundColor])) v.layer.backgroundColor = nil;
+}
+
+/// The first screen of each tab (Tin nhắn, Danh bạ, Khám phá, Nhật ký, Cá nhân).
+static BOOL PVXIsTabRoot(UIViewController *vc) {
+    UITabBarController *tb = vc.tabBarController;
+    if (!tb) return NO;
+    UIViewController *p = vc.parentViewController;
+    if (p == tb) return YES;
+    return [p isKindOfClass:UINavigationController.class] && p.parentViewController == tb &&
+           ((UINavigationController *)p).viewControllers.firstObject == vc;
+}
+
+void PVXWallList(UIScrollView *sv) {
+    if (!objc_getAssociatedObject(sv, &kWallListKey)) return;
+    if (sv.backgroundColor) sv.backgroundColor = UIColor.clearColor;
+    for (UIView *c in sv.subviews) {
+        BOOL cell = [c isKindOfClass:UITableViewCell.class] || [c isKindOfClass:UICollectionViewCell.class];
+        BOOL head = [c isKindOfClass:UITableViewHeaderFooterView.class] || [c isKindOfClass:UICollectionReusableView.class];
+        if (!cell && !head) continue;
+        if ([c respondsToSelector:@selector(backgroundConfiguration)] && [(id)c backgroundConfiguration])
+            [(id)c setBackgroundConfiguration:[UIBackgroundConfiguration clearConfiguration]];
+        PVXSeeThrough(c);
+        UIView *content = [c respondsToSelector:@selector(contentView)] ? [(id)c contentView] : nil;
+        UIView *back = [c respondsToSelector:@selector(backgroundView)] ? [(id)c backgroundView] : nil;
+        if (back) PVXSeeThrough(back);
+        if (!content) continue;
+        PVXSeeThrough(content);
+        for (UIView *s in content.subviews)
+            if (s.bounds.size.width >= content.bounds.size.width * 0.8 && ![s isKindOfClass:UIImageView.class]) PVXSeeThrough(s);
+    }
+}
+
+static void PVXWallWalk(UIView *v, UIView *skip, CGFloat fullW, int depth) {
+    for (UIView *s in v.subviews) {
+        if (s == skip || s.hidden) continue;
+        if ([s isKindOfClass:UIScrollView.class]) {
+            objc_setAssociatedObject(s, &kWallListKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            PVXWallList((UIScrollView *)s);
+            continue;
+        }
+        if ([s isKindOfClass:UIControl.class] || [s isKindOfClass:UIImageView.class] || [s isKindOfClass:UILabel.class] ||
+            [s isKindOfClass:UIVisualEffectView.class]) continue;
+        if (s.bounds.size.width >= fullW * 0.8) PVXSeeThrough(s);
+        if (depth < 6) PVXWallWalk(s, skip, fullW, depth + 1);
+    }
+}
+
+void PVXApplyAppWallpaper(UIViewController *vc) {
+    if (![PVXD() boolForKey:kAppWall] || !vc.isViewLoaded || !PVXIsTabRoot(vc)) return;
+    if (!gAppWall) gAppWall = [UIImage imageWithContentsOfFile:PVXAppWallURL().path];
+    if (!gAppWall) return;
+    UIView *root = vc.view;
+    UIImageView *img = objc_getAssociatedObject(root, &kAppWallViewKey);
+    if (!img) {
+        img = [[UIImageView alloc] initWithImage:gAppWall];
+        img.contentMode = UIViewContentModeScaleAspectFill;
+        img.clipsToBounds = YES;
+        img.userInteractionEnabled = NO;
+        img.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        if ([PVXD() boolForKey:kAppWallDim]) {
+            UIView *dim = [UIView new];
+            dim.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+                return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithWhite:0 alpha:0.42] : [UIColor colorWithWhite:1 alpha:0.45];
+            }];
+            dim.frame = img.bounds;
+            dim.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            [img addSubview:dim];
+        }
+        objc_setAssociatedObject(root, &kAppWallViewKey, img, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        PVLog(@"ui: app wallpaper on");
+    }
+    [UIView performWithoutAnimation:^{
+        if (img.superview != root) [root insertSubview:img atIndex:0];
+        else if (root.subviews.firstObject != img) [root sendSubviewToBack:img];
+        img.frame = root.bounds;
+    }];
+    root.backgroundColor = UIColor.clearColor;
+    PVXWallWalk(root, img, root.bounds.size.width, 0);
+}
+
 #pragma mark - Start
 
 void PVXStart(void) {
-    [PVXD() registerDefaults:@{ kWallDim: @YES }];
+    [PVXD() registerDefaults:@{ kWallDim: @YES, kAppWallDim: @YES }];
     gAccent = PVXHex([PVXD() stringForKey:kAccent]);
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { PVXShowCover(); }];
@@ -579,16 +677,18 @@ void PVXApplyPendingRestore(void) {
 
 @interface PVXPrivacyCtl : UITableViewController <PHPickerViewControllerDelegate, UIColorPickerViewControllerDelegate>
 @end
-@implementation PVXPrivacyCtl
+@implementation PVXPrivacyCtl {
+    BOOL _pickApp;   // the photo picker is choosing the whole-app wallpaper
+}
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad { [super viewDidLoad]; self.title = @"Riêng tư & giao diện"; self.view.tintColor = PVBizOrange(); }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 5; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { static const NSInteger rows[] = { 1, 2, 3, 4, 3 }; return s < 5 ? rows[s] : 0; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { static const NSInteger rows[] = { 1, 2, 3, 6, 3 }; return s < 5 ? rows[s] : 0; }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return @[ @"Ghost Mode", @"Riêng tư", @"Ẩn tab trên thanh dưới", @"Giao diện", @"Liquid Glass" ][s]; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     if (s == 0) return @"Người khác không thấy \"Đã xem\" và \"Đang nhập\" của bạn. Muốn ẩn cả trạng thái online, dùng mục \"Hiện trạng thái truy cập\" trong Cài đặt → Quyền riêng tư của chính Zalo.";
     if (s == 2) return @"Thử nghiệm. Đổi xong thoát hẳn Zalỏ rồi mở lại. Nếu có tab mở sai, hãy bật lại tab đó.";
-    if (s == 3) return @"Ảnh nền áp cho mọi khung chat, chỉ trên máy bạn. Màu nhấn thay màu xanh của Zalo; đổi xong mở lại Zalỏ.";
+    if (s == 3) return @"Ảnh nền khung chat áp cho mọi khung chat; ảnh nền cả app nằm sau 5 tab chính. Chỉ trên máy bạn. Màu nhấn và ảnh nền cả app: đổi xong thoát hẳn Zalỏ rồi mở lại.";
     if (s == 4) return @"Kính thật của iOS 26 (máy cũ hơn dùng kiểu kính vẽ). Đổi xong mở lại khung chat hoặc màn hình đó. Ý tưởng từ ZaloLiquidGlass của LSNguyen.";
     return nil;
 }
@@ -604,6 +704,7 @@ void PVXApplyPendingRestore(void) {
     [PVXD() setBool:s.on forKey:key];
     if ([key hasPrefix:@"pvx.hidetab"]) [PVBookUI toast:@"Thoát hẳn Zalỏ rồi mở lại để áp dụng"];
     if ([key isEqualToString:kWallDim]) gWall = nil;
+    if ([key isEqualToString:kAppWallDim]) [PVBookUI toast:@"Thoát hẳn Zalỏ rồi mở lại để áp dụng"];
     if ([key hasPrefix:@"pvx.glass"]) [PVBookUI toast:@"Mở lại khung chat hoặc màn hình đó để thấy thay đổi"];
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -634,7 +735,12 @@ void PVXApplyPendingRestore(void) {
         detail = hex.length ? [@"#" stringByAppendingString:hex] : @"Xanh của Zalo";
         icon = @"paintpalette.fill"; c.accessoryType = UITableViewCellAccessoryDisclosureIndicator; c.selectionStyle = UITableViewCellSelectionStyleDefault;
         UIColor *col = PVXHex(hex); if (col) c.imageView.tintColor = col;
-    } else { title = @"Về màu xanh của Zalo"; icon = @"arrow.uturn.backward"; c.selectionStyle = UITableViewCellSelectionStyleDefault; }
+    } else if (ip.row == 3) { title = @"Về màu xanh của Zalo"; icon = @"arrow.uturn.backward"; c.selectionStyle = UITableViewCellSelectionStyleDefault; }
+    else if (ip.row == 4) {
+        title = @"Ảnh nền cả app";
+        detail = [PVXD() boolForKey:kAppWall] ? @"Đang dùng ảnh của bạn · chạm để đổi hoặc bỏ" : @"Nền sau Tin nhắn, Danh bạ, Khám phá, Nhật ký, Cá nhân";
+        icon = @"photo.on.rectangle.angled"; c.accessoryType = UITableViewCellAccessoryDisclosureIndicator; c.selectionStyle = UITableViewCellSelectionStyleDefault;
+    } else { title = @"Làm tối nhẹ nền app"; detail = @"Chữ dễ đọc hơn trên ảnh"; icon = @"circle.lefthalf.filled"; key = kAppWallDim; }
     c.textLabel.text = title; c.detailTextLabel.text = detail;
     c.imageView.image = [UIImage systemImageNamed:icon];
     if (key) c.accessoryView = [self sw:key sel:@selector(flip:)];
@@ -643,19 +749,23 @@ void PVXApplyPendingRestore(void) {
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
     if (ip.section != 3) return;
-    if (ip.row == 0) {
-        UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Ảnh nền khung chat" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    if (ip.row == 0 || ip.row == 4) {
+        BOOL app = ip.row == 4;
+        NSString *onKey = app ? kAppWall : kWall;
+        NSURL *file = app ? PVXAppWallURL() : PVXWallURL();
+        UIAlertController *s = [UIAlertController alertControllerWithTitle:app ? @"Ảnh nền cả app" : @"Ảnh nền khung chat" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
         [s addAction:[UIAlertAction actionWithTitle:@"Chọn ảnh từ thư viện" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             PHPickerConfiguration *cfg = [PHPickerConfiguration new]; cfg.filter = PHPickerFilter.imagesFilter; cfg.selectionLimit = 1;
             PHPickerViewController *p = [[PHPickerViewController alloc] initWithConfiguration:cfg]; p.delegate = self;
+            self->_pickApp = app;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self presentViewController:p animated:YES completion:nil]; });
         }]];
-        if ([PVXD() boolForKey:kWall])
+        if ([PVXD() boolForKey:onKey])
             [s addAction:[UIAlertAction actionWithTitle:@"Bỏ ảnh nền" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-                [PVXD() setBool:NO forKey:kWall]; gWall = nil;
-                [NSFileManager.defaultManager removeItemAtURL:PVXWallURL() error:nil];
+                [PVXD() setBool:NO forKey:onKey]; if (app) gAppWall = nil; else gWall = nil;
+                [NSFileManager.defaultManager removeItemAtURL:file error:nil];
                 [self.tableView reloadData];
-                [PVBookUI toast:@"Mở lại khung chat để thấy nền gốc"];
+                [PVBookUI toast:app ? @"Thoát hẳn Zalỏ rồi mở lại để về nền gốc" : @"Mở lại khung chat để thấy nền gốc"];
             }]];
         [s addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
         s.popoverPresentationController.sourceView = [t cellForRowAtIndexPath:ip];
@@ -691,11 +801,12 @@ void PVXApplyPendingRestore(void) {
         CGSize s = CGSizeMake(round(img.size.width * k), round(img.size.height * k));
         UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat]; fmt.scale = 1; fmt.opaque = YES;
         UIImage *small = [[[UIGraphicsImageRenderer alloc] initWithSize:s format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) { [img drawInRect:CGRectMake(0, 0, s.width, s.height)]; }];
-        BOOL ok = [UIImageJPEGRepresentation(small, 0.88) writeToURL:PVXWallURL() atomically:YES];
+        BOOL app = self->_pickApp;
+        BOOL ok = [UIImageJPEGRepresentation(small, 0.88) writeToURL:app ? PVXAppWallURL() : PVXWallURL() atomically:YES];
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (ok) { [PVXD() setBool:YES forKey:kWall]; gWall = nil; }
+            if (ok) { [PVXD() setBool:YES forKey:app ? kAppWall : kWall]; if (app) gAppWall = nil; else gWall = nil; }
             [self.tableView reloadData];
-            [PVBookUI toast:ok ? @"Đã đặt ảnh nền, mở một khung chat để xem" : @"Không lưu được ảnh"];
+            [PVBookUI toast:!ok ? @"Không lưu được ảnh" : app ? @"Đã đặt ảnh nền, quay về các tab để xem" : @"Đã đặt ảnh nền, mở một khung chat để xem"];
         });
     }];
 }

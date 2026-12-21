@@ -24,6 +24,10 @@ FOUNDATION_EXPORT BOOL PVXAccentOn(void);
 FOUNDATION_EXPORT UIColor *PVXAccentFor(UIColor *c);
 
 FOUNDATION_EXPORT void PVXApplyChatWallpaper(UIViewController *chat);
+/// Whole-app wallpaper behind the five tab screens; their lists become see-through.
+FOUNDATION_EXPORT void PVXApplyAppWallpaper(UIViewController *vc);
+/// A list inside such a screen, after it lays out: its rows and headers see-through.
+FOUNDATION_EXPORT void PVXWallList(UIScrollView *sv);
 
 FOUNDATION_EXPORT UIViewController *PVXPrivacyController(void);
 FOUNDATION_EXPORT UIViewController *PVXBackupController(void);
