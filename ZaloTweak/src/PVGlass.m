@@ -370,3 +370,18 @@ void PVGlassTabBar(UITabBar *bar) {
         }
     }
 }
+
+#pragma mark - Scroll edge blur
+
+static void PVHideEdge(UIScrollView *sv, SEL sel) {
+    if (![sv respondsToSelector:sel]) return;
+    id e = ((id (*)(id, SEL))objc_msgSend)(sv, sel);
+    if (![e respondsToSelector:@selector(setHidden:)] || ![e respondsToSelector:@selector(isHidden)]) return;
+    if (!((BOOL (*)(id, SEL))objc_msgSend)(e, @selector(isHidden))) ((void (*)(id, SEL, BOOL))objc_msgSend)(e, @selector(setHidden:), YES);
+}
+
+void PVGlassScrollView(UIScrollView *sv) {
+    if (NSProcessInfo.processInfo.operatingSystemVersion.majorVersion < 26) return;
+    PVHideEdge(sv, @selector(topEdgeEffect));
+    PVHideEdge(sv, @selector(bottomEdgeEffect));
+}

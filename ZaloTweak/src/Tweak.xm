@@ -396,6 +396,13 @@ static void PVAttachTabPress(UIView *v) {
     objc_setAssociatedObject(v, &kPVPress, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+%hook UIScrollView
+- (void)layoutSubviews {
+    %orig;
+    PVGlassScrollView(self);
+}
+%end
+
 %hook UITabBar
 - (void)layoutSubviews {
     PVGlassTabBar(self);
