@@ -178,6 +178,8 @@ static UIImageView *backdrop(UIImage *image, BOOL soften) {
 @property(nonatomic,strong) UIView *previous;
 @property(nonatomic,strong) PVPane *search,*tools;
 @property(nonatomic,strong) NSMapTable<UIView *,UIColor *> *colors, *layerColors, *tints;
+@property(nonatomic,strong) NSMapTable<CALayer *,id> *sublayerColors;
+@property(nonatomic,strong) NSHashTable<UIView *> *hiddenBgs, *nonOpaque;
 @property(nonatomic,strong) NSMapTable<UIView *,UIBackgroundConfiguration *> *configs;
 @property(nonatomic,strong) NSHashTable<PVPane *> *rows;
 @property(nonatomic) BOOL glassEnabled, updating;
@@ -192,6 +194,9 @@ static BOOL neutral(UIColor *color) {
         _colors = NSMapTable.weakToStrongObjectsMapTable;
         _layerColors = NSMapTable.weakToStrongObjectsMapTable;
         _tints = NSMapTable.weakToStrongObjectsMapTable;
+        _sublayerColors = NSMapTable.weakToStrongObjectsMapTable;
+        _hiddenBgs = NSHashTable.weakObjectsHashTable;
+        _nonOpaque = NSHashTable.weakObjectsHashTable;
         _configs = NSMapTable.weakToStrongObjectsMapTable;
         _rows = NSHashTable.weakObjectsHashTable;
     }
@@ -204,6 +209,7 @@ static BOOL neutral(UIColor *color) {
     if (neutral(color)) {
         if (![_colors objectForKey:view]) [_colors setObject:color forKey:view];
         view.backgroundColor = UIColor.clearColor;
+        if (view.opaque) { [_nonOpaque addObject:view]; view.opaque = NO; }
     }
     CGColorRef backing = view.layer.backgroundColor;
     if (backing && CGColorGetAlpha(backing) > .45) {
@@ -211,6 +217,16 @@ static BOOL neutral(UIColor *color) {
         if (neutral(fill)) {
             if (![_layerColors objectForKey:view]) [_layerColors setObject:fill forKey:view];
             view.layer.backgroundColor = nil;
+        }
+    }
+    for (CALayer *sl in view.layer.sublayers) {
+        if ([sl isKindOfClass:CATextLayer.class] || sl.hidden) continue;
+        if (sl.backgroundColor && CGColorGetAlpha(sl.backgroundColor) > .45) {
+            UIColor *sf = [UIColor colorWithCGColor:sl.backgroundColor];
+            if (neutral(sf)) {
+                if (![_sublayerColors objectForKey:sl]) [_sublayerColors setObject:sf forKey:sl];
+                sl.backgroundColor = nil;
+            }
         }
     }
 }
@@ -289,11 +305,18 @@ static BOOL neutral(UIColor *color) {
         if (!v.layer.backgroundColor) v.layer.backgroundColor = [_layerColors objectForKey:v].CGColor;
     for (UIView *v in _colors.keyEnumerator.allObjects)
         if ([v.backgroundColor isEqual:UIColor.clearColor]) v.backgroundColor = [_colors objectForKey:v];
+    for (CALayer *sl in _sublayerColors.keyEnumerator.allObjects)
+        if (!sl.backgroundColor) sl.backgroundColor = ((UIColor *)[_sublayerColors objectForKey:sl]).CGColor;
+    for (UIView *v in _hiddenBgs.allObjects) v.hidden = NO;
+    for (UIView *v in _nonOpaque.allObjects) v.opaque = YES;
     for (UIView *v in _tints.keyEnumerator.allObjects)
         v.tintColor = [_tints objectForKey:v];
 }
 @end
 
+static BOOL plainEmptyView(UIView *v) {
+    return v && [v isMemberOfClass:UIView.class] && !v.subviews.count && !v.layer.contents;
+}
 void PVXApplyChatWallpaper(UIViewController *chat) {
     if (!chat.isViewLoaded) return;
     if (!chats) chats = NSHashTable.weakObjectsHashTable;
@@ -312,7 +335,7 @@ void PVXApplyChatWallpaper(UIViewController *chat) {
     if (!table) for (UIView *v in chat.view.subviews) if ([v isKindOfClass:UITableView.class]) { table = (id)v; break; }
     if (!table) return;
     PVSurfaceState *old = objc_getAssociatedObject(chat,&chatKey);
-    if (table.backgroundView && table.backgroundView != old.wall) return;
+    if (table.backgroundView && table.backgroundView != old.wall && !plainEmptyView(table.backgroundView)) return;
     if (old && old.root == table && table.backgroundView == old.wall) return;
     [old reset];
     PVSurfaceState *state = [PVSurfaceState new];
@@ -341,13 +364,12 @@ static UIScrollView *mainList(UIView *v, CGSize size, int depth) {
 // Only neutral, full-width structural containers are cleared. Never walk
 // through badges, artwork, avatar views, switches or a nested scrolling feed.
 static void clearShells(PVSurfaceState *s, UIView *host, CGFloat width, int depth) {
-    if (!host || width < 100 || depth > 2) return;
+    if (!host || width < 100 || depth > 6) return;
     for (UIView *v in host.subviews) {
-        if (v.hidden || v.bounds.size.width < width*.94 || v.bounds.size.height < 24 ||
-            v.layer.cornerRadius > 0 || v.layer.shadowOpacity > 0 || v.layer.mask || v.layer.contents ||
-            v.gestureRecognizers.count || v.isAccessibilityElement ||
-            ![v isMemberOfClass:UIView.class] ||
-            v.bounds.size.height < host.bounds.size.height*.85 ||
+        if (v.hidden || v.bounds.size.width < width*.78 || v.bounds.size.height < 36 ||
+            v.layer.contents ||
+            (v.layer.cornerRadius > 0 && v.layer.shadowOpacity > 0) ||
+            [v isKindOfClass:PVPane.class] ||
             [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class] ||
             [v isKindOfClass:UIControl.class] || [v isKindOfClass:UIVisualEffectView.class] ||
             [v isKindOfClass:UIScrollView.class] || [v isKindOfClass:UINavigationBar.class] ||
@@ -440,6 +462,15 @@ static void decorateRows(PVSurfaceState *state, UIView *parent, int depth) {
         UIView *bg = [(id)cell backgroundView];
         if (bg && ![bg isKindOfClass:UIImageView.class] && ![bg isKindOfClass:UIVisualEffectView.class]) {
             [state clearPanel:bg]; clearShells(state,bg,w,0);
+        }
+        // Hide Zalo's private neutral *Background* subviews (ZaloLiquidGlass technique).
+        for (UIView *sub in cell.subviews) {
+            if (sub == content || sub.hidden || [sub isKindOfClass:PVPane.class]) continue;
+            if ([NSStringFromClass(sub.class) containsString:@"Background"] &&
+                sub.bounds.size.width >= w*.78 && sub.bounds.size.height >= h*.7) {
+                [state.hiddenBgs addObject:sub];
+                sub.hidden = YES;
+            }
         }
         clearShells(state,content,w,0);
         tile(state,content,YES);
@@ -640,7 +671,7 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
     BOOL tab = vc.tabBarController && (vc.parentViewController == vc.tabBarController ||
         vc.navigationController.viewControllers.firstObject == vc);
     if (!list && !tab) return;
-    if (isList(root) && [(id)root backgroundView] && !objc_getAssociatedObject(vc,&rootKey)) return;
+    if (isList(root) && [(id)root backgroundView] && !plainEmptyView([(id)root backgroundView]) && !objc_getAssociatedObject(vc,&rootKey)) return;
     if (!tabs) { tabs = NSHashTable.weakObjectsHashTable; watchSearch(); }
     [tabs addObject:vc];
     BOOL glassEnabled = PVXListGlassActive(vc);
@@ -675,8 +706,12 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
         s.list = list;
         objc_setAssociatedObject(list,&listKey,s,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    if (s.wall) {
+        [s clearPanel:root];
+        if (![root isKindOfClass:UIScrollView.class]) clearShells(s,root,root.bounds.size.width,0);
+    }
     if (list) for (UIView *v = list.superview; v && v != root && [v isDescendantOfView:root]; v = v.superview)
-        if (v.bounds.size.width >= root.bounds.size.width*.8) [s clearPanel:v];
+        if (v.bounds.size.width >= root.bounds.size.width*.78) [s clearPanel:v];
 
     if (glassEnabled && tabPage(vc)) applySearch(vc,s);
     s.updating = NO;

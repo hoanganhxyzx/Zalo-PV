@@ -13,6 +13,7 @@
 #import "PVLog.h"
 #import "PVGlass.h"
 #import <PhotosUI/PhotosUI.h>
+#import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <zlib.h>
 #import <objc/runtime.h>
@@ -650,29 +651,60 @@ void PVXApplyPendingRestore(void) {
     [self.tableView reloadData];
     [PVBookUI toast:@"Thoát hẳn Zalỏ rồi mở lại để đổi màu"];
 }
+- (void)savePickedWallpaper:(UIImage *)img app:(BOOL)app {
+    if (!img || !isfinite(img.size.width) || !isfinite(img.size.height) || img.size.width<=0 || img.size.height<=0) {
+        dispatch_async(dispatch_get_main_queue(),^{ [PVBookUI toast:@"Không tải được ảnh. Hãy thử một ảnh khác."]; });
+        return;
+    }
+    CGFloat k = MIN(1, 2000 / MAX(img.size.width, img.size.height));
+    CGSize s = CGSizeMake(MAX(1,round(img.size.width * k)), MAX(1,round(img.size.height * k)));
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat]; fmt.scale = 1; fmt.opaque = YES;
+    UIImage *small = [[[UIGraphicsImageRenderer alloc] initWithSize:s format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) { [img drawInRect:CGRectMake(0, 0, s.width, s.height)]; }];
+    BOOL ok = [UIImageJPEGRepresentation(small, 0.88) writeToURL:app ? PVXAppWallURL() : PVXWallURL() options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (ok) { [PVXD() setBool:YES forKey:app ? kAppWall : kWall]; PVXRefreshSurfaces(); }
+        [self.tableView reloadData];
+        [PVBookUI toast:!ok ? @"Không lưu được ảnh" : app ? @"Đã đặt ảnh nền, quay về các tab để xem" : @"Đã đặt ảnh nền, mở một khung chat để xem"];
+    });
+}
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
     [picker dismissViewControllerAnimated:YES completion:nil];
-    NSItemProvider *ip = results.firstObject.itemProvider;
     if (!results.count) return;
-    if (![ip canLoadObjectOfClass:UIImage.class]) { [PVBookUI toast:@"Không đọc được ảnh đã chọn."]; return; }
+    NSItemProvider *ip = results.firstObject.itemProvider;
     BOOL app = _pickApp;
-    [ip loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> obj, NSError *e) {
-        UIImage *img = [(id)obj isKindOfClass:UIImage.class] ? (UIImage *)obj : nil;
-        if (e || !img || !isfinite(img.size.width) || !isfinite(img.size.height) || img.size.width<=0 || img.size.height<=0) {
-            dispatch_async(dispatch_get_main_queue(),^{ [PVBookUI toast:@"Không tải được ảnh. Hãy thử một ảnh khác."]; });
+    void (^fallbackFile)(void) = ^{
+        if (![ip hasItemConformingToTypeIdentifier:UTTypeImage.identifier]) {
+            dispatch_async(dispatch_get_main_queue(),^{ [PVBookUI toast:@"Không đọc được ảnh đã chọn."]; });
             return;
         }
-        CGFloat k = MIN(1, 2000 / MAX(img.size.width, img.size.height));
-        CGSize s = CGSizeMake(MAX(1,round(img.size.width * k)), MAX(1,round(img.size.height * k)));
-        UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat]; fmt.scale = 1; fmt.opaque = YES;
-        UIImage *small = [[[UIGraphicsImageRenderer alloc] initWithSize:s format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) { [img drawInRect:CGRectMake(0, 0, s.width, s.height)]; }];
-        BOOL ok = [UIImageJPEGRepresentation(small, 0.88) writeToURL:app ? PVXAppWallURL() : PVXWallURL() atomically:YES];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (ok) { [PVXD() setBool:YES forKey:app ? kAppWall : kWall]; PVXRefreshSurfaces(); }
-            [self.tableView reloadData];
-            [PVBookUI toast:!ok ? @"Không lưu được ảnh" : app ? @"Đã đặt ảnh nền, quay về các tab để xem" : @"Đã đặt ảnh nền, mở một khung chat để xem"];
-        });
-    }];
+        [ip loadFileRepresentationForTypeIdentifier:UTTypeImage.identifier completionHandler:^(NSURL *url, NSError *err) {
+            UIImage *decoded = nil;
+            if (url && !err) {
+                CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+                if (src) {
+                    NSDictionary *opts = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+                                           (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES,
+                                           (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@2000};
+                    CGImageRef cg = CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)opts);
+                    CFRelease(src);
+                    if (cg) { decoded = [UIImage imageWithCGImage:cg]; CGImageRelease(cg); }
+                }
+            }
+            [self savePickedWallpaper:decoded app:app];
+        }];
+    };
+    if ([ip canLoadObjectOfClass:UIImage.class]) {
+        [ip loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> obj, NSError *e) {
+            UIImage *img = [(id)obj isKindOfClass:UIImage.class] ? (UIImage *)obj : nil;
+            if (!e && img && isfinite(img.size.width) && isfinite(img.size.height) && img.size.width>0 && img.size.height>0) {
+                [self savePickedWallpaper:img app:app];
+            } else {
+                fallbackFile();
+            }
+        }];
+    } else {
+        fallbackFile();
+    }
 }
 @end
 

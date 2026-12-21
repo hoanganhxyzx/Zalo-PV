@@ -266,11 +266,11 @@ static void PVCollect(UIView *v, UIWindow *w, CGFloat top, BOOL inGlass, NSMutab
         if (cw < 20 || ch < 20 || cw > 64 || ch > 56) return;
         if (CGRectGetMinY(r) < top - 8 || CGRectGetMaxY(r) > top + 64) return;
         if (CGRectGetMaxX(r) <= 0 || CGRectGetMinX(r) >= w.bounds.size.width) return;
-        // Do not put a glass button behind profile photos or custom avatars.
-        if (v.layer.cornerRadius >= MIN(cw,ch)*.42 && v.clipsToBounds) return;
-        if ([v isKindOfClass:UIButton.class]) {
+        // Skip circular full-bleed profile photos/avatars, keep circular toolbar icon buttons.
+        if (v.layer.cornerRadius >= MIN(cw,ch)*.42 && v.clipsToBounds && [v isKindOfClass:UIButton.class]) {
             UIImage *icon = ((UIButton *)v).currentImage;
-            if (icon && !icon.isSymbolImage && icon.renderingMode != UIImageRenderingModeAlwaysTemplate) return;
+            if (icon && !icon.isSymbolImage && icon.renderingMode != UIImageRenderingModeAlwaysTemplate &&
+                icon.size.width >= 28 && icon.size.height >= 28) return;
         }
         if (PVHasGlassInside(v, 0)) return;
         [out addObject:(UIControl *)v];
@@ -287,7 +287,7 @@ static BOOL PVIsContainer(UIViewController *vc) {
 
 void PVGlassHeader(UIViewController *vc) {
     NSMutableSet<PVGlassLook *> *pills = objc_getAssociatedObject(vc, &kPillsKey);
-    if (!PVGlassHeaderOn() || PVXSearchIsEditing(vc) || PVXHasSearchGlass(vc)) {
+    if (!PVGlassHeaderOn() || PVXHasSearchGlass(vc)) {
         for (UIView *p in pills) [p removeFromSuperview];
         [pills removeAllObjects];
         return;
@@ -344,10 +344,12 @@ void PVGlassHeader(UIViewController *vc) {
         UIView *back = first;
         for (UIControl *c in g) if ([sup.subviews indexOfObject:c] < [sup.subviews indexOfObject:back]) back = c;
         [UIView performWithoutAnimation:^{
+            p.layer.zPosition = -1.0;
             if (p.superview != sup || [sup.subviews indexOfObject:p] > [sup.subviews indexOfObject:back])
                 [sup insertSubview:p belowSubview:back];
             if (!CGRectEqualToRect(p.frame, f)) p.frame = f;
             [p setRadius:h / 2];
+            for (UIControl *c in g) if (c.layer.zPosition < 10.0) c.layer.zPosition = 10.0;
         }];
     }
     // A button gone for good: its pill goes too. One that only failed the check for

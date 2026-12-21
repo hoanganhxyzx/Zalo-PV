@@ -75,7 +75,7 @@ static NSString *PVStoreAsset(PVAsset asset, NSURL *url) {
     NSURL *dest = PVLocalAsset(asset);
     [NSFileManager.defaultManager createDirectoryAtURL:dest.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
     [dest.URLByDeletingLastPathComponent setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
-    if (!data.length || ![data writeToURL:dest options:NSDataWritingAtomic|NSDataWritingFileProtectionComplete error:nil])
+    if (!data.length || ![data writeToURL:dest options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil])
         return @"Không lưu được tệp. Hãy kiểm tra dung lượng iPhone.";
     [NSUserDefaults.standardUserDefaults setObject:name forKey:PVAssetKey(asset)];
     return nil;
@@ -95,6 +95,11 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
 @property(nonatomic,weak) UIWindow *callWindow;
 @property(nonatomic,strong) UIImage *pendingPicture;
 @property(nonatomic) NSUInteger retries;
+@property(nonatomic) BOOL hasSession;
+@property(nonatomic,copy) AVAudioSessionCategory prevCategory;
+@property(nonatomic,copy) AVAudioSessionMode prevMode;
+@property(nonatomic) AVAudioSessionCategoryOptions prevOptions;
+@property(nonatomic,strong) NSMapTable<UIView *,UIColor *> *clearedBgs;
 - (void)placePicture;
 - (void)refresh;
 - (void)stopPreview;
@@ -108,6 +113,7 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
     dispatch_once(&once,^{
         engine = [PVStyleEngine new];
         engine.known = [NSMutableSet set];
+        engine.clearedBgs = NSMapTable.weakToStrongObjectsMapTable;
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
         [nc addObserver:engine selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
         [nc addObserver:engine selector:@selector(resume:) name:UIApplicationDidBecomeActiveNotification object:nil];
@@ -134,12 +140,20 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
     BOOL preview = _player != nil && _phase == PVIdle;
     _audition++;
     [_player stop]; _player = nil;
+    if (_hasSession && _phase == PVIdle) {
+        AVAudioSession *s = AVAudioSession.sharedInstance;
+        [s setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+        if (_prevCategory) [s setCategory:_prevCategory mode:_prevMode ?: AVAudioSessionModeDefault options:_prevOptions error:nil];
+        _hasSession = NO;
+    }
     if (preview) [NSNotificationCenter.defaultCenter postNotificationName:PVPreviewChanged object:self];
 }
 - (void)clear {
     _generation++; _pendingPicture = nil; _callWindow = nil; _retries = 0;
     [self silence];
     [_wall removeFromSuperview]; _wall = nil; _phase = PVIdle; _current = nil;
+    for (UIView *v in _clearedBgs.keyEnumerator.allObjects) v.backgroundColor = [_clearedBgs objectForKey:v];
+    [_clearedBgs removeAllObjects];
 }
 - (void)stopPreview { if (_phase == PVIdle) [self silence]; }
 - (void)play:(PVAsset)asset preview:(BOOL)preview {
@@ -156,8 +170,23 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
                 if (preview) [PVBookUI toast:@"Không phát được âm thanh lúc này."];
                 return;
             }
-            // Leave the application's call session, microphone and output route alone.
-            player.volume = PVStyleSetting(PVStyleVolume,0.35f,1);
+            AVAudioSession *session = AVAudioSession.sharedInstance;
+            if (preview) {
+                if (!self.hasSession) {
+                    self.prevCategory = session.category;
+                    self.prevMode = session.mode;
+                    self.prevOptions = session.categoryOptions;
+                    self.hasSession = YES;
+                }
+                [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:nil];
+                [session setActive:YES error:nil];
+            } else if ([session.category isEqualToString:AVAudioSessionCategoryAmbient] ||
+                       [session.category isEqualToString:AVAudioSessionCategorySoloAmbient]) {
+                // Make ringtone/waiting audible without disturbing CallKit/WebRTC once connected.
+                [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:AVAudioSessionCategoryOptionMixWithOthers error:nil];
+                [session setActive:YES error:nil];
+            }
+            player.volume = PVStyleSetting(PVStyleVolume,0.6f,1);
             player.numberOfLoops = preview ? 0 : -1;
             player.delegate = self;
             if (![player play]) {
@@ -190,24 +219,65 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
         if (ticket == self.generation && self.pendingPicture) [self placePicture];
     });
 }
+static BOOL PVIsCallVC(UIViewController *vc) {
+    NSString *name = NSStringFromClass(vc.class);
+    return [name containsString:@"ZaloCallViewController"] || [name containsString:@"ZAPiPVideoCallViewController"] ||
+           [name containsString:@"ZAPictureInPictureVideoCallViewController"];
+}
+static UIWindow *PVFindCallWindow(void) {
+    for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
+        if (![sc isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+            if (w.hidden || w.alpha < .05) continue;
+            UIViewController *vc = w.rootViewController;
+            while (vc) {
+                if (PVIsCallVC(vc)) return w;
+                if (vc.presentedViewController) vc = vc.presentedViewController;
+                else if ([vc isKindOfClass:UINavigationController.class]) vc = ((UINavigationController *)vc).visibleViewController;
+                else break;
+            }
+        }
+    }
+    return PVBizTop().viewIfLoaded.window;
+}
+static BOOL PVNeutralOpaque(UIColor *c) {
+    CGFloat r=0,g=0,b=0,a=0;
+    return c && [c getRed:&r green:&g blue:&b alpha:&a] && a > .5 && MAX(r,MAX(g,b))-MIN(r,MIN(g,b)) < .08;
+}
 - (void)placePicture {
     if (!_pendingPicture || _phase == PVIdle) return;
     UIWindow *window = _callWindow;
-    if (!window.isKeyWindow || window.hidden || window.windowLevel != UIWindowLevelNormal) {
-        [self retryPicture]; return;
-    }
+    if (!window || window.hidden) { [self retryPicture]; return; }
     UIViewController *vc = window.rootViewController;
     while (vc) {
+        if (PVIsCallVC(vc)) break;
         if (vc.presentedViewController) vc = vc.presentedViewController;
         else if ([vc isKindOfClass:UINavigationController.class]) vc = ((UINavigationController *)vc).visibleViewController;
         else break;
     }
+    BOOL isCall = PVIsCallVC(vc);
+    if (!isCall && (!window.isKeyWindow || window.windowLevel != UIWindowLevelNormal)) {
+        [self retryPicture]; return;
+    }
     UIView *host = vc.viewIfLoaded;
     // Never paint over chats, tabs, alerts, pickers, or another window.
-    if (host.window != window || vc.tabBarController || [vc isKindOfClass:UITabBarController.class] ||
+    if (host.window != window || (!isCall && (vc.tabBarController || [vc isKindOfClass:UITabBarController.class])) ||
         [vc isKindOfClass:UIAlertController.class] || [vc isKindOfClass:PHPickerViewController.class] ||
         [vc isKindOfClass:UIDocumentPickerViewController.class] || [host isKindOfClass:UIScrollView.class]) {
         [self retryPicture]; return;
+    }
+    if (isCall) {
+        if (PVNeutralOpaque(host.backgroundColor)) {
+            if (![_clearedBgs objectForKey:host]) [_clearedBgs setObject:host.backgroundColor forKey:host];
+            host.backgroundColor = UIColor.clearColor;
+        }
+        for (UIView *sub in host.subviews) {
+            if (sub.hidden || sub.bounds.size.width < host.bounds.size.width*.9 || sub.bounds.size.height < host.bounds.size.height*.9) continue;
+            if ([sub isMemberOfClass:UIView.class] && PVNeutralOpaque(sub.backgroundColor)) {
+                if (![_clearedBgs objectForKey:sub]) [_clearedBgs setObject:sub.backgroundColor forKey:sub];
+                sub.backgroundColor = UIColor.clearColor;
+            }
+        }
     }
     UIImageView *wall = [[UIImageView alloc] initWithImage:self.pendingPicture];
     self.pendingPicture = nil;
@@ -221,7 +291,7 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
     self.wall = wall;
     [host insertSubview:wall atIndex:0];
     [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled()?0:0.22 animations:^{
-        wall.alpha = PVStyleSetting(PVStyleOpacity,0.28f,0.5f);
+        wall.alpha = PVStyleSetting(PVStyleOpacity,0.55f,0.95f);
     }];
 }
 - (void)show:(PVPhase)phase identifier:(NSUUID *)identifier window:(UIWindow *)window {
@@ -259,9 +329,9 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
         UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
         [self clear]; return;
     }
-    UIWindow *window = PVBizTop().viewIfLoaded.window;
+    UIWindow *window = PVFindCallWindow();
     PVPhase phase = live.hasConnected ? PVConnected : (live.isOutgoing ? PVOutgoing : PVIncoming);
-    if (!window.isKeyWindow || window.windowLevel != UIWindowLevelNormal) {
+    if (!window || window.hidden) {
         if (_phase != phase || ![_current isEqual:live.UUID]) [self clear];
         return;
     }
@@ -500,8 +570,8 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
         c.textLabel.text = volume ? @"Âm lượng" : @"Độ đậm ảnh";
         UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(0,0,MIN(160,t.bounds.size.width*.36),44)];
         slider.tag = ip.section;
-        slider.maximumValue = volume ? 1 : .5;
-        slider.value = PVStyleSetting(volume?PVStyleVolume:PVStyleOpacity,volume ? .35 : .28,slider.maximumValue);
+        slider.maximumValue = volume ? 1 : .95;
+        slider.value = PVStyleSetting(volume?PVStyleVolume:PVStyleOpacity,volume ? .6 : .55,slider.maximumValue);
         slider.accessibilityLabel = c.textLabel.text;
         [slider addTarget:self action:@selector(slide:) forControlEvents:UIControlEventValueChanged];
         c.accessoryView = slider;
@@ -561,6 +631,8 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
         self.importing = NO;
         [self.tableView reloadData]; [self updateHeader];
         if (error) [PVBookUI toast:error];
+        else if (![NSUserDefaults.standardUserDefaults boolForKey:PVStyleActive])
+            [PVBookUI toast:@"Đã lưu. Bật 'Bật nền và nhạc' ở trên để áp dụng."];
     });
 }
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
