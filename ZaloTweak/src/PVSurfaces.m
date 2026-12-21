@@ -208,6 +208,7 @@ static void place(PVPane *panel, UIView *host, CGRect frame, CGFloat radius) {
 - (void)pause;
 - (AVPlayer *)wallPlayer;
 - (void)follow:(PVLoopWallView *)other;
+- (void)refreshVideo;
 @end
 static __weak PVLoopWallView *frontWall;   // the mod's own screen, while it is up
 static void resumeWalls(void);
@@ -304,6 +305,19 @@ static AVPlayerItem *pictureOnly(NSURL *url) {
         UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [_player play];
 }
 - (AVPlayer *)wallPlayer { return _player; }
+- (void)refreshVideo {
+    if (_stopped || !self.window) return;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    AVPlayerLayer *fresh = [AVPlayerLayer playerLayerWithPlayer:_player];
+    fresh.videoGravity = AVLayerVideoGravityResizeAspectFill;
+    fresh.frame = self.bounds;
+    [self.layer insertSublayer:fresh above:_layer];
+    _layer.player = nil;
+    [_layer removeFromSuperlayer];
+    _layer = fresh;
+    [CATransaction commit];
+    [self resume];
+}
 - (void)pause { [_player pause]; }
 // Zalo pauses players at moments of its own. Start again at once: waiting for
 // the next layout left a still screen frozen.
@@ -393,6 +407,7 @@ static __weak UIViewController *mainTabs;
 @property(nonatomic) BOOL shaded;  // replaces a blue header: white words sit on it
 - (instancetype)initWithPicture:(UIImage *)image soften:(BOOL)soften;
 - (void)align;
+- (void)refreshVideo;
 @end
 // The navigation bar survives pushes. Select its video from the current
 // controller, never from a previously visible conversation or another scene.
@@ -519,6 +534,23 @@ static void bindChatPlayer(UIViewController *chat, UIImageView *view) {
     }
     AVPlayer *player = (!self.hidden && self.window) ? [(PVLoopWallView *)live wallPlayer] : nil;
     if (player || _videoLayer) [self displayVideo:player];
+}
+// A video layer that was off screen during pushes and pops can keep showing its
+// last frame after it comes back (in and out of chats many times: the picture
+// froze). A fresh layer on the same player starts drawing again; the poster
+// underneath covers the one frame in between.
+- (void)refreshVideo {
+    AVPlayer *player = _videoLayer.player;
+    if (!player || !self.window || self.hidden) return;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    AVPlayerLayer *fresh = [AVPlayerLayer playerLayerWithPlayer:player];
+    fresh.videoGravity = AVLayerVideoGravityResizeAspectFill;
+    fresh.frame = _picture.bounds;
+    [_picture.layer insertSublayer:fresh above:_videoLayer];
+    _videoLayer.player = nil;
+    [_videoLayer removeFromSuperlayer];
+    _videoLayer = fresh;
+    [CATransaction commit];
 }
 - (void)layoutSubviews { [super layoutSubviews]; [self align]; [self shade]; }
 - (void)didMoveToWindow { [super didMoveToWindow]; [self align]; }
@@ -845,6 +877,7 @@ static UIScrollView *mainList(UIView *v, CGSize size, int depth) {
 
 // Only neutral, full-width structural containers are cleared. Never walk
 // through badges, artwork, avatar views, switches or a nested scrolling feed.
+static BOOL listOverlay(UIView *v);
 static void clearShells(PVSurfaceState *s, UIView *host, CGFloat width, int depth) {
     if (!host || width < 100 || depth > 6) return;
     for (UIView *v in host.subviews) {
@@ -855,7 +888,7 @@ static void clearShells(PVSurfaceState *s, UIView *host, CGFloat width, int dept
             [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class] ||
             [v isKindOfClass:UIControl.class] || [v isKindOfClass:UIVisualEffectView.class] ||
             [v isKindOfClass:UIScrollView.class] || [v isKindOfClass:UINavigationBar.class] ||
-            [v isKindOfClass:UITabBar.class] || [v isKindOfClass:UIToolbar.class]) continue;
+            [v isKindOfClass:UITabBar.class] || [v isKindOfClass:UIToolbar.class] || listOverlay(v)) continue;
         [s clearPanel:v];
         clearShells(s,v,width,depth+1);
     }
@@ -863,6 +896,34 @@ static void clearShells(PVSurfaceState *s, UIView *host, CGFloat width, int dept
 // Tab roots and profile screens build their sections from nested containers,
 // cells and inner scroll views. Clear every wide neutral backing, whatever its
 // class, but never controls, artwork, text or transient panels.
+// A view laid over a list to hide it, such as the settings search that shows
+// its hint over the settings rows. Cleared, the rows showed through it and the
+// hint and its big magnifier floated over them. It keeps its own colour.
+static BOOL listOverlay(UIView *v) {
+    UIView *parent = v.superview;
+    if (!parent || isList(v) || [v isKindOfClass:UITableViewCell.class] || [v isKindOfClass:UICollectionViewCell.class] ||
+        [v isKindOfClass:UITableViewHeaderFooterView.class] || [v isKindOfClass:UICollectionReusableView.class]) return NO;
+    NSString *low = NSStringFromClass(v.class).lowercaseString;
+    if ([low containsString:@"search"] && ([low containsString:@"result"] || [low containsString:@"empty"] ||
+        [low containsString:@"overlay"] || [low containsString:@"dim"])) return YES;
+    CGRect mine = v.frame;
+    if (mine.size.width < 200 || mine.size.height < 200) return NO;
+    // Inside a list, a large view that is not one of its rows, headers or background.
+    if (isList(parent) && v != [(id)parent backgroundView]) {
+        CGRect seen = (CGRect){parent.bounds.origin, parent.bounds.size};
+        CGRect both = CGRectIntersection(mine, seen);
+        return !CGRectIsNull(both) && both.size.width*both.size.height > .6*seen.size.width*seen.size.height;
+    }
+    // Next to a list and above it.
+    NSUInteger index = [parent.subviews indexOfObjectIdenticalTo:v];
+    for (NSUInteger i = 0; i < index; i++) {
+        UIView *below = parent.subviews[i];
+        if (below.hidden || !isList(below)) continue;
+        CGRect both = CGRectIntersection(mine, below.frame);
+        if (!CGRectIsNull(both) && both.size.width*both.size.height > .6*below.frame.size.width*below.frame.size.height) return YES;
+    }
+    return NO;
+}
 static void deepClear(PVSurfaceState *s, UIView *host, CGFloat width, int depth) {
     if (!host || width < 250 || depth > 14) return;
     for (UIView *v in host.subviews) {
@@ -873,6 +934,7 @@ static void deepClear(PVSurfaceState *s, UIView *host, CGFloat width, int depth)
         NSString *low = NSStringFromClass(v.class).lowercaseString;
         if ([low containsString:@"popup"] || [low containsString:@"popover"] || [low containsString:@"sheet"] ||
             [low containsString:@"toast"] || popupName(low) || [low containsString:@"alert"]) continue;
+        if (listOverlay(v)) continue;
         if (v.bounds.size.width >= width*.78 && v.bounds.size.height >= 4) [s clearPanel:v];
         deepClear(s,v,width,depth+1);
     }
@@ -1322,6 +1384,7 @@ static void repaintTree(PVSurfaceState *s, UIView *host, CGFloat width, int dept
         if ([low containsString:@"popup"] || [low containsString:@"popover"] || [low containsString:@"sheet"] ||
             [low containsString:@"toast"] || popupName(low) || [low containsString:@"alert"]) continue;
         if (([host isKindOfClass:UITableViewCell.class] && v == ((UITableViewCell *)host).selectedBackgroundView)) continue;
+        if (listOverlay(v)) continue;
         if ([v isKindOfClass:UITableViewCell.class] || [v isKindOfClass:UICollectionViewCell.class]) {
             UIBackgroundConfiguration *config = [(id)v backgroundConfiguration];
             if (config && !config.customView && !config.image && neutral(config.backgroundColor)) {
@@ -2024,9 +2087,22 @@ static void applyApp(UIViewController *vc) {
 // again, now and once more after Zalo has finished restyling.
 void PVXSurfaceReturned(UIViewController *vc) {
     if (vc.viewIfLoaded.window && vc.navigationController.topViewController == vc) {
+        // Back from a screen (a chat closed): give every visible video a fresh
+        // layer, or a picture that stopped while hidden stays frozen.
+        static char depthKey;
+        UINavigationController *nav = vc.navigationController;
+        NSUInteger depth = nav.viewControllers.count;
+        NSNumber *last = objc_getAssociatedObject(nav,&depthKey);
+        objc_setAssociatedObject(nav,&depthKey,@(depth),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        BOOL popped = last && depth < last.unsignedIntegerValue;
+        if (popped) {
+            UIImageView *main = sharedWall(mainTabs);
+            if ([main isKindOfClass:PVLoopWallView.class] && main.window == vc.view.window) [(PVLoopWallView *)main refreshVideo];
+        }
         for (PVWallSlice *cover in covers.allObjects) {
             if (cover.window != vc.viewIfLoaded.window || cover.hidden) continue;
             [cover align];
+            if (popped) [cover refreshVideo];
         }
     }
     if (chatScreen(vc) || !screenEligible(vc)) return;
@@ -2279,7 +2355,7 @@ UIColor *PVXFilterViewBgColor(UIView *v, UIColor *color) {
                           [v isKindOfClass:UITableViewCell.class] || [v isKindOfClass:UICollectionViewCell.class] ||
                           [v isKindOfClass:UITableViewHeaderFooterView.class] || [v isKindOfClass:UICollectionReusableView.class];
         BOOL nestedCell = !listOrCell && pvIsInsideCell(v) && (v.bounds.size.width == 0 || v.bounds.size.width >= 140.0);
-        BOOL bigBox = !listOrCell && !nestedCell && v.bounds.size.width >= 260.0 && v.bounds.size.height >= 120.0;
+        BOOL bigBox = !listOrCell && !nestedCell && v.bounds.size.width >= 260.0 && v.bounds.size.height >= 120.0 && !listOverlay(v);
         BOOL topHeader = !listOrCell && !nestedCell && !bigBox && v.frame.origin.y <= 140.0 &&
                          v.bounds.size.width >= 280.0 && v.bounds.size.height >= 40.0 && v.bounds.size.height <= 140.0;
         if ((listOrCell || nestedCell || bigBox || topHeader) && !PVComposerOwnsSurface(v)) {
