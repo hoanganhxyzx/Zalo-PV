@@ -1,7 +1,7 @@
 name: Chat composer
 on:
   push:
-    branches: [fix/composer-334]
+    branches: [fix/composer-334, main]
 permissions:
   contents: read
 jobs:
