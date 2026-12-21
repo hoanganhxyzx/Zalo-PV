@@ -220,7 +220,7 @@ static BOOL neutral(UIColor *color) {
         }
     }
     for (CALayer *sl in view.layer.sublayers) {
-        if ([sl isKindOfClass:CATextLayer.class] || sl.hidden) continue;
+        if ([sl isKindOfClass:CATextLayer.class] || [sl.delegate isKindOfClass:UIView.class] || sl.hidden) continue;
         if (sl.backgroundColor && CGColorGetAlpha(sl.backgroundColor) > .45) {
             UIColor *sf = [UIColor colorWithCGColor:sl.backgroundColor];
             if (neutral(sf)) {
