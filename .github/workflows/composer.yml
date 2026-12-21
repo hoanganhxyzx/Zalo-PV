@@ -99,20 +99,30 @@ jobs:
           cp ../build/ZaloPV.dylib "$old"
           shasum -a 256 "$old"
           find Payload -maxdepth 4 -name ZaloPVCompat.dylib | grep -q .
-          out="../Zalo-PV-$version.ipa"
+          # Home-screen name: Zalỏ (file names and load paths stay as they are).
+          plist="$(find Payload -maxdepth 2 -name Info.plist -path '*.app/Info.plist' -print -quit)"
+          python3 -I - "$plist" <<'PYEOF'
+          import plistlib, sys
+          p = sys.argv[1]
+          with open(p, 'rb') as f: d = plistlib.load(f)
+          print('display name was', d.get('CFBundleDisplayName'), '/', d.get('CFBundleName'))
+          d['CFBundleDisplayName'] = 'Zalỏ'
+          with open(p, 'wb') as f: plistlib.dump(d, f, fmt=plistlib.FMT_BINARY)
+          PYEOF
+          out="../Zalo-$version.ipa"
           zip -qry -X "$out" .
           cd ..
-          unzip -tq "Zalo-PV-$version.ipa"
-          shasum -a 256 "Zalo-PV-$version.ipa" | tee "Zalo-PV-$version.ipa.sha256"
-          ls -la Zalo-PV-*.ipa
+          unzip -tq "Zalo-$version.ipa"
+          shasum -a 256 "Zalo-$version.ipa" | tee "Zalo-$version.ipa.sha256"
+          ls -la Zalo-*.ipa
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          sum="$(cut -d' ' -f1 "Zalo-PV-$version.ipa.sha256")"
+          sum="$(cut -d' ' -f1 "Zalo-$version.ipa.sha256")"
           cat > notes.md <<EOF
-          Bản tùy chỉnh dành cho iPhone, dựa trên Zalo 261202.1. Đây là bản không chính thức. Bạn cần ký lại IPA bằng chứng chỉ phù hợp trước khi cài đặt.
+          **Zalỏ** (Zalỏ Business) là bản Zalo tùy chỉnh dành cho iPhone của iOSVN, dựa trên Zalo 261202.1. Đây là bản không chính thức. Bạn cần ký lại IPA bằng chứng chỉ phù hợp trước khi cài đặt.
 
           ### Thay đổi trong $version
 
@@ -122,12 +132,15 @@ jobs:
           - Giảm nhấp nháy của kính trên thanh tiêu đề khi cuộn.
           - Thanh tab dùng Liquid Glass của iOS 26.
           - Danh bạ, Khám phá, Cá nhân: làm trong suốt các dòng để thấy nền.
+          - Đổi tên hiển thị thành Zalỏ, viết lại README.
+
+          Bản quyền © 2026 iOSVN (iosvn.com.vn), giấy phép GNU GPL v3. Hỏi đáp, báo lỗi: t.me/ioscrackvn. Zalo là thương hiệu của VNG; Zalỏ không liên kết với VNG.
 
           ### Kiểm tra
 
           Đã biên dịch ARM64 và chạy thử trên trình giả lập. Chưa xác minh trên iPhone thật.
 
-          Tải tệp **Zalo-PV-$version.ipa** bên dưới. SHA-256 trước khi ký lại:
+          Tải tệp **Zalo-$version.ipa** bên dưới (lưu thành Zalỏ.ipa nếu muốn). SHA-256 trước khi ký lại:
 
           \`\`\`text
           $sum
@@ -135,6 +148,6 @@ jobs:
           EOF
           sed -i 's/^          //' notes.md
           gh release create "v$version" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Zalo PV $version" --notes-file notes.md \
-            "Zalo-PV-$version.ipa" "Zalo-PV-$version.ipa.sha256"
+            --title "Zalỏ $version" --notes-file notes.md \
+            "Zalo-$version.ipa" "Zalo-$version.ipa.sha256"
 

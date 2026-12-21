@@ -774,7 +774,7 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
     return s == 0 ? 1 : s == 3 ? 2 : 3;
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
-    return @[@"Cuộc gọi trong ứng dụng",@"Hình nền",@"Âm thanh",@"Thẻ cá nhân PV"][s];
+    return @[@"Cuộc gọi trong ứng dụng",@"Hình nền",@"Âm thanh",@"Thẻ cá nhân Zalỏ"][s];
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
 #ifdef PV_STYLE_DEMO
@@ -785,7 +785,7 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
     return @[@"Chỉ áp dụng khi mở ứng dụng. Màn hình khóa giữ nguyên.",
         @"Ảnh nằm sau các nút trên màn hình gọi. Nếu video hoặc giao diện gốc che kín nền, ảnh sẽ không hiện.",
         @"Nhạc dừng khi bắt máy. Chế độ im lặng và đường âm thanh của cuộc gọi có thể làm nhạc nhỏ hoặc không phát.",
-        @"Thẻ này hiện trong menu PV. Ảnh và nhạc không đăng lên trang cá nhân Zalo."][s];
+        @"Thẻ này hiện trong menu Zalỏ. Ảnh và nhạc không đăng lên trang cá nhân Zalo."][s];
 }
 - (PVAsset)asset:(NSIndexPath *)ip {
     if (ip.section == 1) return ip.row ? PVConnectedImage : PVRingingImage;
@@ -950,7 +950,7 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
     }
     [sheet addAction:[UIAlertAction actionWithTitle:@"Chọn tệp khác" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self pick:asset]; }]];
     if (PVAssetName(asset).length) {
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Gỡ khỏi PV" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Gỡ khỏi Zalỏ" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
         NSURL *url = PVLocalAsset(asset);
         NSURL *vid = PVLocalVideo(asset);
         if ([NSFileManager.defaultManager fileExistsAtPath:url.path] && ![NSFileManager.defaultManager removeItemAtURL:url error:nil]) {

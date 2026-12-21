@@ -307,7 +307,7 @@ double PVParseMoney(NSString *s) {
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return self.items.count; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     return self.picking ? @"Chạm một mẫu để gửi nhanh cho khách đang chat hoặc sao chép. {tên} được thay bằng tên khách."
-                        : @"Viết {tên} để tự điền tên khách. Vuốt sang trái để xoá. Dùng mẫu bằng nút PV trong khung chat.";
+                        : @"Viết {tên} để tự điền tên khách. Vuốt sang trái để xoá. Dùng mẫu bằng nút Zalỏ trong khung chat.";
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = PVCell();
@@ -619,7 +619,7 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
     }
     if (_shown.count == 0) {
         c.textLabel.text = PVBook.shared.customers.count ? @"Không có khách khớp" : @"Chưa có khách";
-        c.detailTextLabel.text = @"Mở một cuộc trò chuyện, bấm nút PV rồi chọn \"Lưu vào Sổ khách\". Hoặc bấm + ở trên.";
+        c.detailTextLabel.text = @"Mở một cuộc trò chuyện, bấm nút Zalỏ rồi chọn \"Lưu vào Sổ khách\". Hoặc bấm + ở trên.";
         c.selectionStyle = UITableViewCellSelectionStyleNone;
         return c;
     }

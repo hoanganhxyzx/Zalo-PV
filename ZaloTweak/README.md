@@ -1,7 +1,7 @@
-# Zalo PV Business (dylib tiêm vào IPA Zalo gốc)
+# Zalỏ Business (dylib tiêm vào IPA Zalo gốc)
 
-Tiêm vào IPA Zalo gốc đã giải mã (261202.1). Tên hiển thị "Zalo PV Biz", mã gói gốc `vn.com.vng.zingalo`, biểu tượng Z kèm cặp hồ sơ.
-Mở menu: nút cam "Zalo PV" ở tab Cá nhân (`ZSTabMeViewController`), giữ lâu thanh tab (`ZaloTabBarViewController.tabBar`), thẻ cam "Zalo PV Business" đầu màn Cài đặt của Zalo (`SettingUI40TableViewController`), giữ lâu thanh tab (`UITabBar`), chạm 2 lần bằng 3 ngón, hoặc nút tròn cam trong khung chat.
+Tiêm vào IPA Zalo gốc đã giải mã (261202.1). Tên trên màn hình chính "Zalỏ", trong ứng dụng "Zalỏ Business", mã gói gốc `vn.com.vng.zingalo`, biểu tượng Z kèm cặp hồ sơ.
+Mở menu: nút "Zalỏ" ở tab Cá nhân (`ZSTabMeViewController`), giữ lâu thanh tab (`ZaloTabBarViewController.tabBar`), thẻ "Zalỏ Business" đầu màn Cài đặt của Zalo (`SettingUI40TableViewController`), giữ lâu thanh tab (`UITabBar`), chạm 2 lần bằng 3 ngón, hoặc nút tròn cam trong khung chat.
 
 ## Bán hàng
 - **Sổ khách** (`PVBook`, `PVBookUI`): khách gồm tên, SĐT, nhãn, ghi chú, đơn hàng (số tiền, trạng thái), lịch hẹn có thông báo nhắc.
@@ -48,12 +48,12 @@ Mở menu: nút cam "Zalo PV" ở tab Cá nhân (`ZSTabMeViewController`), giữ
 - Có công tắc "Trả lời cả khi đang mở Zalo" và nút "Gửi thử vào chat đang mở".
 - Gửi bằng đường của Zalo (dự phòng: `+[MiniShopChatController sendTextToThreadId:text:footer:needParse:completion:]`): `+[ChatSendHelper createTextChatEntitiesWithText:andMentionInfo:threadId:isSendToGroup:]` rồi `+sendLocalMessage:needUpload:createNewChat:`.
 - Giữ Zalo chạy nền bằng âm thanh câm trộn với app khác (hao pin hơn), kiểm tra lại sau 1,5 / 5 / 15 giây và sau khi bị ngắt âm thanh.
-- Zalo tự tạm dừng kết nối chat khi xuống nền (`-[ContextFlowManager pauseSocket]`); khi bật tự trả lời, Zalo PV bỏ qua bước này để vẫn nhận tin.
+- Zalo tự tạm dừng kết nối chat khi xuống nền (`-[ContextFlowManager pauseSocket]`); khi bật tự trả lời, Zalỏ bỏ qua bước này để vẫn nhận tin.
 - Tài khoản cá nhân tự gửi tin là trái điều khoản của Zalo; người dùng tự chịu rủi ro.
 
 Nhật ký: `Documents/PVCallRecords/pvzalo.log` trong Zalo.
 
-Build: `make FINALPACKAGE=1` (Theos), rồi `cyan -i Zalo.ipa -o Zalo-PV.ipa -f .theos/obj/ZaloPV.dylib -n "Zalo PV Biz" -k icon.png -s`.
+Build: `make FINALPACKAGE=1` (Theos), rồi `cyan -i Zalo.ipa -o Zalỏ.ipa -f .theos/obj/ZaloPV.dylib -n "Zalỏ" -k icon.png -s`.
 
 ## Giấy phép
 
