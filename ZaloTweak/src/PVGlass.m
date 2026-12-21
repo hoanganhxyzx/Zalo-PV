@@ -283,11 +283,43 @@ static void PVHideListPanes(UIView *v, int depth) {
     }
 }
 
+// The content can be INSIDE UXNavigationBar, or next to it. During
+// transitions pick the front visible instance, not the departing title.
+static UIView *PVBarContent(UINavigationBar *bar) {
+    for (UIView *parent in @[bar,bar.superview ?: bar]) {
+        for (UIView *v in parent.subviews.reverseObjectEnumerator) {
+            if (v.hidden || v.alpha <= .01 || v.bounds.size.width < bar.bounds.size.width*.6 ||
+                ![NSStringFromClass(v.class) containsString:@"ZDSNavigationBarContentView"]) continue;
+            if (CGRectIntersectsRect(v.frame, [bar convertRect:bar.bounds toView:parent])) return v;
+        }
+    }
+    return nil;
+}
+static char kChatBarKey;
+static void PVOrderChatPane(UIView *pane, UIView *content) {
+    UIView *parent = content.superview;
+    if (!parent || !pane) return;
+    NSArray *views = parent.subviews;
+    NSUInteger index = [views indexOfObjectIdenticalTo:content];
+    if (index == NSNotFound) return;
+    // The video background can be inserted *between* the pane and the controls.
+    if (!index || views[index-1] != pane) [parent insertSubview:pane belowSubview:content];
+}
+void PVGlassReorderHeader(UIView *background) {
+    UIView *host = background.superview;
+    UINavigationBar *bar = [host isKindOfClass:UINavigationBar.class] ? (id)host : nil;
+    if (!bar) for (UIView *v in host.subviews)
+        if ([v isKindOfClass:UINavigationBar.class]) { bar = (id)v; break; }
+    if (!bar) return;
+    UIView *pane = objc_getAssociatedObject(bar,&kChatBarKey);
+    if (!pane || pane.hidden) return;
+    UIView *content = PVBarContent(bar);
+    if (content && content.superview == pane.superview) PVOrderChatPane(pane,content);
+}
 // The navigation bar stays from screen to screen. The chat used to show whatever
 // capsule the message list had left on it, which the list takes away again
 // whenever it reloads while the chat is open.
 void PVGlassChatBar(UIViewController *vc) {
-    static char kChatBarKey;
     UINavigationController *nav = vc.navigationController;
     if (!nav || vc.parentViewController != nav) return;
     UINavigationBar *bar = nav.navigationBar;
@@ -296,21 +328,21 @@ void PVGlassChatBar(UIViewController *vc) {
                 bar.bounds.size.height >= 36 && !UIAccessibilityIsReduceTransparencyEnabled();
     if (!want) { pane.hidden = YES; return; }
     // Below the words and buttons: under Zalo's own bar when it has one.
-    UIView *content = nil;
-    for (UIView *v in bar.superview.subviews)
-        if ([NSStringFromClass(v.class) containsString:@"ZDSNavigationBarContentView"]) { content = v; break; }
+    UIView *content = PVBarContent(bar);
     UIView *host = content ? content.superview : bar;
     if (!pane) {
         pane = [[PVGlassLook alloc] initWithKind:PVGlassPill];
         pane.tag = kPillTag;
+        pane.accessibilityIdentifier = @"PVChatHeaderGlass";
         objc_setAssociatedObject(bar, &kChatBarKey, pane, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     CGRect frame = CGRectMake(4, 2, bar.bounds.size.width - 8, MIN(44.0, bar.bounds.size.height - 4));
     [UIView performWithoutAnimation:^{
         if (content) {
-            NSUInteger at = [host.subviews indexOfObject:pane], top = [host.subviews indexOfObject:content];
-            if (at == NSNotFound || at > top) [host insertSubview:pane belowSubview:content];
-            pane.frame = [bar convertRect:frame toView:host];
+            PVOrderChatPane(pane,content);
+            CGRect rect = [bar convertRect:frame toView:host];
+            rect.origin.y = round(CGRectGetMidY(content.frame) - rect.size.height/2);
+            if (!CGRectEqualToRect(pane.frame,rect)) pane.frame = rect;
         } else {
             if (pane.superview != bar) PVInsertAtBack(bar, pane);
             pane.frame = frame;
@@ -399,7 +431,12 @@ void PVGlassHeader(UIViewController *vc) {
     NSMutableArray<UIControl *> *found = [NSMutableArray array];
     PVCollect(vc.view, w, top, NO, found, 0);
     UINavigationBar *bar = vc.navigationController.navigationBar;
-    if (bar && !bar.hidden && vc.navigationController.topViewController == vc) PVCollect(bar, w, top, NO, found, 0);
+    if (bar && !bar.hidden && vc.navigationController.topViewController == vc) {
+        PVCollect(bar, w, top, NO, found, 0);
+        UIView *content = PVBarContent(bar);
+        if (content && content.superview != bar && ![content isDescendantOfView:vc.view])
+            PVCollect(content,w,top,NO,found,0);
+    }
 #if !TARGET_OS_SIMULATOR
     static char kHdrLogKey;
     if (!objc_getAssociatedObject(vc, &kHdrLogKey)) {

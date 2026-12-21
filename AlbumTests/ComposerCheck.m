@@ -12,6 +12,11 @@ void PVUChooseMessageSound(UIViewController *vc, void (^done)(void)) {}
 @end
 #define BOX(Name,Base) @interface Name : Base @end @implementation Name @end
 BOX(KBChatInputComponentView,UIView)
+BOX(KBToolbarView,UIView)
+BOX(BaseChatTVC,UIViewController)
+BOX(UXNavigationBar,UINavigationBar)
+BOX(_ZDSNavigationBarContentView,UIView)
+BOX(_ZDSNavigationBarBackgroundView,UIView)
 BOX(HPGrowingTextView,UIView)
 BOX(MyTextView,UIView)
 BOX(HPTextViewInternal,UITextView)
@@ -66,7 +71,7 @@ static void calls(UIWindow *w, UIImage *picture) {
     [e placePicture];
     EXPECT(e.wall.superview == blue && blue.subviews.count == 1);
     [e clear]; EXPECT(!e.wall && !blue.subviews.count);
-    result(@"PASS editor, keyboard, focus, native touch, resize, replacement, restore, 10 wallpaper cycles, moving video, call-only background, minimize, return and end");
+    result(@"PASS native chat glass above video x10, 2 toolbar fills restored, matching header/list crop, loop boundary, editor, keyboard, focus, native touch, resize, replacement, restore, 10 wallpaper cycles, moving video, call-only background, minimize, return and end");
 }
 static void video(UIWindow *w, UIViewController *chat) {
     NSURL *url = [NSBundle.mainBundle URLForResource:@"test" withExtension:@"mp4"];
@@ -76,9 +81,17 @@ static void video(UIWindow *w, UIViewController *chat) {
     PVLoopWallView *wall = [[PVLoopWallView alloc] initWithVideo:url poster:image soften:NO];
     wall.frame = chat.view.bounds;
     [chat.view insertSubview:wall atIndex:0];
+    objc_setAssociatedObject(wall,&screenWallKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    PVWallSlice *list = [[PVWallSlice alloc] initWithPicture:image soften:NO];
+    list.frame = CGRectMake(8,112,chat.view.bounds.size.width-16,265);
+    [chat.view addSubview:list]; [list align];
+    UIImageView *listPicture = (id)list.subviews.firstObject;
+    AVPlayerLayer *listLayer = (id)listPicture.layer.sublayers.firstObject;
+    EXPECT([listLayer isKindOfClass:AVPlayerLayer.class] && listLayer.player == wall.wallPlayer);
+    EXPECT(CGRectEqualToRect([listPicture convertRect:listPicture.bounds toView:wall],wall.bounds));
     PVWallSlice *head = [[PVWallSlice alloc] initWithPicture:image soften:YES];
     head.header = YES; head.chatOnly = YES;
-    head.frame = CGRectMake(0,0,chat.view.bounds.size.width,100);
+    head.frame = CGRectMake(12,20,chat.view.bounds.size.width-24,100);
     covers = NSHashTable.weakObjectsHashTable;
     [covers addObject:head];
     [chat.view addSubview:head];
@@ -90,24 +103,52 @@ static void video(UIWindow *w, UIViewController *chat) {
     AVPlayerLayer *layer = (id)poster.layer.sublayers.firstObject;
     EXPECT([layer isKindOfClass:AVPlayerLayer.class] && layer.player == wall.wallPlayer);
     EXPECT(!head.userInteractionEnabled && CGRectEqualToRect(layer.frame,poster.bounds));
+    EXPECT(CGRectEqualToRect([poster convertRect:poster.bounds toView:wall],wall.bounds));
     later(2,^{
+        EXPECT(listLayer.readyForDisplay);
         EXPECT(layer.readyForDisplay && layer.player.rate > 0);
         double t = CMTimeGetSeconds(layer.player.currentTime);
         later(.6,^{
             EXPECT(CMTimeGetSeconds(layer.player.currentTime) > t+.1);
-            [head removeFromSuperview]; EXPECT(!layer.player);
-            [wall stopLoop];
-            calls(w,image);
+            AVPlayerItem *first = layer.player.currentItem;
+            EXPECT(CMTimeGetSeconds(first.duration) < 4.1);
+            later(3.2,^{
+                EXPECT(layer.player.currentItem != first && layer.readyForDisplay && listLayer.readyForDisplay);
+                EXPECT(CMTimeGetSeconds(layer.player.currentTime) > .1 && layer.player.rate > 0);
+                [head removeFromSuperview]; EXPECT(!layer.player);
+                [list removeFromSuperview]; EXPECT(!listLayer.player);
+                [wall stopLoop];
+                calls(w,image);
+            });
         });
     });
 }
 static void exercise(UIWindow *w) {
-    UIViewController *chat = [UIViewController new];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:chat];
+    UIViewController *chat = [BaseChatTVC new];
+    UINavigationController *nav = [[UINavigationController alloc] initWithNavigationBarClass:UXNavigationBar.class toolbarClass:nil];
+    [nav setViewControllers:@[chat] animated:NO];
     w.rootViewController = nav; [w layoutIfNeeded];
+    [prefs() setBool:YES forKey:PVGlassHeaderKey];
+    [prefs() setBool:YES forKey:@"pvx.appwall"];
+    UINavigationBar *bar = nav.navigationBar;
+    UIView *bg = [[_ZDSNavigationBarBackgroundView alloc] initWithFrame:bar.bounds];
+    UIView *content = [[_ZDSNavigationBarContentView alloc] initWithFrame:bar.bounds];
+    [bar addSubview:content]; PVGlassChatBar(chat);
+    UIView *glass = nil;
+    for (UIView *v in bar.subviews) if ([v.accessibilityIdentifier isEqual:@"PVChatHeaderGlass"]) glass = v;
+    EXPECT(glass && !glass.hidden && !glass.userInteractionEnabled);
+    for (int i=0; i<10; ++i) {
+        [bar insertSubview:bg belowSubview:content];
+        PVXHeaderLayout(bg);
+        EXPECT([bar.subviews indexOfObject:glass]+1 == [bar.subviews indexOfObject:content]);
+        EXPECT([bar.subviews indexOfObject:bg] < [bar.subviews indexOfObject:glass]);
+    }
+    EXPECT([glass.subviews.firstObject isKindOfClass:UIVisualEffectView.class]);
     [prefs() setBool:YES forKey:PVComposerGlassKey];
-    UIView *part = [[KBChatInputComponentView alloc] initWithFrame:CGRectMake(0,145,310,115)];
-    [chat.view addSubview:part];
+    UIView *wrapper = [[KBChatInputComponentView alloc] initWithFrame:CGRectMake(0,145,310,115)];
+    UIView *part = [[KBToolbarView alloc] initWithFrame:wrapper.bounds];
+    wrapper.backgroundColor = part.backgroundColor = UIColor.blackColor;
+    [wrapper addSubview:part]; [chat.view addSubview:wrapper];
     UIView *field = [[HPGrowingTextView alloc] initWithFrame:CGRectMake(15,5,258,38)];
     field.backgroundColor = UIColor.whiteColor;
     [part addSubview:field];
@@ -121,6 +162,7 @@ static void exercise(UIWindow *w) {
     PVComposerShow(chat);
     for (int i=0;i<100;i++) PVComposerLayout(chat);
     later(.65,^{
+        EXPECT([wrapper.backgroundColor isEqual:UIColor.clearColor] && [part.backgroundColor isEqual:UIColor.clearColor]);
         EXPECT(panes(part)==1 && field.subviews.firstObject == shell && editor.isFirstResponder);
         UIView *hit = [part hitTest:field.center withEvent:nil];
         EXPECT(hit == editor || [hit isDescendantOfView:editor]);
@@ -128,7 +170,7 @@ static void exercise(UIWindow *w) {
         editor.backgroundColor = UIColor.whiteColor;
         field.frame = CGRectMake(15,5,240,74);
         [editor resignFirstResponder];
-        [nav.view addSubview:part];
+        [nav.view addSubview:wrapper];
         [NSNotificationCenter.defaultCenter postNotificationName:UIKeyboardDidHideNotification object:nil];
         later(.6,^{
             EXPECT(panes(part)==1 && CGRectEqualToRect(part.subviews.firstObject.frame,field.frame));
@@ -139,6 +181,7 @@ static void exercise(UIWindow *w) {
             [part addSubview:replacement];
             PVComposerLayout(chat);
             later(.1,^{
+                EXPECT([wrapper.backgroundColor isEqual:UIColor.blackColor] && [part.backgroundColor isEqual:UIColor.blackColor]);
                 EXPECT(!panes(part) && [editor.backgroundColor isEqual:UIColor.whiteColor]);
                 EXPECT([field.backgroundColor isEqual:UIColor.whiteColor]);
                 replacement.frame = CGRectMake(10,10,180,40);
@@ -150,7 +193,7 @@ static void exercise(UIWindow *w) {
                     [prefs() setBool:NO forKey:PVComposerGlassKey]; PVComposerShow(chat);
                     later(.45,^{
                         EXPECT(!panes(part) && [editor.text isEqual:@"Fixture"]);
-                        PVComposerHide(chat); [part removeFromSuperview]; video(w,chat);
+                        PVComposerHide(chat); [wrapper removeFromSuperview]; video(w,chat);
                     });
                 });
             });

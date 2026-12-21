@@ -105,16 +105,29 @@ static UIImage *glassSample(UIImage *image) {
 // and causes visible flickering and scroll stutter on iOS 26).
 @interface PVPane : UIView
 - (void)sample:(UIImage *)image inWall:(UIImageView *)wall;
-- (void)useGlass;   // iOS 26: the system glass, for the fixed top bar only
+- (void)useGlass;
+- (void)useMotionGlass:(BOOL)moving;
 @end
 @implementation PVPane {
     CAGradientLayer *_glint;
     UIVisualEffectView *_real;
+    BOOL _moving;
+}
+- (void)useMotionGlass:(BOOL)moving {
+    // Keep a native surface. Use the regular material on a fast-moving
+    // search backdrop, and the clear lens on static backgrounds.
+    if (_moving != moving) {
+        _moving = moving;
+        [_real removeFromSuperview]; _real = nil;
+        _glint.hidden = NO;
+        [self rim];
+    }
+    [self useGlass];
 }
 - (void)useGlass {
     Class c = NSClassFromString(@"UIGlassEffect");
     if (_real || !c || ![c respondsToSelector:@selector(effectWithStyle:)] || UIAccessibilityIsReduceTransparencyEnabled()) return;
-    id effect = ((id (*)(id, SEL, NSInteger))objc_msgSend)(c, @selector(effectWithStyle:), 1);   // clear
+    id effect = ((id (*)(id, SEL, NSInteger))objc_msgSend)(c, @selector(effectWithStyle:), _moving ? 0 : 1);
     if (![effect isKindOfClass:UIVisualEffect.class]) return;
     _real = [[UIVisualEffectView alloc] initWithEffect:effect];
     _real.userInteractionEnabled = NO;
@@ -146,7 +159,7 @@ static UIImage *glassSample(UIImage *image) {
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     self.backgroundColor = dark ? [UIColor colorWithWhite:0.06 alpha:0.56] : [UIColor colorWithWhite:1.0 alpha:0.68];
     self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:dark ? 0.22 : 0.72].CGColor;
-    if (_real) { self.backgroundColor = UIColor.clearColor; self.layer.borderWidth = 0; }
+    if (_real) { self.backgroundColor = UIColor.clearColor; self.layer.borderWidth = _moving ? .5 : 0; }
     _glint.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:dark ? 0.13 : 0.30].CGColor,
                       (id)[UIColor colorWithWhite:1.0 alpha:dark ? 0.04 : 0.08].CGColor,
                       (id)[UIColor colorWithWhite:1.0 alpha:0.01].CGColor,
@@ -216,24 +229,16 @@ static void describeVideo(NSURL *url) {
               CMTimeGetSeconds(track.timeRange.duration), sound ? CMTimeGetSeconds(sound.timeRange.duration) : 0.0);
     });
 }
-// The wall is silent. A sound track longer than the picture would hold the last
-// frame at every loop, so only the picture is played, over its own length.
-// The clip is laid end to end for about ten minutes, so there is no change of
-// item (and no held frame) each time it starts again.
+// Give the looper a single silent segment. AVPlayerLooper can prepare the
+// next item before the last sample instead of decoding dozens of joins in
+// one long composition. Audio longer than the video cannot extend the loop.
 static AVPlayerItem *pictureOnly(NSURL *url) {
-    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:@{AVURLAssetPreferPreciseDurationAndTimingKey:@YES}];
     AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
-    if (track && CMTimeGetSeconds(track.timeRange.duration) > .5) {
+    if (track && CMTIMERANGE_IS_VALID(track.timeRange) && CMTimeGetSeconds(track.timeRange.duration) > .1) {
         AVMutableComposition *cut = [AVMutableComposition composition];
         AVMutableCompositionTrack *picture = [cut addMutableTrackWithMediaType:AVMediaTypeVideo preferredTrackID:kCMPersistentTrackID_Invalid];
-        NSInteger copies = MAX(1,MIN(200,(NSInteger)ceil(600/CMTimeGetSeconds(track.timeRange.duration))));
-        CMTime end = kCMTimeZero;
-        BOOL laid = YES;
-        for (NSInteger i=0;i<copies && laid;i++) {
-            laid = [picture insertTimeRange:track.timeRange ofTrack:track atTime:end error:nil];
-            end = CMTimeAdd(end,track.timeRange.duration);
-        }
-        if (laid) {
+        if ([picture insertTimeRange:track.timeRange ofTrack:track atTime:kCMTimeZero error:nil]) {
             picture.preferredTransform = track.preferredTransform;
             return [AVPlayerItem playerItemWithAsset:cut];
         }
@@ -279,7 +284,7 @@ static AVPlayerItem *pictureOnly(NSURL *url) {
         }
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appPaused) name:UIApplicationDidEnterBackgroundNotification object:nil];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appActive) name:UIApplicationDidBecomeActiveNotification object:nil];
-        if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [_player play];
+        // Start only after the wall actually belongs to a window.
     }
     return self;
 }
@@ -295,6 +300,7 @@ static AVPlayerItem *pictureOnly(NSURL *url) {
 // Zalo's own audio handling can pause the muted wallpaper.
 - (void)resume {
     if (!_stopped && self.window && !self.behind && _player.rate == 0 &&
+        _player.timeControlStatus == AVPlayerTimeControlStatusPaused &&
         UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [_player play];
 }
 - (AVPlayer *)wallPlayer { return _player; }
@@ -309,6 +315,7 @@ static AVPlayerItem *pictureOnly(NSURL *url) {
 }
 - (void)restart:(NSString *)reason {
     if (_stopped || !self.window || self.behind || _player.rate != 0 ||
+        _player.timeControlStatus != AVPlayerTimeControlStatusPaused ||
         UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
     CFTimeInterval now = CACurrentMediaTime();
     if (now - _restarted < .5) {
@@ -400,9 +407,8 @@ static void bindChatPlayer(UIViewController *chat, UIImageView *view) {
         if (cover.header && cover.window == view.window) [cover align];
 }
 @implementation PVWallSlice {
-    AVPlayerLayer *_headerLayer;
+    AVPlayerLayer *_videoLayer;
     UIImageView *_picture;
-    UIView *_mirror;
     CAGradientLayer *_scrim;
 }
 // In the light theme Zalo's header words are white and relied on the blue.
@@ -425,28 +431,6 @@ static void bindChatPlayer(UIViewController *chat, UIImageView *view) {
 }
 - (void)setShaded:(BOOL)shaded { _shaded = shaded; [self shade]; }
 - (void)traitCollectionDidChange:(UITraitCollection *)prev { [super traitCollectionDidChange:prev]; [self shade]; }
-// Shows the moving wallpaper behind, at the same place on screen, using the
-// system's portal view: one video, one decoder, always in step. The still
-// picture stays underneath in case the system refuses.
-- (void)mirror:(UIView *)source {
-    if (!source) { _mirror.hidden = YES; return; }
-    if (!_mirror) {
-        Class type = NSClassFromString(@"_UIPortalView");
-        UIView *view = [[type alloc] initWithFrame:self.bounds];
-        if (![view respondsToSelector:NSSelectorFromString(@"setSourceView:")] ||
-            ![view respondsToSelector:NSSelectorFromString(@"setMatchesPosition:")]) return;
-        view.userInteractionEnabled = NO;
-        [view setValue:@YES forKey:@"matchesPosition"];
-        [view setValue:@YES forKey:@"matchesTransform"];
-        [self addSubview:view];
-        _mirror = view;
-        static dispatch_once_t once;
-        dispatch_once(&once,^{ PVLog(@"ui: mirror ready"); });
-    }
-    if ([_mirror valueForKey:@"sourceView"] != source) [_mirror setValue:source forKey:@"sourceView"];
-    _mirror.hidden = NO;
-    if (!CGRectEqualToRect(_mirror.frame,self.bounds)) _mirror.frame = self.bounds;
-}
 - (instancetype)initWithPicture:(UIImage *)image soften:(BOOL)soften {
     if ((self = [super initWithFrame:CGRectZero])) {
         self.userInteractionEnabled = NO;
@@ -470,23 +454,24 @@ static void bindChatPlayer(UIViewController *chat, UIImageView *view) {
     return nil;
 }
 // Keep the poster underneath until the first video frame is available.
-// The title uses the exact same clock as the chat, with no second looper.
-- (void)displayHeaderVideo:(AVPlayer *)player {
+// Match the root layer's bounds, crop and clock in every visible slice.
+// Never make a second queue or sample a moving screen through a portal.
+- (void)displayVideo:(AVPlayer *)player {
     if (!player) {
-        _headerLayer.player = nil;
-        [_headerLayer removeFromSuperlayer];
-        _headerLayer = nil;
+        _videoLayer.player = nil;
+        [_videoLayer removeFromSuperlayer];
+        _videoLayer = nil;
         return;
     }
-    if (!_headerLayer) {
-        _headerLayer = [AVPlayerLayer playerLayerWithPlayer:player];
-        _headerLayer.videoGravity = AVLayerVideoGravityResizeAspectFill;
-        [_picture.layer insertSublayer:_headerLayer atIndex:0];
+    if (!_videoLayer) {
+        _videoLayer = [AVPlayerLayer playerLayerWithPlayer:player];
+        _videoLayer.videoGravity = AVLayerVideoGravityResizeAspectFill;
+        [_picture.layer insertSublayer:_videoLayer atIndex:0];
     }
-    if (_headerLayer.player != player) _headerLayer.player = player;
-    if (!CGRectEqualToRect(_headerLayer.frame,_picture.bounds)) {
+    if (_videoLayer.player != player) _videoLayer.player = player;
+    if (!CGRectEqualToRect(_videoLayer.frame,_picture.bounds)) {
         [CATransaction begin]; [CATransaction setDisableActions:YES];
-        _headerLayer.frame = _picture.bounds;
+        _videoLayer.frame = _picture.bounds;
         [CATransaction commit];
     }
 }
@@ -506,19 +491,21 @@ static void bindChatPlayer(UIViewController *chat, UIImageView *view) {
         [(PVLoopWallView *)live resume];
         UIView *reference = screen ?: self.window;
         CGRect r = [self convertRect:reference.bounds fromView:reference];
-        CGFloat y = MIN(0,r.origin.y);
-        full.origin.y = y;
-        full.size.height = MAX(CGRectGetMaxY(r),CGRectGetMaxY(self.bounds))-y;
+        if (live && !CGRectIsEmpty(r) && !CGRectIsInfinite(r)) {
+            // Use both axes. Resizing the movie to the dimensions of a
+            // narrower child would put the fan in two different positions.
+            full = r;
+        } else {
+            CGFloat y = MIN(0,r.origin.y);
+            full.origin.y = y;
+            full.size.height = MAX(CGRectGetMaxY(r),CGRectGetMaxY(self.bounds))-y;
+        }
     }
-    if (!CGRectEqualToRect(_picture.frame,full)) _picture.frame = full;
-    if (_header) {
-        _picture.hidden = NO;
-        [self displayHeaderVideo:(!self.hidden && self.window) ? [(PVLoopWallView *)live wallPlayer] : nil];
-        return;
+    if (!CGRectEqualToRect(_picture.frame,full)) {
+        [UIView performWithoutAnimation:^{ self->_picture.frame = full; }];
     }
-    [self mirror:live];
-    BOOL mirrored = _mirror && !_mirror.hidden;
-    if (_picture.hidden != mirrored) _picture.hidden = mirrored;
+    AVPlayer *player = (!self.hidden && self.window) ? [(PVLoopWallView *)live wallPlayer] : nil;
+    if (player || _videoLayer) [self displayVideo:player];
 }
 - (void)layoutSubviews { [super layoutSubviews]; [self align]; [self shade]; }
 - (void)didMoveToWindow { [super didMoveToWindow]; [self align]; }
@@ -1126,9 +1113,24 @@ static BOOL barContent(UIView *v, CGFloat width) {
     if ([v isKindOfClass:UIImageView.class]) return v.bounds.size.width < width*.5;
     return v.subviews.count > 0;
 }
+static BOOL PVXMovingWall(UIView *view) {
+    UIWindow *window = view.window;
+    if (!window) return NO;
+    for (UIView *v = view; v && v != window; v = v.superview) {
+        for (UIView *part in v.subviews)
+            if ([part isKindOfClass:PVLoopWallView.class] && !part.hidden) return YES;
+        if ([v isKindOfClass:UIScrollView.class]) break;
+    }
+    UIImageView *wall = sharedWall(mainTabs);
+    if (wall.window == window && [wall isKindOfClass:PVLoopWallView.class] && !wall.hidden) return YES;
+    for (PVLoopWallView *source in chatPlayers.objectEnumerator)
+        if (source.window == window && !source.hidden) return YES;
+    return NO;
+}
 static void liftBarPane(PVPane *panel, UIView *host) {
     objc_setAssociatedObject(panel,&barKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [panel useGlass];
+    BOOL video = PVXMovingWall(host);
+    [panel useMotionGlass:video];
     for (UIView *child in host.subviews) {
         if ([child isKindOfClass:PVPane.class] || child.hidden || !barContent(child,host.bounds.size.width)) continue;
         NSArray *all = host.subviews;
@@ -1463,7 +1465,7 @@ static void headerCover(UIView *view, int kind) {
     if (kind == 1 && !appImage) appImage = wallImage(PVXAppWallURL());
     UIImage *picture = own ? chatImage : appImage;
     if (!kind || !picture) {
-        if (cover && !cover.hidden) { cover.hidden = YES; [cover displayHeaderVideo:nil]; }
+        if (cover && !cover.hidden) { cover.hidden = YES; [cover displayVideo:nil]; }
         return;
     }
     if (!cover) {
@@ -1494,6 +1496,7 @@ static BOOL zaloBlue(UIColor *color, UITraitCollection *traits) {
 }
 // Zalo adds its own background after asking for the colour: stay above it.
 void PVXHeaderLayout(UIView *view) {
+    PVGlassReorderHeader(view);
     PVWallSlice *cover = coverIn(view);
     if (cover && !cover.hidden) {
         [cover align];
@@ -1600,7 +1603,7 @@ static void resumeWalls(void) {
     for (UIView *wall in chatCovers)
         if ([wall isKindOfClass:PVLoopWallView.class]) [(PVLoopWallView *)wall resume];
     for (PVWallSlice *cover in covers.allObjects)
-        if (cover.header && cover.window && !cover.hidden) [cover align];
+        if (cover.window && !cover.hidden) [cover align];
 }
 
 // The mod's own settings screens: the same wallpaper, with see-through cells.
@@ -1662,9 +1665,9 @@ static PVPane *backing(UIView *host, CGRect frame, CGFloat radius, BOOL real) {
     PVPane *pane = objc_getAssociatedObject(host,&backingKey);
     if (!pane) {
         pane = [PVPane new];
-        if (real) [pane useGlass];
         objc_setAssociatedObject(host,&backingKey,pane,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    if (real) [pane useGlass];
     if (pane.superview != host || host.subviews.firstObject != pane) [host insertSubview:pane atIndex:0];
     if (!CGRectEqualToRect(pane.frame,frame)) pane.frame = frame;
     if (pane.layer.cornerRadius != radius) pane.layer.cornerRadius = radius;
@@ -1986,7 +1989,7 @@ static void applyApp(UIViewController *vc) {
 void PVXSurfaceReturned(UIViewController *vc) {
     if (vc.viewIfLoaded.window && vc.navigationController.topViewController == vc) {
         for (PVWallSlice *cover in covers.allObjects) {
-            if (!cover.header || cover.window != vc.viewIfLoaded.window || cover.hidden) continue;
+            if (cover.window != vc.viewIfLoaded.window || cover.hidden) continue;
             [cover align];
         }
     }

@@ -1,7 +1,7 @@
 name: Chat composer
 on:
   push:
-    branches: [fix/composer-334]
+    branches: [fix/composer-334, fix/wall-video-335]
 permissions:
   contents: read
 jobs:
@@ -50,7 +50,13 @@ jobs:
           retention-days: 1
           if-no-files-found: error
   simulator:
-    runs-on: macos-15
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        size: [576x1024, 464x848]
+    env:
+      WALL_SIZE: ${{ matrix.size }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4

@@ -4,6 +4,7 @@ app=build/Composer.app
 id=com.iosvn.testing.composer
 mkdir -p "$app"
 device="$(xcrun simctl list -j devices available | python3 -c 'import json,sys; print(next(d["udid"] for k,v in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if "iOS" in k for d in v if "iPhone" in d["name"]))')"
+echo "Testing $device on $(xcrun --sdk iphonesimulator --show-sdk-version)"
 xcrun simctl boot "$device"
 trap 'xcrun simctl shutdown "$device" || true' EXIT
 python3 - <<'PY'
@@ -15,7 +16,7 @@ xcrun --sdk iphonesimulator clang -isysroot "$(xcrun --sdk iphonesimulator --sho
 python3 -m venv build/env
 build/env/bin/pip -q install imageio-ffmpeg==0.6.0
 ff="$(build/env/bin/python -c 'import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())')"
-"$ff" -loglevel error -f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440 -t 4 -c:v libx264 -c:a aac -y "$app/test.mp4"
+"$ff" -loglevel error -f lavfi -i testsrc2=size=${WALL_SIZE:-576x1024}:rate=30 -f lavfi -i sine=frequency=440 -t 4 -c:v libx264 -c:a aac -y "$app/test.mp4"
 "$ff" -loglevel error -i "$app/test.mp4" -vn -c:a pcm_s16le -y build/test.wav
 "$ff" -loglevel error -i "$app/test.mp4" -an -c:v copy -y build/silent.mp4
 codesign --force --sign - --timestamp=none "$app"

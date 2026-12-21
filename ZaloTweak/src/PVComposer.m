@@ -81,19 +81,21 @@ static UIView *fieldFor(UIViewController *chat) {
     [self restore];
 }
 - (void)dealloc { [self stop]; }
+- (void)clearNeutral:(UIView *)view {
+    UIColor *color = view.backgroundColor;
+    CGFloat red,green,blue,alpha;
+    if (color && [[color resolvedColorWithTraitCollection:view.traitCollection] getRed:&red green:&green blue:&blue alpha:&alpha] &&
+        alpha > .4 && MAX(red,MAX(green,blue)) - MIN(red,MIN(green,blue)) < .08) {
+        [_colors setObject:color forKey:view];
+        if (view.opaque) [_opaque addObject:view];
+        view.backgroundColor = UIColor.clearColor;
+        view.opaque = NO;
+    }
+}
 - (void)clearEditor:(UIView *)view depth:(int)depth {
     NSString *name = NSStringFromClass(view.class);
-    if (view == _field || [name hasSuffix:@"MyTextView"] || [name hasSuffix:@"HPTextViewInternal"]) {
-        UIColor *color = view.backgroundColor;
-        CGFloat red,green,blue,alpha;
-        if (color && [[color resolvedColorWithTraitCollection:view.traitCollection] getRed:&red green:&green blue:&blue alpha:&alpha] &&
-            alpha > .4 && MAX(red,MAX(green,blue)) - MIN(red,MIN(green,blue)) < .08) {
-            [_colors setObject:color forKey:view];
-            if (view.opaque) [_opaque addObject:view];
-            view.backgroundColor = UIColor.clearColor;
-            view.opaque = NO;
-        }
-    }
+    if (view == _field || [name hasSuffix:@"MyTextView"] || [name hasSuffix:@"HPTextViewInternal"])
+        [self clearNeutral:view];
     if (depth <= 0 || [view isKindOfClass:UITextView.class] || [view isKindOfClass:UIControl.class]) return;
     for (UIView *child in view.subviews) [self clearEditor:child depth:depth-1];
 }
@@ -110,7 +112,7 @@ static UIView *fieldFor(UIViewController *chat) {
         Class glass = NSClassFromString(@"UIGlassEffect");
         UIVisualEffect *effect = nil;
         if ([glass respondsToSelector:@selector(effectWithStyle:)])
-            effect = ((id(*)(id,SEL,NSInteger))objc_msgSend)(glass,@selector(effectWithStyle:),0);
+            effect = ((id(*)(id,SEL,NSInteger))objc_msgSend)(glass,@selector(effectWithStyle:),1);
         if (![effect isKindOfClass:UIVisualEffect.class])
             effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial];
         _pane = [[UIVisualEffectView alloc] initWithEffect:effect];
@@ -138,6 +140,18 @@ static UIView *fieldFor(UIViewController *chat) {
     if (_pane.layer.cornerRadius != radius) _pane.layer.cornerRadius = radius;
     if (_pane.hidden) _pane.hidden = NO;
     [self clearEditor:field depth:4];
+    // Two solid fills were still hiding the whole backdrop after the lens
+    // was attached. Touch only those two wrappers, never keyboard contents.
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    if ([d boolForKey:@"pvx.appwall"] || [d boolForKey:@"pvx.wall"]) {
+        UIView *v = host;
+        for (int i=0; v && i<6; ++i,v=v.superview) {
+            NSString *name = NSStringFromClass(v.class);
+            if ([name hasSuffix:@"KBToolbarView"] || [name hasSuffix:@"KBChatInputComponentView"])
+                [self clearNeutral:v];
+            if (component(v)) break;
+        }
+    }
 }
 - (BOOL)overlaps:(UIView *)button {
     UIView *field = _field ?: fieldFor(self.chat);
