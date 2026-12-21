@@ -14,14 +14,14 @@ import sys, plistlib
 with open(sys.argv[1]+'/Info.plist','wb') as f:
     plistlib.dump(dict(CFBundleIdentifier='com.iosvn.pvstyle.preview',CFBundleName='PV Style',
         CFBundleDisplayName='PV Style',CFBundleExecutable='PVStyle',CFBundlePackageType='APPL',
-        CFBundleVersion='2',CFBundleShortVersionString='3.14',MinimumOSVersion='15.1',
+        CFBundleVersion='2',CFBundleShortVersionString='3.14.1',MinimumOSVersion='15.1',
         LSRequiresIPhoneOS=True,UIDeviceFamily=[1],UILaunchScreen={},
         UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait']),f)
 PY
 xcrun --sdk "$sdk" clang -isysroot "$(xcrun --sdk "$sdk" --show-sdk-path)" -target "$triple" \
   -fobjc-arc -DPV_STYLE_DEMO=1 -IZaloTweak/src AlbumTests/StyleDemo.m -framework CoreGraphics \
   -framework QuartzCore -framework CallKit -framework ImageIO -framework UniformTypeIdentifiers \
-  -framework UIKit -framework Foundation -framework AVFoundation -framework PhotosUI -framework Photos \
+  -framework UIKit -framework Foundation -framework AVFoundation -framework PhotosUI -framework Photos -framework CoreMedia \
   -o "$app/PVStyle"
 plutil -lint "$app/Info.plist"
 codesign --force --sign - --timestamp=none "$app"

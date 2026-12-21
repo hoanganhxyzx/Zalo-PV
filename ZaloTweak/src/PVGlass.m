@@ -17,7 +17,7 @@ BOOL PVGlassHeaderOn(void) { return [NSUserDefaults.standardUserDefaults boolFor
 static const NSInteger kPillTag = 0x5A4750;   // "ZGP"
 static char kBubbleBackKey, kBubbleSavedKey, kPillsKey, kCtrlPillKey, kOrigZKey, kPillCtrlsKey;
 
-static void PVRestoreControls(PVGlassLook *p) {
+static void PVRestoreControls(UIView *p) {
     NSHashTable *ctrls = objc_getAssociatedObject(p, &kPillCtrlsKey);
     for (UIControl *c in ctrls.allObjects) {
         NSNumber *origZ = objc_getAssociatedObject(c, &kOrigZKey);
