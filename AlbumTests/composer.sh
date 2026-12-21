@@ -3,9 +3,13 @@ set -euo pipefail
 app=build/Composer.app
 id=com.iosvn.testing.composer
 mkdir -p "$app"
-device="$(xcrun simctl list -j devices available | python3 -c 'import json,sys; print(next(d["udid"] for k,v in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if "iOS" in k for d in v if "iPhone" in d["name"]))')"
+device="$(xcrun simctl list -j devices available | python3 -c 'import json,sys; print(next(d["udid"] for k,v in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if "iOS" in k and int(k.split("iOS-")[-1].split("-")[0])>=26 for d in v if "iPhone" in d["name"]))')"
 echo "Testing $device on $(xcrun --sdk iphonesimulator --show-sdk-version)"
 xcrun simctl boot "$device"
+# Build the fixture in parallel with installation of the media generator.
+python3 -m venv build/env
+build/env/bin/pip -q install --disable-pip-version-check imageio-ffmpeg==0.6.0 &
+install=$!
 trap 'xcrun simctl shutdown "$device" || true' EXIT
 python3 - <<'PY'
 import plistlib
@@ -13,8 +17,7 @@ with open('build/Composer.app/Info.plist','wb') as f:
     plistlib.dump(dict(CFBundleIdentifier='com.iosvn.testing.composer',CFBundleName='Composer',CFBundleExecutable='Composer',CFBundlePackageType='APPL',CFBundleVersion='1',CFBundleShortVersionString='1.0',MinimumOSVersion='15.1',UILaunchScreen={}),f)
 PY
 xcrun --sdk iphonesimulator clang -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios15.1-simulator" -fobjc-arc -Wno-deprecated-declarations -Wno-incomplete-implementation -IZaloTweak/src AlbumTests/ComposerCheck.m ZaloTweak/src/PVComposer.m ZaloTweak/src/PVGlass.m -framework CallKit -framework ImageIO -framework PhotosUI -framework CoreGraphics -framework QuartzCore -framework UniformTypeIdentifiers -framework AVKit -framework UIKit -framework Foundation -framework AVFoundation -framework Photos -framework CoreMedia -o "$app/Composer"
-python3 -m venv build/env
-build/env/bin/pip -q install imageio-ffmpeg==0.6.0
+wait "$install"
 ff="$(build/env/bin/python -c 'import imageio_ffmpeg;print(imageio_ffmpeg.get_ffmpeg_exe())')"
 "$ff" -loglevel error -f lavfi -i testsrc2=size=${WALL_SIZE:-576x1024}:rate=30 -f lavfi -i sine=frequency=440 -t 4 -c:v libx264 -c:a aac -y "$app/test.mp4"
 "$ff" -loglevel error -i "$app/test.mp4" -vn -c:a pcm_s16le -y build/test.wav
