@@ -34,9 +34,28 @@ BOOL PVXInboxActive(UIViewController *vc) {
 
 // Glass is a sibling BEHIND the content. Never put a tint, mask or blur over
 // the table, its images, the user's avatar, or the interactive toolbar.
+// Reuse one low-resolution sample per wallpaper for all panes. A clear
+// effect can otherwise turn solid on a flat field or a masked scroll layer.
+static UIImage *glassSample(UIImage *image) {
+    if (!image || UIAccessibilityIsReduceTransparencyEnabled()) return nil;
+    CGFloat longest = MAX(image.size.width,image.size.height);
+    if (longest < 1) return nil;
+    CGSize size = CGSizeMake(MAX(1,round(36*image.size.width/longest)),MAX(1,round(36*image.size.height/longest)));
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 1; format.opaque = YES;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context){
+        CGContextSetInterpolationQuality(context.CGContext,kCGInterpolationHigh);
+        [image drawInRect:(CGRect){CGPointZero,size}];
+    }];
+}
 @interface PVPane : UIVisualEffectView
+- (void)sample:(UIImage *)image inWall:(UIImageView *)wall;
 @end
-@implementation PVPane
+@implementation PVPane {
+    CALayer *_refraction;
+    CAGradientLayer *_glint;
+}
 - (instancetype)init {
     UIVisualEffect *effect = nil;
     Class glass = NSClassFromString(@"UIGlassEffect");
@@ -55,13 +74,52 @@ BOOL PVXInboxActive(UIViewController *vc) {
             return traits.userInterfaceStyle == UIUserInterfaceStyleDark ?
                 [UIColor colorWithWhite:.075 alpha:.47] : [UIColor colorWithWhite:1 alpha:.61];
         }];
+        _refraction = [CALayer layer];
+        _refraction.magnificationFilter = kCAFilterLinear;
+        _glint = [CAGradientLayer layer];
+        _glint.startPoint = CGPointMake(.1,0);
+        _glint.endPoint = CGPointMake(.2,1);
+        _glint.locations = @[@0,@.24,@.86,@1];
+        [self.contentView.layer addSublayer:_refraction];
+        [self.contentView.layer addSublayer:_glint];
         [self rim];
     }
     return self;
 }
 - (void)rim {
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    self.layer.borderColor = [UIColor colorWithWhite:dark?1:0 alpha:dark ? .24 : .12].CGColor;
+    self.layer.borderColor = [UIColor colorWithWhite:1 alpha:dark ? .27 : .78].CGColor;
+    _refraction.opacity = dark ? .38 : .28;
+    _glint.colors = @[(id)[UIColor colorWithWhite:1 alpha:dark ? .14 : .32].CGColor,
+                      (id)[UIColor colorWithWhite:1 alpha:dark ? .045 : .09].CGColor,
+                      (id)[UIColor colorWithWhite:1 alpha:.015].CGColor,
+                      (id)[UIColor colorWithWhite:1 alpha:dark ? .07 : .23].CGColor];
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    _refraction.frame = _glint.frame = self.contentView.bounds;
+    [CATransaction commit];
+}
+- (void)sample:(UIImage *)image inWall:(UIImageView *)wall {
+    if (!image || !wall || CGRectIsEmpty(wall.bounds) || CGRectIsEmpty(self.bounds) || UIAccessibilityIsReduceTransparencyEnabled()) {
+        if (_refraction.contents) _refraction.contents = nil;
+        return;
+    }
+    CGSize size = wall.image.size;
+    if (size.width < 1 || size.height < 1) return;
+    CGFloat zoom = MAX(wall.bounds.size.width/size.width,wall.bounds.size.height/size.height);
+    CGRect r = [self convertRect:self.bounds toView:wall];
+    if (CGRectIsNull(r) || !CGRectIntersectsRect(wall.bounds,r)) return;
+    // Match aspect-fill geometry, with a slight magnification at the rim.
+    CGFloat x = .5+(CGRectGetMidX(r)-CGRectGetMidX(wall.bounds))/(size.width*zoom);
+    CGFloat y = .5+(CGRectGetMidY(r)-CGRectGetMidY(wall.bounds))/(size.height*zoom);
+    CGFloat w = .96*r.size.width/(size.width*zoom), h = .93*r.size.height/(size.height*zoom);
+    CGRect crop = CGRectMake(MAX(0,MIN(1-w,x-w*.5)),MAX(0,MIN(1-h,y-h*.5)),w,h);
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    if (_refraction.contents != (__bridge id)image.CGImage) _refraction.contents = (__bridge id)image.CGImage;
+    if (!CGRectEqualToRect(_refraction.contentsRect,crop)) _refraction.contentsRect = crop;
+    [CATransaction commit];
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)prev { [super traitCollectionDidChange:prev]; [self rim]; }
 @end
@@ -101,6 +159,7 @@ static UIImageView *backdrop(UIImage *image, BOOL soften) {
 - (void)fitTabBar;
 - (void)detachList;
 @property(nonatomic,strong) UIImageView *wall;
+@property(nonatomic,strong) UIImage *sample;
 @property(nonatomic,strong) UIView *previous;
 @property(nonatomic,strong) PVPane *search,*tools;
 @property(nonatomic,strong) NSMapTable<UIView *,UIColor *> *colors;
@@ -276,6 +335,7 @@ void PVXWallList(UIScrollView *sv) {
         }
         if (panel.hidden != selected) panel.hidden = selected;
         place(panel,content,CGRectInset(content.bounds,7,2.5),MIN(21,(h-5)/2));
+        [panel sample:state.sample inWall:state.wall];
     }
     state.updating = NO;
 }
@@ -330,6 +390,8 @@ static void applySearch(UIViewController *vc, PVSurfaceState *state) {
     place(state.search,host,CGRectMake(6,y,width-12-tail,height),height/2);
     if (tail) place(state.tools,host,CGRectMake(width-tail,y,tail-6,height),height/2);
     else [state.tools removeFromSuperview];
+    [state.search sample:state.sample inWall:state.wall];
+    if (tail) [state.tools sample:state.sample inWall:state.wall];
 }
 
 void PVXApplyAppWallpaper(UIViewController *vc) {
@@ -362,6 +424,7 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
     if (s.updating) return;
     s.updating = YES;
     if (appImage && !s.wall) {
+        if (inbox) s.sample = glassSample(appImage);
         s.wall = backdrop(appImage,[prefs() boolForKey:@"pvx.appwalldim"]);
         if (isList(root)) {
             s.previous = [(id)root backgroundView];
