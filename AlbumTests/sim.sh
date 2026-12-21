@@ -25,7 +25,14 @@ xcrun simctl install "$device" "$app"
 dir="$(xcrun simctl get_app_container "$device" "$id" data)"
 style_status="$dir/Documents/style-status"
 xcrun simctl launch --stderr="$PWD/build/style-err" "$device" "$id" -styleTest
-for _ in {1..100}; do
+for _ in {1..170}; do
+  for mode in dark light; do
+    marker="$dir/Documents/capture-$mode"
+    if [[ -f "$marker" && ! -f "$marker-done" ]]; then
+      xcrun simctl io "$device" screenshot "build/screen-$mode.png" || true
+      touch "$marker-done"
+    fi
+  done
   if [[ -s "$style_status" ]]; then break; fi
   sleep .5
 done

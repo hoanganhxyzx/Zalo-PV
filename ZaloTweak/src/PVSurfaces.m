@@ -41,21 +41,27 @@ BOOL PVXInboxActive(UIViewController *vc) {
     UIVisualEffect *effect = nil;
     Class glass = NSClassFromString(@"UIGlassEffect");
     if (!UIAccessibilityIsReduceTransparencyEnabled() && [glass respondsToSelector:@selector(effectWithStyle:)])
-        effect = ((id (*)(id, SEL, NSInteger))objc_msgSend)(glass,@selector(effectWithStyle:),0);
+        effect = ((id (*)(id, SEL, NSInteger))objc_msgSend)(glass,@selector(effectWithStyle:),1);
     if (!effect) effect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterial];
     if ((self = [super initWithEffect:effect])) {
         self.userInteractionEnabled = NO;
         self.accessibilityElementsHidden = YES;
         self.clipsToBounds = YES;
         self.layer.cornerCurve = kCACornerCurveContinuous;
-        self.layer.borderWidth = .65;
+        self.layer.borderWidth = .8;
+        // Clear native glass refracts the wallpaper. Keep text legible even on
+        // saturated photos, with the wash confined to this background panel.
+        self.contentView.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits){
+            return traits.userInterfaceStyle == UIUserInterfaceStyleDark ?
+                [UIColor colorWithWhite:.075 alpha:.47] : [UIColor colorWithWhite:1 alpha:.61];
+        }];
         [self rim];
     }
     return self;
 }
 - (void)rim {
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    self.layer.borderColor = [UIColor colorWithWhite:dark?1:0 alpha:dark ? .16 : .09].CGColor;
+    self.layer.borderColor = [UIColor colorWithWhite:dark?1:0 alpha:dark ? .24 : .12].CGColor;
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)prev { [super traitCollectionDidChange:prev]; [self rim]; }
 @end
@@ -89,6 +95,11 @@ static UIImageView *backdrop(UIImage *image, BOOL soften) {
 @interface PVSurfaceState : NSObject
 @property(nonatomic,weak) UIView *root;
 @property(nonatomic,weak) UIScrollView *list;
+@property(nonatomic,weak) UITabBar *bar;
+@property(nonatomic,strong) CALayer *clip;
+@property(nonatomic) CGFloat addedBottom, appliedBottom;
+- (void)fitTabBar;
+- (void)detachList;
 @property(nonatomic,strong) UIImageView *wall;
 @property(nonatomic,strong) UIView *previous;
 @property(nonatomic,strong) PVPane *search,*tools;
@@ -118,9 +129,60 @@ static BOOL neutral(UIColor *color) {
     [_colors setObject:color forKey:view];
     view.backgroundColor = UIColor.clearColor;
 }
+// Respect UIKit's own adjusted inset. Only supply the missing space and
+// never replace the host's mask or resize its Auto Layout constraints.
+- (void)fitTabBar {
+    UIScrollView *list = self.list;
+    UITabBar *bar = self.bar;
+    if (!list || !self.inbox) return;
+    CGFloat overlap = 0;
+    if (bar && bar.window && list.window == bar.window && !bar.hidden && bar.alpha > .05) {
+        CGRect barRect = [bar convertRect:bar.bounds toView:list];
+        if (CGRectIntersectsRect(barRect,list.bounds)) {
+            CGFloat height = CGRectGetMaxY(list.bounds)-CGRectGetMinY(barRect);
+            if (height > 0 && height < MIN(180,list.bounds.size.height*.45)) overlap = ceil(height)+3;
+        }
+    }
+    UIEdgeInsets inset = list.contentInset;
+    if (fabs(inset.bottom-_appliedBottom) > .5) _addedBottom = 0;
+    CGFloat missing = MAX(0,overlap - (list.adjustedContentInset.bottom-_addedBottom));
+    if (fabs(missing-_addedBottom) > .5) {
+        inset.bottom += missing-_addedBottom;
+        _addedBottom = missing;
+        _appliedBottom = inset.bottom;
+        list.contentInset = inset;
+    }
+    if (list.layer.mask && list.layer.mask != _clip) return;
+    if (!overlap) {
+        if (_clip && list.layer.mask == _clip) list.layer.mask = nil;
+        return;
+    }
+    if (!_clip) {
+        _clip = [CALayer layer];
+        _clip.backgroundColor = UIColor.blackColor.CGColor;
+    }
+    CGRect frame = list.bounds;
+    frame.size.height -= overlap;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!CGRectEqualToRect(_clip.frame,frame)) _clip.frame = frame;
+    if (list.layer.mask != _clip) list.layer.mask = _clip;
+    [CATransaction commit];
+}
+- (void)detachList {
+    if (_clip && _list.layer.mask == _clip) _list.layer.mask = nil;
+    _clip = nil;
+    UIEdgeInsets inset = _list.contentInset;
+    if (_addedBottom > 0 && fabs(inset.bottom-_appliedBottom)<.5) {
+        inset.bottom -= _addedBottom;
+        _list.contentInset = inset;
+    }
+    _addedBottom = 0;
+    if (_list && objc_getAssociatedObject(_list,&listKey) == self) objc_setAssociatedObject(_list,&listKey,nil,OBJC_ASSOCIATION_ASSIGN);
+}
 - (void)reset {
     _updating = YES;
-    if (_list && objc_getAssociatedObject(_list,&listKey) == self) objc_setAssociatedObject(_list,&listKey,nil,OBJC_ASSOCIATION_ASSIGN);
+    [self detachList];
     if (_wall && isList(_root) && [(id)_root backgroundView] == _wall) [(id)_root setBackgroundView:_previous];
     [_wall removeFromSuperview]; [_search removeFromSuperview]; [_tools removeFromSuperview];
     for (PVPane *p in _rows.allObjects) {
@@ -180,6 +242,7 @@ void PVXWallList(UIScrollView *sv) {
     PVSurfaceState *state = objc_getAssociatedObject(sv,&listKey);
     if (!state || state.updating || state.list != sv || ![sv isDescendantOfView:state.root]) return;
     state.updating = YES;
+    [state fitTabBar];
     [state clearPanel:sv];
     // Inspect the existing row views, never force another layout from visibleCells.
     for (UIView *cell in sv.subviews) {
@@ -310,8 +373,9 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
         if (!CGRectEqualToRect(s.wall.frame,root.bounds)) s.wall.frame = root.bounds;
     }
     UIScrollView *list = mainList(root,root.bounds.size,0);
+    s.bar = vc.tabBarController.tabBar;
     if (list && list != s.list) {
-        if (s.list) objc_setAssociatedObject(s.list,&listKey,nil,OBJC_ASSOCIATION_ASSIGN);
+        if (s.list) [s detachList];
         s.list = list;
         objc_setAssociatedObject(list,&listKey,s,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }

@@ -85,6 +85,13 @@ static void inboxSnapshot(UIWindow *w, NSString *name) {
     }];
     [data writeToURL:[docs URLByAppendingPathComponent:name] atomically:YES];
 }
+static void awaitScreenshot(NSString *mode, int left, dispatch_block_t next) {
+    NSURL *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    NSString *marker = [NSString stringWithFormat:@"capture-%@",mode];
+    if (left == 240) [mode writeToURL:[docs URLByAppendingPathComponent:marker] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    if (!left || [NSFileManager.defaultManager fileExistsAtPath:[docs URLByAppendingPathComponent:[marker stringByAppendingString:@"-done"]].path]) { next(); return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/20),dispatch_get_main_queue(),^{ awaitScreenshot(mode,left-1,next); });
+}
 static void exerciseInbox(UIWindow *window) {
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
     [prefs setBool:YES forKey:PVInboxGlassKey];
@@ -114,6 +121,7 @@ static void exerciseInbox(UIWindow *window) {
             }];
         };
         NSData *before = UIImagePNGRepresentation(samples());
+        UIEdgeInsets baseline = inbox.table.contentInset;
         for (int i=0;i<6;i++) { PVXApplyAppWallpaper(inbox); PVXWallList(inbox.table); }
         if (!cell || !original || panelsIn(cell.contentView)!=1 || panelsIn(inbox.bar)!=2 || PVXInboxActive(other)) {
             styleResult([NSString stringWithFormat:@"FAIL inbox row=%d bar=%d",panelsIn(cell.contentView),panelsIn(inbox.bar)]); return;
@@ -124,12 +132,20 @@ static void exerciseInbox(UIWindow *window) {
             styleResult(@"FAIL avatar / hit area / wallpaper order"); return;
         }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
+            CGRect bar = [tabs.tabBar convertRect:tabs.tabBar.bounds toView:inbox.table];
+            if (CGRectIntersectsRect(bar,inbox.table.bounds) &&
+                (!inbox.table.layer.mask || CGRectGetMaxY(inbox.table.layer.mask.frame)>CGRectGetMinY(bar)+1 ||
+                 inbox.table.adjustedContentInset.bottom+1 < CGRectGetMaxY(inbox.table.bounds)-CGRectGetMinY(bar))) {
+                styleResult(@"FAIL bottom tab overlap"); return;
+            }
             inboxSnapshot(window,@"inbox-dark.png");
+            awaitScreenshot(@"dark",240,^{
             tabs.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
             [prefs setBool:NO forKey:@"pvx.appwalldim"];
             PVXRefreshSurfaces();
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
                 inboxSnapshot(window,@"inbox-light.png");
+                awaitScreenshot(@"light",240,^{
                 [inbox.table setContentOffset:CGPointMake(0,700) animated:NO];
                 [inbox.table layoutIfNeeded]; PVXWallList(inbox.table);
                 for (UITableViewCell *row in inbox.table.visibleCells) {
@@ -137,11 +153,16 @@ static void exerciseInbox(UIWindow *window) {
                 }
                 [prefs setBool:NO forKey:@"pvx.appwall"]; [prefs setBool:NO forKey:PVInboxGlassKey];
                 PVXRefreshSurfaces();
+                if (inbox.table.layer.mask || !UIEdgeInsetsEqualToEdgeInsets(inbox.table.contentInset,baseline)) {
+                    styleResult(@"FAIL restoring safe area"); return;
+                }
                 if (panelsIn(inbox.bar) || panelsIn(inbox.table.visibleCells.firstObject.contentView) ||
                     [inbox.view.subviews.firstObject isKindOfClass:UIImageView.class]) {
                     styleResult(@"FAIL restoring inbox"); return;
                 }
                 exerciseStyle(window);
+                });
+            });
             });
         });
     });
