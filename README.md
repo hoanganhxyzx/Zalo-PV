@@ -61,3 +61,5 @@ Nguồn gốc: lớp tương thích lấy từ [zxPluginsInject](https://github.
 ## Liquid Glass
 
 Bản đóng gói đặt `UIDesignRequiresCompatibility = false` để Zalo dùng giao diện Liquid Glass của iOS 26; nút và thông báo của Zalỏ dùng `UIGlassEffect`.
+
+Trong Cài đặt Zalỏ → Riêng tư & giao diện → Liquid Glass có thêm hai công tắc: bong bóng tin nhắn kính và viên kính sau các nút trên thanh tiêu đề. Ý tưởng từ ZaloLiquidGlass của LSNguyen; mã trong Zalỏ được viết riêng (`PVGlass.m`).

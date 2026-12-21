@@ -26,6 +26,7 @@
 #import "PVBizPlus.h"
 #import "PVFont.h"
 #import "PVExtras.h"
+#import "PVGlass.h"
 #import "PVMedia.h"
 #import "PVLog.h"
 #import <AVFoundation/AVFoundation.h>
@@ -685,10 +686,20 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 - (void)layoutSubviews {
     %orig;
     [PVAntiRecall.shared decorateCell:(UIView *)self];
+    PVGlassBubbleCell((UIView *)self);
 }
 - (void)prepareForReuse {
     [PVAntiRecall.shared restoreCell:(UIView *)self];
     %orig;
+}
+%end
+
+%hook MenuButton
+- (void)setBackgroundImage:(UIImage *)image forState:(UIControlState)state {
+    %orig(PVGlassBubbleImage((UIButton *)self, image, state), state);
+}
+- (void)az_setBackgroundImage:(UIImage *)image forState:(UIControlState)state {
+    %orig(PVGlassBubbleImage((UIButton *)self, image, state), state);
 }
 %end
 
@@ -719,6 +730,7 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
 %hook UIViewController
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
+    PVGlassHeader(self);
     if (!PVIsChatScreen(self)) return;
     [PVChat setCurrent:self];
     [PVBookUI attachFloatButtonTo:self];
@@ -731,6 +743,7 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
 - (void)viewDidLayoutSubviews {
     %orig;
     if (PVIsChatScreen(self) && PVChat.current == self) [PVBookUI attachFloatButtonTo:self];
+    PVGlassHeader(self);
 }
 %end
 

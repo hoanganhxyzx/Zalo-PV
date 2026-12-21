@@ -62,6 +62,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
         }
         else if ([body hasPrefix:@"app: active"]) event = @"app: active";
         else if ([body isEqualToString:@"ui: glass=system"] || [body isEqualToString:@"ui: glass=solid"]) event = body;
+        else if ([body hasPrefix:@"ui: glass bubbles="]) event = body;
         else if ([@[@"share: presented", @"share: left app", @"share: finished", @"share: back", @"share: closed by Zalỏ",
                      @"share: already gone", @"share: gave up", @"share: busy", @"share: cleared leftover", @"share: hid extra window",
                      @"catalog: photo sent", @"catalog: photo failed", @"broadcast: done", @"font: custom", @"font: downloaded",

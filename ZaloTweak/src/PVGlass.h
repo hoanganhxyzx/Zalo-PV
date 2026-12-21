@@ -1,0 +1,21 @@
+// Zalo PV — iOSVN (iosvn.com.vn)
+// Copyright (C) 2026 iOSVN
+// SPDX-License-Identifier: GPL-3.0-or-later
+#import <UIKit/UIKit.h>
+
+/// Liquid Glass on Zalo's own drawing: chat bubbles and the round buttons in
+/// screen headers. Idea credit: LSNguyen's ZaloLiquidGlass; written for Zalỏ.
+
+FOUNDATION_EXPORT NSString *const PVGlassBubbleKey;   // pvx.glass.bubble
+FOUNDATION_EXPORT NSString *const PVGlassHeaderKey;   // pvx.glass.header
+
+FOUNDATION_EXPORT BOOL PVGlassBubblesOn(void);
+FOUNDATION_EXPORT BOOL PVGlassHeaderOn(void);
+
+/// MenuButton (the bubble) is given its background image: returns the image to
+/// really set (nil while glass bubbles are on), and keeps the original.
+FOUNDATION_EXPORT UIImage *PVGlassBubbleImage(UIButton *bubble, UIImage *image, UIControlState state);
+/// After a chat cell lays out: puts glass behind its bubble, or takes it away.
+FOUNDATION_EXPORT void PVGlassBubbleCell(UIView *cell);
+/// After a screen lays out: glass pills behind the buttons in its header.
+FOUNDATION_EXPORT void PVGlassHeader(UIViewController *vc);
