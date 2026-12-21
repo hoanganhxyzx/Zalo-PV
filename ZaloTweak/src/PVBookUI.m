@@ -9,6 +9,7 @@
 
 #import "PVComposer.h"
 #import "PVStyle.h"
+#import "PVLogo.h"
 #import "PVExtras.h"
 #import "PVBookUI.h"
 #include <math.h>
@@ -870,33 +871,38 @@ static char kCardKey;
         PVApplyGlass(b, 12, PVBizOrange());
         b.translatesAutoresizingMaskIntoConstraints = NO;
         [b addTarget:PVBookUI.class action:@selector(openFromCard) forControlEvents:UIControlEventTouchUpInside];
-        UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"briefcase.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold]]];
-        icon.tintColor = UIColor.whiteColor;
+        UIView *badge = [UIView new];
+        badge.backgroundColor = UIColor.whiteColor;
+        badge.layer.cornerRadius = 9;
+        badge.layer.cornerCurve = kCACornerCurveContinuous;
+        UIImageView *icon = [[UIImageView alloc] initWithImage:PVLogo()];
+        icon.contentMode = UIViewContentModeScaleAspectFit;
+        icon.translatesAutoresizingMaskIntoConstraints = NO;
+        [badge addSubview:icon];
         UILabel *title = [UILabel new];
         title.text = @"Zalỏ Business · © iOSVN";
         title.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
         title.textColor = UIColor.whiteColor;
-        UILabel *sub = [UILabel new];
-        sub.text = @"Sổ khách · chống thu hồi · ghi âm · tự trả lời";
-        sub.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
-        sub.textColor = [UIColor colorWithWhite:1 alpha:0.9];
-        sub.adjustsFontSizeToFitWidth = YES; sub.minimumScaleFactor = 0.8;
         UIImageView *chev = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
         chev.tintColor = UIColor.whiteColor;
-        for (UIView *v in @[ icon, title, sub, chev ]) { v.translatesAutoresizingMaskIntoConstraints = NO; v.userInteractionEnabled = NO; [b addSubview:v]; }
+        for (UIView *v in @[ badge, title, chev ]) { v.translatesAutoresizingMaskIntoConstraints = NO; v.userInteractionEnabled = NO; [b addSubview:v]; }
         [card addSubview:b];
         [NSLayoutConstraint activateConstraints:@[
             [b.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
             [b.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
             [b.topAnchor constraintEqualToAnchor:card.topAnchor constant:6],
             [b.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-4],
-            [icon.leadingAnchor constraintEqualToAnchor:b.leadingAnchor constant:14],
-            [icon.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
-            [title.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:12],
-            [title.bottomAnchor constraintEqualToAnchor:b.centerYAnchor constant:1],
-            [sub.leadingAnchor constraintEqualToAnchor:title.leadingAnchor],
-            [sub.topAnchor constraintEqualToAnchor:b.centerYAnchor constant:3],
-            [sub.trailingAnchor constraintLessThanOrEqualToAnchor:chev.leadingAnchor constant:-8],
+            [badge.leadingAnchor constraintEqualToAnchor:b.leadingAnchor constant:10],
+            [badge.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
+            [badge.widthAnchor constraintEqualToConstant:30],
+            [badge.heightAnchor constraintEqualToConstant:30],
+            [icon.centerXAnchor constraintEqualToAnchor:badge.centerXAnchor],
+            [icon.centerYAnchor constraintEqualToAnchor:badge.centerYAnchor],
+            [icon.widthAnchor constraintEqualToConstant:24],
+            [icon.heightAnchor constraintEqualToConstant:24],
+            [title.leadingAnchor constraintEqualToAnchor:badge.trailingAnchor constant:12],
+            [title.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
+            [title.trailingAnchor constraintLessThanOrEqualToAnchor:chev.leadingAnchor constant:-8],
             [chev.trailingAnchor constraintEqualToAnchor:b.trailingAnchor constant:-16],
             [chev.centerYAnchor constraintEqualToAnchor:b.centerYAnchor],
         ]];
@@ -916,7 +922,7 @@ static char kCardKey;
             tv.tableHeaderView = card;
         }
     } else {
-        vc.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"briefcase.fill"] style:UIBarButtonItemStylePlain target:PVBookUI.class action:@selector(openFromCard)];
+        vc.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:PVLogo() style:UIBarButtonItemStylePlain target:PVBookUI.class action:@selector(openFromCard)];
     }
 }
 + (void)openFromCard { [PVCallUI openList]; }
