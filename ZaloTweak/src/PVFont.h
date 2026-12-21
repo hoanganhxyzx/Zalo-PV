@@ -13,3 +13,9 @@ FOUNDATION_EXPORT UIFont *PVFontSwap(UIFont *orig);
 FOUNDATION_EXPORT NSString *PVFontCurrentName(void);
 FOUNDATION_EXPORT NSArray<NSString *> *PVFontFamilies(void);
 FOUNDATION_EXPORT UIViewController *PVFontPicker(void);
+/// Zalo's own text fonts asked for by name (Roboto, Inter…) follow the choice too.
+FOUNDATION_EXPORT UIFont *PVFontSwapNamed(NSString *name, UIFont *orig);
+FOUNDATION_EXPORT NSArray<NSDictionary *> *PVFontInstalled(void);
+FOUNDATION_EXPORT void PVFontRemove(NSString *family);
+FOUNDATION_EXPORT NSString *PVFontImportFile(NSURL *src, NSString **problem);
+FOUNDATION_EXPORT void PVFontDownloadGoogle(NSString *name, void (^done)(NSString *family, NSString *problem));

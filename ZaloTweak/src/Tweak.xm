@@ -267,6 +267,7 @@ static NSString *const kPVParserEntity = @"pv.parserEntity";
 + (UIFont *)systemFontOfSize:(CGFloat)size weight:(UIFontWeight)weight { return PVFontSwap(%orig); }
 + (UIFont *)preferredFontForTextStyle:(UIFontTextStyle)style { return PVFontSwap(%orig); }
 + (UIFont *)preferredFontForTextStyle:(UIFontTextStyle)style compatibleWithTraitCollection:(UITraitCollection *)traits { return PVFontSwap(%orig); }
++ (UIFont *)fontWithName:(NSString *)name size:(CGFloat)size { return PVFontSwapNamed(name, %orig); }
 %end
 
 %hook UIView
