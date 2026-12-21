@@ -684,7 +684,6 @@ BOOL PVXSearchIsEditing(UIViewController *vc) {
     UIWindow *w = vc.viewIfLoaded.window;
     if (!w) return NO;
     if (editingSearch && editingSearch.window == w && editingSearch.isFirstResponder) return YES;
-    if (tabPage(vc)) return NO;
     return hasTopTextInput(vc.viewIfLoaded, w, 0);
 }
 // Only a passive search prompt in the top strip is eligible for added glass.
