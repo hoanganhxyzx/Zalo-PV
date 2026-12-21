@@ -23,6 +23,7 @@ NSString *const PVFontKeyScale = @"pvfont.scale";
 static NSString *const kInstalled = @"pvfont.installed";   // [{family, files:[name]}]
 
 static NSString *gFamily;      // read once per launch: fonts change after a restart
+static NSArray<UIFontDescriptor *> *gFileFaces;   // the chosen font's own files, when it was added in Zalỏ
 static CGFloat gScale = 1;
 static NSCache *gCache;
 
@@ -69,7 +70,8 @@ UIFont *PVFontSwapNamed(NSString *name, UIFont *orig) {
     BOOL isText = NO;
     for (NSString *t in text) if ([name hasPrefix:t]) { isText = YES; break; }
     if (!isText) return orig;
-    if (gFamily && [orig.familyName isEqualToString:gFamily]) return orig;
+    // Already the chosen face (by name only: a font added from a file may share the system's name).
+    if (gFamily && !gFileFaces && [orig.familyName isEqualToString:gFamily]) return orig;
     return PVFontSwap(orig);
 }
 
@@ -204,6 +206,20 @@ void PVFontLoad(void) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     NSString *fam = [d stringForKey:PVFontKeyFamily];
     gFamily = fam.length && [UIFont fontNamesForFamilyName:fam].count ? fam : nil;
+    // A font added in Zalỏ is built from its own files, never looked up by
+    // name: files made to replace the system font on a jailbroken phone call
+    // themselves ".SF UI", and by name that is Apple's font.
+    NSMutableArray *faces = [NSMutableArray array];
+    for (NSDictionary *f in PVFontInstalled()) {
+        if (![f[@"family"] isEqual:fam]) continue;
+        for (NSString *file in f[@"files"]) {
+            if (![file isKindOfClass:NSString.class] || [file containsString:@"/"]) continue;
+            NSArray *descs = CFBridgingRelease(CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)[PVFontDir() URLByAppendingPathComponent:file]));
+            for (id d in descs) [faces addObject:(__bridge UIFontDescriptor *)(__bridge CTFontDescriptorRef)d];
+        }
+    }
+    gFileFaces = faces.count ? faces : nil;
+    if (gFileFaces && !gFamily) gFamily = fam;
     double s = [d doubleForKey:PVFontKeyScale];
     gScale = s >= 0.8 && s <= 1.6 ? s : 1;
     gCache = [NSCache new];
@@ -213,6 +229,40 @@ void PVFontLoad(void) {
 BOOL PVFontActive(void) { return gFamily != nil || gScale != 1; }
 
 /// The same size, weight and slant as Zalo asked for, in the chosen family.
+/// UIKit weight (-1…1) as a CSS weight (100…900).
+static double PVCSSWeight(CGFloat w) {
+    if (w <= -0.7) return 100; if (w <= -0.5) return 200; if (w <= -0.2) return 300;
+    if (w < 0.15) return 400; if (w < 0.27) return 500; if (w < 0.35) return 600;
+    if (w < 0.5) return 700; if (w < 0.6) return 800; return 900;
+}
+/// A variable font (one file holding every weight) is set to the weight asked
+/// for; without this all text came out in its default weight (3.8.1).
+static UIFont *PVWithWeight(UIFont *f, CGFloat weight) {
+    if (!f) return nil;
+    NSArray *axes = CFBridgingRelease(CTFontCopyVariationAxes((__bridge CTFontRef)f));
+    for (NSDictionary *ax in axes) {
+        if ([ax[(__bridge NSString *)kCTFontVariationAxisIdentifierKey] unsignedIntValue] != 0x77676874) continue;   // 'wght'
+        double lo = [ax[(__bridge NSString *)kCTFontVariationAxisMinimumValueKey] doubleValue];
+        double hi = [ax[(__bridge NSString *)kCTFontVariationAxisMaximumValueKey] doubleValue];
+        double v = MIN(MAX(PVCSSWeight(weight), lo), hi);
+        UIFontDescriptor *d = [f.fontDescriptor fontDescriptorByAddingAttributes:@{ (__bridge NSString *)kCTFontVariationAttribute: @{ @(0x77676874): @(v) } }];
+        return [UIFont fontWithDescriptor:d size:f.pointSize] ?: f;
+    }
+    return f;
+}
+/// The face among the chosen font's own files nearest the weight asked for.
+static UIFont *PVFromFiles(CGFloat weight, BOOL italic, CGFloat size) {
+    UIFontDescriptor *best = nil; double bestScore = 1e9;
+    for (UIFontDescriptor *d in gFileFaces) {
+        NSDictionary *t = [d objectForKey:UIFontDescriptorTraitsAttribute];
+        double w = [t[UIFontWeightTrait] doubleValue];
+        BOOL it = ([t[UIFontSymbolicTrait] unsignedIntValue] & UIFontDescriptorTraitItalic) != 0;
+        double score = fabs(w - weight) + (it != italic ? 2 : 0);
+        if (score < bestScore) { bestScore = score; best = d; }
+    }
+    return best ? PVWithWeight([UIFont fontWithDescriptor:best size:size], weight) : nil;
+}
+
 static __thread int gSwapDepth;   // building a font may ask UIFont again: never swap inside a swap
 UIFont *PVFontSwap(UIFont *orig) {
     if (!orig || (!gFamily && gScale == 1) || gSwapDepth) return orig;
@@ -225,7 +275,9 @@ UIFont *PVFontSwap(UIFont *orig) {
     if (hit) return hit;
     gSwapDepth++;
     UIFont *out = nil;
-    if (gFamily) {
+    if (gFileFaces) {
+        out = PVFromFiles(weight, (sym & UIFontDescriptorTraitItalic) != 0, size);
+    } else if (gFamily) {
         UIFontDescriptor *d = [UIFontDescriptor fontDescriptorWithFontAttributes:@{
             UIFontDescriptorFamilyAttribute: gFamily,
             UIFontDescriptorTraitsAttribute: @{ UIFontWeightTrait: @(weight) },
@@ -234,6 +286,7 @@ UIFont *PVFontSwap(UIFont *orig) {
         out = [UIFont fontWithDescriptor:d size:size];
         // A family without that weight answers with another family: keep Zalo's then.
         if (![out.familyName isEqualToString:gFamily]) out = nil;
+        else out = PVWithWeight(out, weight);
     }
     if (!out) out = [orig fontWithSize:size];
     gSwapDepth--;
