@@ -949,6 +949,9 @@ static void tile(PVSurfaceState *state, UIView *content, BOOL show) {
     }
     if (!panel) {
         panel = [PVPane new];
+        // iOS 26: the system's own Liquid Glass, made once per row and kept with
+        // it (it moves with the reused cell, so it is never added again).
+        [panel useGlass];
         objc_setAssociatedObject(content,&rowKey,panel,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (![state.rows containsObject:panel]) [state.rows addObject:panel];
@@ -1835,7 +1838,7 @@ static void glassBlocks(PVSurfaceState *s, UIView *host, CGFloat width, int dept
         CGSize size = v.bounds.size;
         if ([NSStringFromClass(v.class) hasPrefix:@"ZINS"] && size.width >= width*.9 && size.height >= 44 && size.height <= 135) {
             [s clearPanel:v];
-            backing(v,CGRectInset(v.bounds,7,2.5),16,NO);
+            backing(v,CGRectInset(v.bounds,7,2.5),16,YES);   // Cá nhân rows: system glass too
             continue;
         }
         glassBlocks(s,v,width,depth+1);
