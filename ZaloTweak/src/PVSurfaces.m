@@ -876,7 +876,7 @@ void PVXPlaceQuickButton(UIViewController *vc, UIButton *button) {
     [button removeFromSuperview];
 }
 
-static char pvCellClearedKey;
+static char pvCellClearedKey, pvCellStampKey, pvCellSizeKey;
 static UIViewController *pvOwningVC(UIView *v) {
     UIResponder *r = v.nextResponder;
     for (int i = 0; r && i < 16; i++, r = r.nextResponder) {
@@ -940,6 +940,14 @@ BOOL PVXShouldKeepCellClear(UIView *cell, UIColor *color) {
 }
 void PVXMakeCellTransparent(UIView *cell) {
     if (!pvCellWallActive(cell)) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    NSNumber *stamp = objc_getAssociatedObject(cell, &pvCellStampKey);
+    NSValue *prevSize = objc_getAssociatedObject(cell, &pvCellSizeKey);
+    if (stamp && prevSize && now - stamp.doubleValue < 0.25 &&
+        CGSizeEqualToSize(prevSize.CGSizeValue, cell.bounds.size) &&
+        [cell.backgroundColor isEqual:UIColor.clearColor]) return;
+    objc_setAssociatedObject(cell, &pvCellStampKey, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(cell, &pvCellSizeKey, [NSValue valueWithCGSize:cell.bounds.size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(cell, &pvCellClearedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (neutralFor(cell.backgroundColor, cell.traitCollection)) cell.backgroundColor = UIColor.clearColor;
     if (cell.layer.backgroundColor && neutralFor([UIColor colorWithCGColor:cell.layer.backgroundColor], cell.traitCollection))

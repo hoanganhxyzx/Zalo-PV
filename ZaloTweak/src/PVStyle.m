@@ -19,6 +19,9 @@ static NSString *PVAssetTitle(PVAsset asset) {
 }
 static NSString *PVAssetKey(PVAsset asset) { return [NSString stringWithFormat:@"pv.style.item.%ld",(long)asset]; }
 
+static NSURL *PVBundledTestSound(void) {
+    return [NSBundle.mainBundle URLForResource:@"pv_test_ring" withExtension:@"mp3"];
+}
 static NSURL *PVLocalAsset(PVAsset asset) {
     NSURL *dir = [[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
         URLByAppendingPathComponent:@"PVAppearance" isDirectory:YES];
@@ -152,6 +155,18 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
         engine = [PVStyleEngine new];
         engine.known = [NSMutableSet set];
         engine.clearedBgs = NSMapTable.weakToStrongObjectsMapTable;
+        NSURL *testSound = PVBundledTestSound();
+        NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+        if (testSound && ![d boolForKey:@"pv.style.testseeded.v1"]) {
+            [d setBool:YES forKey:@"pv.style.testseeded.v1"];
+            for (PVAsset a = PVRingtone; a <= PVWaiting; a++) {
+                if (!PVAssetName(a).length) {
+                    if (!PVStoreAsset(a, testSound)) {
+                        [d setObject:@"Nhạc test có sẵn" forKey:PVAssetKey(a)];
+                    }
+                }
+            }
+        }
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
         [nc addObserver:engine selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
         [nc addObserver:engine selector:@selector(resume:) name:UIApplicationDidBecomeActiveNotification object:nil];
@@ -730,14 +745,22 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
 #endif
     PVAsset asset = [self asset:ip];
     [self stopMusic];
-    if (!PVAssetName(asset).length) { [self pick:asset]; return; }
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:PVAssetTitle(asset) message:PVAssetName(asset) preferredStyle:UIAlertControllerStyleActionSheet];
-    if (asset >= PVRingtone) {
+    if (!PVAssetName(asset).length && !(asset >= PVRingtone && PVBundledTestSound())) { [self pick:asset]; return; }
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:PVAssetTitle(asset) message:PVAssetName(asset) ?: @"Chưa chọn tệp" preferredStyle:UIAlertControllerStyleActionSheet];
+    if (asset >= PVRingtone && PVAssetName(asset).length) {
         [sheet addAction:[UIAlertAction actionWithTitle:@"Nghe thử" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
             [PVStyleEngine.shared preview:asset];
         }]];
     }
+    if (asset >= PVRingtone && PVBundledTestSound()) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Dùng nhạc test có sẵn" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            NSString *err = PVStoreAsset(asset, PVBundledTestSound());
+            if (!err) [NSUserDefaults.standardUserDefaults setObject:@"Nhạc test có sẵn" forKey:PVAssetKey(asset)];
+            [self finished:err];
+        }]];
+    }
     [sheet addAction:[UIAlertAction actionWithTitle:@"Chọn tệp khác" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self pick:asset]; }]];
+    if (PVAssetName(asset).length) {
     [sheet addAction:[UIAlertAction actionWithTitle:@"Gỡ khỏi PV" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
         NSURL *url = PVLocalAsset(asset);
         NSURL *vid = PVLocalVideo(asset);
@@ -749,6 +772,7 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
         [PVStyleEngine.shared clear];
         [self updateHeader]; [t reloadData];
     }]];
+    }
     [sheet addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = t;
     sheet.popoverPresentationController.sourceRect = [t rectForRowAtIndexPath:ip];

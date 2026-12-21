@@ -14,7 +14,7 @@ import sys, plistlib
 with open(sys.argv[1]+'/Info.plist','wb') as f:
     plistlib.dump(dict(CFBundleIdentifier='com.iosvn.pvstyle.preview',CFBundleName='PV Style',
         CFBundleDisplayName='PV Style',CFBundleExecutable='PVStyle',CFBundlePackageType='APPL',
-        CFBundleVersion='2',CFBundleShortVersionString='3.15',MinimumOSVersion='15.1',
+        CFBundleVersion='2',CFBundleShortVersionString='3.15.1',MinimumOSVersion='15.1',
         LSRequiresIPhoneOS=True,UIDeviceFamily=[1],UILaunchScreen={},
         UISupportedInterfaceOrientations=['UIInterfaceOrientationPortrait']),f)
 PY

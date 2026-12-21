@@ -15,7 +15,7 @@ BOOL PVGlassBubblesOn(void) { return [NSUserDefaults.standardUserDefaults boolFo
 BOOL PVGlassHeaderOn(void) { return [NSUserDefaults.standardUserDefaults boolForKey:PVGlassHeaderKey]; }
 
 static const NSInteger kPillTag = 0x5A4750;   // "ZGP"
-static char kBubbleBackKey, kBubbleSavedKey, kPillsKey, kCtrlPillKey, kOrigZKey, kPillCtrlsKey;
+static char kBubbleBackKey, kBubbleSavedKey, kPillsKey, kCtrlPillKey, kOrigZKey, kPillCtrlsKey, kHeaderTimeKey, kHeaderSizeKey;
 
 static void PVRestoreControls(UIView *p) {
     NSHashTable *ctrls = objc_getAssociatedObject(p, &kPillCtrlsKey);
@@ -305,9 +305,16 @@ void PVGlassHeader(UIViewController *vc) {
         return;
     }
     if (!vc.isViewLoaded || PVIsContainer(vc)) return;
+    if (vc.navigationController && vc.navigationController.topViewController != vc) return;
     UIWindow *w = vc.view.window;
     // Off screen or mid-transition: keep what is there rather than tearing it down.
     if (!w || vc.view.bounds.size.width < w.bounds.size.width * 0.9 || vc.view.bounds.size.height < 300) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    NSNumber *lastT = objc_getAssociatedObject(vc, &kHeaderTimeKey);
+    NSValue *lastS = objc_getAssociatedObject(vc, &kHeaderSizeKey);
+    if (lastT && lastS && now - lastT.doubleValue < 0.08 && CGSizeEqualToSize(lastS.CGSizeValue, vc.view.bounds.size)) return;
+    objc_setAssociatedObject(vc, &kHeaderTimeKey, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(vc, &kHeaderSizeKey, [NSValue valueWithCGSize:vc.view.bounds.size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     PVGlassSay();
     CGFloat top = MAX(20.0, w.safeAreaInsets.top);
 
@@ -340,8 +347,12 @@ void PVGlassHeader(UIViewController *vc) {
         // Each pill belongs to the first button of its group, so it never jumps between buttons.
         PVGlassLook *p = objc_getAssociatedObject(first, &kCtrlPillKey);
         if (p && ![pills containsObject:p]) {
-            if (p.superview) continue;      // another screen (parent or child) shows this one
-            [pills addObject:p];            // left behind by a screen that is gone: ours now
+            if (p.superview && !p.hidden) {
+                // Reclaim only if this VC now owns the top navigation bar; avoid stealing from active parent/child.
+                if (sup != bar) continue;
+            }
+            [pills addObject:p];
+            p.hidden = NO;
         }
         CGFloat h = MIN(40.0, MAX(34.0, u.size.height - 4));
         CGFloat wd = g.count == 1 ? MAX(h, MIN(u.size.width, 56.0)) : u.size.width + 8;
