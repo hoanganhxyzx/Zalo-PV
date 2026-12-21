@@ -15,7 +15,19 @@ BOOL PVGlassBubblesOn(void) { return [NSUserDefaults.standardUserDefaults boolFo
 BOOL PVGlassHeaderOn(void) { return [NSUserDefaults.standardUserDefaults boolForKey:PVGlassHeaderKey]; }
 
 static const NSInteger kPillTag = 0x5A4750;   // "ZGP"
-static char kBubbleBackKey, kBubbleSavedKey, kPillsKey, kCtrlPillKey;
+static char kBubbleBackKey, kBubbleSavedKey, kPillsKey, kCtrlPillKey, kOrigZKey, kPillCtrlsKey;
+
+static void PVRestoreControls(PVGlassLook *p) {
+    NSHashTable *ctrls = objc_getAssociatedObject(p, &kPillCtrlsKey);
+    for (UIControl *c in ctrls.allObjects) {
+        NSNumber *origZ = objc_getAssociatedObject(c, &kOrigZKey);
+        if (origZ) {
+            c.layer.zPosition = (CGFloat)origZ.doubleValue;
+            objc_setAssociatedObject(c, &kOrigZKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+    [ctrls removeAllObjects];
+}
 
 static void PVGlassSay(void) {
     static dispatch_once_t once;
@@ -288,7 +300,7 @@ static BOOL PVIsContainer(UIViewController *vc) {
 void PVGlassHeader(UIViewController *vc) {
     NSMutableSet<PVGlassLook *> *pills = objc_getAssociatedObject(vc, &kPillsKey);
     if (!PVGlassHeaderOn() || PVXHasSearchGlass(vc)) {
-        for (UIView *p in pills) [p removeFromSuperview];
+        for (PVGlassLook *p in pills) { PVRestoreControls(p); [p removeFromSuperview]; }
         [pills removeAllObjects];
         return;
     }
@@ -349,7 +361,14 @@ void PVGlassHeader(UIViewController *vc) {
                 [sup insertSubview:p belowSubview:back];
             if (!CGRectEqualToRect(p.frame, f)) p.frame = f;
             [p setRadius:h / 2];
-            for (UIControl *c in g) if (c.layer.zPosition < 10.0) c.layer.zPosition = 10.0;
+            NSHashTable *ctrls = objc_getAssociatedObject(p, &kPillCtrlsKey);
+            if (!ctrls) { ctrls = NSHashTable.weakObjectsHashTable; objc_setAssociatedObject(p, &kPillCtrlsKey, ctrls, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+            for (UIControl *c in g) {
+                [ctrls addObject:c];
+                if (!objc_getAssociatedObject(c, &kOrigZKey))
+                    objc_setAssociatedObject(c, &kOrigZKey, @(c.layer.zPosition), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                if (c.layer.zPosition < 10.0) c.layer.zPosition = 10.0;
+            }
         }];
     }
     // A button gone for good: its pill goes too. One that only failed the check for
@@ -357,6 +376,7 @@ void PVGlassHeader(UIViewController *vc) {
     for (PVGlassLook *p in pills.allObjects) {
         if ([used containsObject:p]) { p.hidden = NO; continue; }
         if (p.superview.window) { p.hidden = YES; continue; }
+        PVRestoreControls(p);
         [p removeFromSuperview];
         [pills removeObject:p];
     }

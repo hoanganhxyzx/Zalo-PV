@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "PVExtras.h"
+#import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 
@@ -14,8 +15,14 @@ NSURL *PVXWallURL(void) {
     [NSFileManager.defaultManager createDirectoryAtURL:d withIntermediateDirectories:YES attributes:nil error:nil];
     return [d URLByAppendingPathComponent:@"chat-wallpaper.jpg"];
 }
+NSURL *PVXWallVideoURL(void) {
+    return [PVXWallURL().URLByDeletingLastPathComponent URLByAppendingPathComponent:@"chat-wallpaper.mp4"];
+}
 NSURL *PVXAppWallURL(void) {
     return [PVXWallURL().URLByDeletingLastPathComponent URLByAppendingPathComponent:@"app-wallpaper.jpg"];
+}
+NSURL *PVXAppWallVideoURL(void) {
+    return [PVXWallURL().URLByDeletingLastPathComponent URLByAppendingPathComponent:@"app-wallpaper.mp4"];
 }
 static BOOL isList(UIView *v) {
     return [v isKindOfClass:UITableView.class] || [v isKindOfClass:UICollectionView.class];
@@ -140,7 +147,79 @@ static void place(PVPane *panel, UIView *host, CGRect frame, CGFloat radius) {
     if (panel.layer.cornerRadius != radius) panel.layer.cornerRadius = radius;
 }
 
-static UIImageView *backdrop(UIImage *image, BOOL soften) {
+@interface PVLoopWallView : UIImageView
+- (instancetype)initWithVideo:(NSURL *)url poster:(UIImage *)poster soften:(BOOL)soften;
+- (void)stopLoop;
+@end
+@implementation PVLoopWallView {
+    AVQueuePlayer *_player;
+    AVPlayerLooper *_looper;
+    AVPlayerLayer *_layer;
+    UIView *_dim;
+    BOOL _stopped;
+}
+- (instancetype)initWithVideo:(NSURL *)url poster:(UIImage *)poster soften:(BOOL)soften {
+    if ((self = [super initWithFrame:CGRectZero])) {
+        self.image = poster;
+        self.userInteractionEnabled = NO;
+        self.accessibilityElementsHidden = YES;
+        self.contentMode = UIViewContentModeScaleAspectFill;
+        self.clipsToBounds = YES;
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
+        _player = [AVQueuePlayer new];
+        _player.muted = YES;
+        _player.actionAtItemEnd = AVPlayerActionAtItemEndNone;
+        _player.preventsDisplaySleepDuringVideoPlayback = NO;
+        _looper = [AVPlayerLooper playerLooperWithPlayer:_player templateItem:item];
+        _layer = [AVPlayerLayer playerLayerWithPlayer:_player];
+        _layer.videoGravity = AVLayerVideoGravityResizeAspectFill;
+        [self.layer addSublayer:_layer];
+        if (soften) {
+            _dim = [[UIView alloc] initWithFrame:self.bounds];
+            _dim.userInteractionEnabled = NO;
+            _dim.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+            _dim.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t){
+                return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithWhite:0 alpha:.48] : [UIColor colorWithWhite:1 alpha:.54];
+            }];
+            [self addSubview:_dim];
+        }
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appPaused) name:UIApplicationDidEnterBackgroundNotification object:nil];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appActive) name:UIApplicationDidBecomeActiveNotification object:nil];
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [_player play];
+    }
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    _layer.frame = self.bounds;
+    [CATransaction commit];
+    if (_dim && self.subviews.lastObject != _dim) [self bringSubviewToFront:_dim];
+}
+- (void)appPaused { [_player pause]; }
+- (void)appActive { if (!_stopped && self.window) [_player play]; }
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!_stopped && self.window && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [_player play];
+    else if (!self.window) [_player pause];
+}
+- (void)stopLoop {
+    _stopped = YES;
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    [_player pause];
+    [_looper disableLooping];
+    _layer.player = nil;
+    _looper = nil;
+    _player = nil;
+}
+- (void)dealloc { [self stopLoop]; }
+@end
+
+static UIImageView *backdrop(UIImage *image, NSURL *videoURL, BOOL soften) {
+    if (videoURL && [NSFileManager.defaultManager fileExistsAtPath:videoURL.path]) {
+        return [[PVLoopWallView alloc] initWithVideo:videoURL poster:image soften:soften];
+    }
     UIImageView *view = [[UIImageView alloc] initWithFrame:CGRectZero];
     view.image = image;
     view.userInteractionEnabled = NO;
@@ -166,8 +245,9 @@ static UIImageView *backdrop(UIImage *image, BOOL soften) {
 @property(nonatomic,weak) UITabBar *bar;
 @property(nonatomic,strong) CALayer *clip;
 @property(nonatomic) CGFloat addedBottom, appliedBottom, baselineBottom;
-@property(nonatomic) CFTimeInterval nextPass, nextDeep;
-@property(nonatomic) CGSize priorSize;
+@property(nonatomic) CFTimeInterval nextPass, nextDeep, nextShell;
+@property(nonatomic) CGSize priorSize, shellSize;
+@property(nonatomic) NSUInteger shellCount;
 @property(nonatomic) CGPoint priorOffset;
 @property(nonatomic) BOOL coalesced, deep;
 @property(nonatomic) NSUInteger passCount;
@@ -291,6 +371,7 @@ static BOOL neutral(UIColor *color) {
     _updating = YES;
     [self detachList];
     if (_wall && isList(_root) && [(id)_root backgroundView] == _wall) [(id)_root setBackgroundView:_previous];
+    if ([_wall isKindOfClass:PVLoopWallView.class]) [(PVLoopWallView *)_wall stopLoop];
     [_wall removeFromSuperview]; [_search removeFromSuperview]; [_tools removeFromSuperview];
     for (PVPane *p in _rows.allObjects) {
         if (p.superview) objc_setAssociatedObject(p.superview,&rowKey,nil,OBJC_ASSOCIATION_ASSIGN);
@@ -326,7 +407,9 @@ void PVXApplyChatWallpaper(UIViewController *chat) {
     if (own && !chatImage) chatImage = [UIImage imageWithContentsOfFile:PVXWallURL().path];
     if (!own && !appImage) appImage = [UIImage imageWithContentsOfFile:PVXAppWallURL().path];
     UIImage *picture = own ? chatImage : appImage;
-    if (!picture) return;
+    NSURL *videoURL = own ? PVXWallVideoURL() : PVXAppWallVideoURL();
+    BOOL hasVideo = [NSFileManager.defaultManager fileExistsAtPath:videoURL.path];
+    if (!picture && !hasVideo) return;
     UITableView *table = [chat isKindOfClass:UITableViewController.class] ? ((UITableViewController *)chat).tableView : nil;
     if (!table && [chat respondsToSelector:@selector(tableView)]) {
         id candidate = [(UITableViewController *)chat tableView];
@@ -340,7 +423,7 @@ void PVXApplyChatWallpaper(UIViewController *chat) {
     [old reset];
     PVSurfaceState *state = [PVSurfaceState new];
     state.root = table; state.previous = table.backgroundView;
-    state.wall = backdrop(picture,[prefs() boolForKey:own ? @"pvx.walldim" : @"pvx.appwalldim"]);
+    state.wall = backdrop(picture,hasVideo ? videoURL : nil,[prefs() boolForKey:own ? @"pvx.walldim" : @"pvx.appwalldim"]);
     objc_setAssociatedObject(chat,&chatKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [state clearPanel:table];
     table.backgroundView = state.wall;
@@ -675,8 +758,10 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
     if (!tabs) { tabs = NSHashTable.weakObjectsHashTable; watchSearch(); }
     [tabs addObject:vc];
     BOOL glassEnabled = PVXListGlassActive(vc);
-    if ([prefs() boolForKey:@"pvx.appwall"] && !appImage) appImage = [UIImage imageWithContentsOfFile:PVXAppWallURL().path];
-    if (!glassEnabled && !appImage) return;
+    BOOL hasAppWall = [prefs() boolForKey:@"pvx.appwall"];
+    BOOL hasAppVideo = hasAppWall && [NSFileManager.defaultManager fileExistsAtPath:PVXAppWallVideoURL().path];
+    if (hasAppWall && !appImage) appImage = [UIImage imageWithContentsOfFile:PVXAppWallURL().path];
+    if (!glassEnabled && !appImage && !hasAppVideo) return;
     PVSurfaceState *s = objc_getAssociatedObject(vc,&rootKey);
     if (s && !s.updating && (s.root != root || (s.list && list && s.list != list))) {
         [s reset]; s = nil;
@@ -687,9 +772,9 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
     }
     if (s.updating) return;
     s.updating = YES;
-    if (appImage && !s.wall) {
-        if (glassEnabled) s.sample = glassSample(appImage);
-        s.wall = backdrop(appImage,[prefs() boolForKey:@"pvx.appwalldim"]);
+    if ((appImage || hasAppVideo) && !s.wall) {
+        if (glassEnabled && appImage) s.sample = glassSample(appImage);
+        s.wall = backdrop(appImage,hasAppVideo ? PVXAppWallVideoURL() : nil,[prefs() boolForKey:@"pvx.appwalldim"]);
         if (isList(root)) {
             s.previous = [(id)root backgroundView];
             [(id)root setBackgroundView:s.wall];
@@ -708,7 +793,14 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
     }
     if (s.wall) {
         [s clearPanel:root];
-        if (![root isKindOfClass:UIScrollView.class]) clearShells(s,root,root.bounds.size.width,0);
+        CFTimeInterval shellNow = CACurrentMediaTime();
+        BOOL shellChanged = !CGSizeEqualToSize(s.shellSize,root.bounds.size) || s.shellCount != root.subviews.count;
+        if (![root isKindOfClass:UIScrollView.class] && (shellChanged || shellNow >= s.nextShell)) {
+            s.shellSize = root.bounds.size;
+            s.shellCount = root.subviews.count;
+            s.nextShell = shellNow + 0.35;
+            clearShells(s,root,root.bounds.size.width,0);
+        }
     }
     if (list) for (UIView *v = list.superview; v && v != root && [v isDescendantOfView:root]; v = v.superview)
         if (v.bounds.size.width >= root.bounds.size.width*.78) [s clearPanel:v];

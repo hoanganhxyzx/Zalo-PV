@@ -24,9 +24,16 @@ static NSURL *PVLocalAsset(PVAsset asset) {
         URLByAppendingPathComponent:@"PVAppearance" isDirectory:YES];
     return [dir URLByAppendingPathComponent:@[@"ring.jpg",@"talk.jpg",@"cover.jpg",@"ring.audio",@"wait.audio",@"profile.audio"][asset]];
 }
+static NSURL *PVLocalVideo(PVAsset asset) {
+    if (asset != PVRingingImage && asset != PVConnectedImage) return nil;
+    return [PVLocalAsset(asset).URLByDeletingPathExtension URLByAppendingPathExtension:@"mp4"];
+}
 static NSString *PVAssetName(PVAsset asset) {
     NSString *name = [NSUserDefaults.standardUserDefaults stringForKey:PVAssetKey(asset)];
-    return name.length && [NSFileManager.defaultManager fileExistsAtPath:PVLocalAsset(asset).path] ? name : nil;
+    NSURL *vid = PVLocalVideo(asset);
+    BOOL hasFile = [NSFileManager.defaultManager fileExistsAtPath:PVLocalAsset(asset).path] ||
+                   (vid && [NSFileManager.defaultManager fileExistsAtPath:vid.path]);
+    return name.length && hasFile ? name : nil;
 }
 static float PVStyleSetting(NSString *key, float fallback, float max) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
@@ -77,7 +84,35 @@ static NSString *PVStoreAsset(PVAsset asset, NSURL *url) {
     [dest.URLByDeletingLastPathComponent setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
     if (!data.length || ![data writeToURL:dest options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil])
         return @"Không lưu được tệp. Hãy kiểm tra dung lượng iPhone.";
+    NSURL *oldVid = PVLocalVideo(asset);
+    if (oldVid) [NSFileManager.defaultManager removeItemAtURL:oldVid error:nil];
     [NSUserDefaults.standardUserDefaults setObject:name forKey:PVAssetKey(asset)];
+    return nil;
+}
+static NSString *PVStoreVideo(PVAsset asset, NSURL *url) {
+    NSURL *dst = PVLocalVideo(asset);
+    NSNumber *bytes = nil;
+    if (!dst || !url.isFileURL || ![url getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil] ||
+        !bytes.unsignedLongLongValue || bytes.unsignedLongLongValue > 60ULL*1024*1024)
+        return @"Chọn video phát được, tối đa 60 MB.";
+    AVURLAsset *av = [AVURLAsset URLAssetWithURL:url options:nil];
+    if (av.hasProtectedContent || ![av tracksWithMediaType:AVMediaTypeVideo].count)
+        return @"Video không đọc được hoặc được bảo vệ.";
+    NSFileManager *fm = NSFileManager.defaultManager;
+    [fm createDirectoryAtURL:dst.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    [dst.URLByDeletingLastPathComponent setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+    [fm removeItemAtURL:dst error:nil];
+    if (![fm copyItemAtURL:url toURL:dst error:nil]) return @"Không lưu được video.";
+    [fm setAttributes:@{NSFileProtectionKey: NSFileProtectionCompleteUntilFirstUserAuthentication} ofItemAtPath:dst.path error:nil];
+    AVAssetImageGenerator *gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:av];
+    gen.appliesPreferredTrackTransform = YES;
+    gen.maximumSize = CGSizeMake(1280, 1280);
+    CGImageRef cg = [gen copyCGImageAtTime:CMTimeMakeWithSeconds(0.1, 600) actualTime:NULL error:nil];
+    if (cg) {
+        UIImage *poster = [UIImage imageWithCGImage:cg]; CGImageRelease(cg);
+        [UIImageJPEGRepresentation(poster, 0.85) writeToURL:PVLocalAsset(asset) options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
+    }
+    [NSUserDefaults.standardUserDefaults setObject:@"Video đã chọn" forKey:PVAssetKey(asset)];
     return nil;
 }
 
@@ -89,6 +124,9 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
 @property(nonatomic,strong) NSUUID *current;
 @property(nonatomic) PVPhase phase;
 @property(nonatomic,strong) UIImageView *wall;
+@property(nonatomic,strong) AVQueuePlayer *wallPlayer;
+@property(nonatomic,strong) AVPlayerLooper *wallLooper;
+@property(nonatomic,strong) AVPlayerLayer *wallLayer;
 @property(nonatomic,strong) AVAudioPlayer *player;
 @property(nonatomic) NSUInteger generation, audition;
 @property(nonatomic) BOOL blocked;
@@ -151,6 +189,8 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
 - (void)clear {
     _generation++; _pendingPicture = nil; _callWindow = nil; _retries = 0;
     [self silence];
+    [_wallPlayer pause]; [_wallLooper disableLooping]; _wallLayer.player = nil;
+    _wallPlayer = nil; _wallLooper = nil; _wallLayer = nil;
     [_wall removeFromSuperview]; _wall = nil; _phase = PVIdle; _current = nil;
     for (UIView *v in _clearedBgs.keyEnumerator.allObjects) v.backgroundColor = [_clearedBgs objectForKey:v];
     [_clearedBgs removeAllObjects];
@@ -289,6 +329,22 @@ static BOOL PVNeutralOpaque(UIColor *c) {
     wall.clipsToBounds = YES;
     wall.alpha = 0;
     self.wall = wall;
+    PVAsset vidAsset = self.phase == PVConnected ? PVConnectedImage : PVRingingImage;
+    NSURL *vidURL = PVLocalVideo(vidAsset);
+    if (vidURL && [NSFileManager.defaultManager fileExistsAtPath:vidURL.path]) {
+        AVPlayerItem *item = [AVPlayerItem playerItemWithURL:vidURL];
+        AVQueuePlayer *qp = [AVQueuePlayer new];
+        qp.muted = YES; qp.actionAtItemEnd = AVPlayerActionAtItemEndNone;
+        qp.preventsDisplaySleepDuringVideoPlayback = NO;
+        self.wallLooper = [AVPlayerLooper playerLooperWithPlayer:qp templateItem:item];
+        AVPlayerLayer *layer = [AVPlayerLayer playerLayerWithPlayer:qp];
+        layer.videoGravity = AVLayerVideoGravityResizeAspectFill;
+        layer.frame = wall.bounds;
+        [wall.layer addSublayer:layer];
+        self.wallLayer = layer;
+        self.wallPlayer = qp;
+        [qp play];
+    }
     [host insertSubview:wall atIndex:0];
     [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled()?0:0.22 animations:^{
         wall.alpha = PVStyleSetting(PVStyleOpacity,0.55f,0.95f);
@@ -616,7 +672,10 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
     self.selection = asset;
     if (asset < PVRingtone) {
         PHPickerConfiguration *config = [PHPickerConfiguration new];
-        config.filter = PHPickerFilter.imagesFilter;
+        if (asset == PVRingingImage || asset == PVConnectedImage)
+            config.filter = [PHPickerFilter anyFilterMatchingSubfilters:@[PHPickerFilter.imagesFilter, PHPickerFilter.videosFilter]];
+        else
+            config.filter = PHPickerFilter.imagesFilter;
         PHPickerViewController *p = [[PHPickerViewController alloc] initWithConfiguration:config];
         p.delegate = self;
         [self presentViewController:p animated:YES completion:nil];
@@ -641,6 +700,12 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
     if (!item) { if (results.count) [PVBookUI toast:@"Không tải được ảnh đã chọn."]; return; }
     PVAsset asset = self.selection;
     self.importing = YES;
+    if ((asset == PVRingingImage || asset == PVConnectedImage) && [item hasItemConformingToTypeIdentifier:UTTypeMovie.identifier]) {
+        [item loadFileRepresentationForTypeIdentifier:UTTypeMovie.identifier completionHandler:^(NSURL *url, NSError *error){
+            [self finished:url ? PVStoreVideo(asset, url) : @"Không tải được video đã chọn."];
+        }];
+        return;
+    }
     [item loadFileRepresentationForTypeIdentifier:UTTypeImage.identifier completionHandler:^(NSURL *url,NSError *error){
         [self finished:url ? PVStoreAsset(asset,url) : @"Không tải được ảnh đã chọn."];
     }];
@@ -675,9 +740,11 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
     [sheet addAction:[UIAlertAction actionWithTitle:@"Chọn tệp khác" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self pick:asset]; }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"Gỡ khỏi PV" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
         NSURL *url = PVLocalAsset(asset);
+        NSURL *vid = PVLocalVideo(asset);
         if ([NSFileManager.defaultManager fileExistsAtPath:url.path] && ![NSFileManager.defaultManager removeItemAtURL:url error:nil]) {
             [PVBookUI toast:@"Không thể gỡ tệp."]; return;
         }
+        if (vid) [NSFileManager.defaultManager removeItemAtURL:vid error:nil];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:PVAssetKey(asset)];
         [PVStyleEngine.shared clear];
         [self updateHeader]; [t reloadData];

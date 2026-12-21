@@ -13,6 +13,7 @@
 #import "PVLog.h"
 #import "PVGlass.h"
 #import <PhotosUI/PhotosUI.h>
+#import <AVFoundation/AVFoundation.h>
 #import <ImageIO/ImageIO.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <zlib.h>
@@ -84,10 +85,27 @@ static void PVXHideCover(void) { [gCover removeFromSuperview]; gCover = nil; }
 
 #pragma mark - Accent colour
 
+static UIColor *gAccent;          // created once, outside the colour hooks
+static __thread int gColorDepth;
+
+BOOL PVXAccentOn(void) { return gAccent != nil; }
+
 static UIColor *PVXHex(NSString *hex) {
     unsigned v = 0;
     if (hex.length != 6 || ![[NSScanner scannerWithString:hex] scanHexInt:&v]) return nil;
     return [UIColor colorWithRed:((v >> 16) & 0xFF) / 255.0 green:((v >> 8) & 0xFF) / 255.0 blue:(v & 0xFF) / 255.0 alpha:1];
+}
+
+/// Zalo's blue (#0068FF and its close variants): little red, mid green, full blue.
+UIColor *PVXAccentFor(UIColor *c) {
+    if (!gAccent || !c || gColorDepth) return c;
+    gColorDepth++;
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    UIColor *out = c;
+    if ([c getRed:&r green:&g blue:&b alpha:&a] && r < 0.2 && g > 0.3 && g < 0.62 && b > 0.85 && a > 0.05)
+        out = a < 0.99 ? [gAccent colorWithAlphaComponent:a] : gAccent;
+    gColorDepth--;
+    return out;
 }
 
 #pragma mark - Tabs
@@ -107,6 +125,7 @@ NSArray *PVXFilterTabs(NSArray *vcs) {
 
 void PVXStart(void) {
     [PVXD() registerDefaults:@{ kWallDim: @YES, kAppWallDim: @YES, PVInboxGlassKey: @YES }];
+    gAccent = PVXHex([PVXD() stringForKey:kAccent]);
 
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) { PVXShowCover(); }];
@@ -586,8 +605,8 @@ void PVXApplyPendingRestore(void) {
         icon = @[ @"person.2.fill", @"square.grid.2x2.fill", @"clock.fill" ][ip.row];
         key = [NSString stringWithFormat:kHideTab, (unsigned long)ip.row + 1];
     } else if (ip.row == 0) {
-        title = @"Ảnh nền khung chat";
-        detail = [PVXD() boolForKey:kWall] ? @"Đang dùng ảnh của bạn · chạm để đổi hoặc bỏ" : @"Chọn ảnh từ thư viện";
+        title = @"Ảnh / Video nền khung chat";
+        detail = [PVXD() boolForKey:kWall] ? @"Đang dùng nền của bạn · chạm để đổi hoặc bỏ" : @"Chọn ảnh hoặc video từ thư viện";
         icon = @"photo.fill"; c.accessoryType = UITableViewCellAccessoryDisclosureIndicator; c.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else if (ip.row == 1) { title = @"Làm mờ nhẹ ảnh nền"; detail = @"Chữ và tin nhắn dễ đọc hơn"; icon = @"circle.lefthalf.filled"; key = kWallDim; }
     else if (ip.row == 2) {
@@ -598,8 +617,8 @@ void PVXApplyPendingRestore(void) {
         UIColor *col = PVXHex(hex); if (col) c.imageView.tintColor = col;
     } else if (ip.row == 3) { title = @"Về màu xanh của Zalo"; icon = @"arrow.uturn.backward"; c.selectionStyle = UITableViewCellSelectionStyleDefault; }
     else if (ip.row == 4) {
-        title = @"Ảnh nền cả app";
-        detail = [PVXD() boolForKey:kAppWall] ? @"Đang dùng ảnh của bạn · chạm để đổi hoặc bỏ" : @"Các tab, trang danh sách và khung chat chưa có nền riêng";
+        title = @"Ảnh / Video nền cả app";
+        detail = [PVXD() boolForKey:kAppWall] ? @"Đang dùng nền của bạn · chạm để đổi hoặc bỏ" : @"Nền động hoặc ảnh tĩnh sau 5 tab chính";
         icon = @"photo.on.rectangle.angled"; c.accessoryType = UITableViewCellAccessoryDisclosureIndicator; c.selectionStyle = UITableViewCellSelectionStyleDefault;
     } else { title = @"Làm tối nhẹ nền app"; detail = @"Chữ dễ đọc hơn trên ảnh"; icon = @"circle.lefthalf.filled"; key = kAppWallDim; }
     c.textLabel.text = title; c.detailTextLabel.text = detail;
@@ -614,17 +633,25 @@ void PVXApplyPendingRestore(void) {
         BOOL app = ip.row == 4;
         NSString *onKey = app ? kAppWall : kWall;
         NSURL *file = app ? PVXAppWallURL() : PVXWallURL();
-        UIAlertController *s = [UIAlertController alertControllerWithTitle:app ? @"Ảnh nền cả app" : @"Ảnh nền khung chat" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+        NSURL *vfile = app ? PVXAppWallVideoURL() : PVXWallVideoURL();
+        UIAlertController *s = [UIAlertController alertControllerWithTitle:app ? @"Ảnh / Video nền cả app" : @"Ảnh / Video nền khung chat" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
         [s addAction:[UIAlertAction actionWithTitle:@"Chọn ảnh từ thư viện" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             PHPickerConfiguration *cfg = [PHPickerConfiguration new]; cfg.filter = PHPickerFilter.imagesFilter; cfg.selectionLimit = 1;
             PHPickerViewController *p = [[PHPickerViewController alloc] initWithConfiguration:cfg]; p.delegate = self;
             self->_pickApp = app;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self presentViewController:p animated:YES completion:nil]; });
         }]];
+        [s addAction:[UIAlertAction actionWithTitle:@"Chọn video nền (lặp tắt tiếng)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            PHPickerConfiguration *cfg = [PHPickerConfiguration new]; cfg.filter = PHPickerFilter.videosFilter; cfg.selectionLimit = 1;
+            PHPickerViewController *p = [[PHPickerViewController alloc] initWithConfiguration:cfg]; p.delegate = self;
+            self->_pickApp = app;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self presentViewController:p animated:YES completion:nil]; });
+        }]];
         if ([PVXD() boolForKey:onKey])
-            [s addAction:[UIAlertAction actionWithTitle:@"Bỏ ảnh nền" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+            [s addAction:[UIAlertAction actionWithTitle:@"Bỏ nền" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
                 [PVXD() setBool:NO forKey:onKey]; PVXRefreshSurfaces();
                 [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+                [NSFileManager.defaultManager removeItemAtURL:vfile error:nil];
                 [self.tableView reloadData];
                 [PVBookUI toast:@"Đã gỡ nền đã chọn"];
             }]];
@@ -661,10 +688,45 @@ void PVXApplyPendingRestore(void) {
     UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat]; fmt.scale = 1; fmt.opaque = YES;
     UIImage *small = [[[UIGraphicsImageRenderer alloc] initWithSize:s format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) { [img drawInRect:CGRectMake(0, 0, s.width, s.height)]; }];
     BOOL ok = [UIImageJPEGRepresentation(small, 0.88) writeToURL:app ? PVXAppWallURL() : PVXWallURL() options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
+    if (ok) [NSFileManager.defaultManager removeItemAtURL:app ? PVXAppWallVideoURL() : PVXWallVideoURL() error:nil];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (ok) { [PVXD() setBool:YES forKey:app ? kAppWall : kWall]; PVXRefreshSurfaces(); }
         [self.tableView reloadData];
         [PVBookUI toast:!ok ? @"Không lưu được ảnh" : app ? @"Đã đặt ảnh nền, quay về các tab để xem" : @"Đã đặt ảnh nền, mở một khung chat để xem"];
+    });
+}
+- (void)savePickedVideo:(NSURL *)url app:(BOOL)app {
+    NSNumber *size = nil;
+    if (!url.isFileURL || ![url getResourceValue:&size forKey:NSURLFileSizeKey error:nil] ||
+        !size.unsignedLongLongValue || size.unsignedLongLongValue > 120ULL*1024*1024) {
+        dispatch_async(dispatch_get_main_queue(),^{ [PVBookUI toast:@"Chọn video hợp lệ (tối đa 120 MB)."]; });
+        return;
+    }
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+    if (asset.hasProtectedContent || ![asset tracksWithMediaType:AVMediaTypeVideo].count) {
+        dispatch_async(dispatch_get_main_queue(),^{ [PVBookUI toast:@"Video không đọc được hoặc được bảo vệ."]; });
+        return;
+    }
+    NSURL *dst = app ? PVXAppWallVideoURL() : PVXWallVideoURL();
+    NSFileManager *fm = NSFileManager.defaultManager;
+    [fm removeItemAtURL:dst error:nil];
+    NSError *err = nil;
+    BOOL ok = [fm copyItemAtURL:url toURL:dst error:&err];
+    if (ok) {
+        [fm setAttributes:@{NSFileProtectionKey: NSFileProtectionCompleteUntilFirstUserAuthentication} ofItemAtPath:dst.path error:nil];
+        AVAssetImageGenerator *gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
+        gen.appliesPreferredTrackTransform = YES;
+        gen.maximumSize = CGSizeMake(1280, 1280);
+        CGImageRef cg = [gen copyCGImageAtTime:CMTimeMakeWithSeconds(0.1, 600) actualTime:NULL error:nil];
+        if (cg) {
+            UIImage *poster = [UIImage imageWithCGImage:cg]; CGImageRelease(cg);
+            [UIImageJPEGRepresentation(poster, 0.82) writeToURL:app ? PVXAppWallURL() : PVXWallURL() options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
+        }
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (ok) { [PVXD() setBool:YES forKey:app ? kAppWall : kWall]; PVXRefreshSurfaces(); }
+        [self.tableView reloadData];
+        [PVBookUI toast:!ok ? @"Không lưu được video nền." : app ? @"Đã đặt video nền cả app" : @"Đã đặt video nền khung chat"];
     });
 }
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
@@ -672,6 +734,13 @@ void PVXApplyPendingRestore(void) {
     if (!results.count) return;
     NSItemProvider *ip = results.firstObject.itemProvider;
     BOOL app = _pickApp;
+    if ([ip hasItemConformingToTypeIdentifier:UTTypeMovie.identifier]) {
+        [ip loadFileRepresentationForTypeIdentifier:UTTypeMovie.identifier completionHandler:^(NSURL *url, NSError *err) {
+            if (!url || err) { dispatch_async(dispatch_get_main_queue(),^{ [PVBookUI toast:@"Không tải được video đã chọn."]; }); return; }
+            [self savePickedVideo:url app:app];
+        }];
+        return;
+    }
     void (^fallbackFile)(void) = ^{
         if (![ip hasItemConformingToTypeIdentifier:UTTypeImage.identifier]) {
             dispatch_async(dispatch_get_main_queue(),^{ [PVBookUI toast:@"Không đọc được ảnh đã chọn."]; });
