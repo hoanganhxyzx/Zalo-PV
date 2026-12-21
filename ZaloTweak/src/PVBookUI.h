@@ -27,11 +27,11 @@
 + (void)addQuickButtonTo:(UIViewController *)vc;
 @end
 
-UIColor *PVBizOrange(void);
+FOUNDATION_EXPORT UIColor *PVBizOrange(void);
 /// Rounded, tinted background for Zalỏ's own buttons (solid, so the colour and icon always show).
 /// `tint` nil leaves the background clear.
 FOUNDATION_EXPORT void PVApplyGlass(UIView *view, CGFloat radius, UIColor *tint);
-UIViewController *PVBizTop(void);
+FOUNDATION_EXPORT UIViewController *PVBizTop(void);
 /// "350k", "1,2tr", "350.000 đ" → 350000 etc.; NAN when it is not a clear amount.
 FOUNDATION_EXPORT double PVParseMoney(NSString *s);
 

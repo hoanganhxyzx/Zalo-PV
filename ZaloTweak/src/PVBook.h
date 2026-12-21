@@ -56,5 +56,5 @@ extern NSString *const PVBizQuickButtonChanged;
 + (BOOL)insertText:(NSString *)text;
 @end
 
-NSString *PVMoney(double v);
-NSString *PVBookFold(NSString *s);   // lowercase, no diacritics
+FOUNDATION_EXPORT NSString *PVMoney(double v);
+FOUNDATION_EXPORT NSString *PVBookFold(NSString *s);   // lowercase, no diacritics
