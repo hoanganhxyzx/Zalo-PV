@@ -7,6 +7,7 @@
 // Foundation, either version 3 of the License, or (at your option) any later
 // version. See the LICENSE file at the root of this repository.
 
+#import "PVStyle.h"
 #import "PVBookUI.h"
 #include <math.h>
 #import "PVBook.h"
@@ -910,6 +911,7 @@ static char kCardKey;
 
 static char kQuickKey;
 + (void)addQuickButtonTo:(UIViewController *)vc {
+    PVStyleRememberMe(vc);
     UIView *host = vc.viewIfLoaded;
     if (!host.window) return;
     [PVBook shared];   // registers defaults

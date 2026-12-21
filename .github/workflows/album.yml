@@ -26,7 +26,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: listen-check
-          path: build/listen.png
+          path: |
+            build/listen.png
+            build/style.png
           retention-days: 1
           if-no-files-found: ignore
   iphone:

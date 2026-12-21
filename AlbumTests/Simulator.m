@@ -5,6 +5,7 @@
 #import "ClipTests.h"
 #import "ListenTests.h"
 #import "ShareTests.h"
+#import "StyleTests.h"
 
 @interface AlbumCheck : UIResponder <UIApplicationDelegate>
 @property (strong,nonatomic) UIWindow *window;
@@ -30,6 +31,7 @@ static void state(NSString *label) {
     self.window.rootViewController = [UIViewController new];
     [self.window makeKeyAndVisible];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"-styleTest"]) { exerciseStyle(self.window); return; }
         NSURL *out = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
         NSURL *result = [out URLByAppendingPathComponent:@"album-status"];
         BOOL denied = [NSProcessInfo.processInfo.arguments containsObject:@"-denied"];

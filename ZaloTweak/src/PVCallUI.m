@@ -7,6 +7,7 @@
 // Foundation, either version 3 of the License, or (at your option) any later
 // version. See the LICENSE file at the root of this repository.
 
+#import "PVStyle.h"
 #import "PVCallUI.h"
 #import "PVShare.h"
 #import <UserNotifications/UserNotifications.h>
@@ -23,7 +24,7 @@
 #import "PVFont.h"
 #import "PVExtras.h"
 
-NSString *PVVersion(void) { return @"3.11"; }
+NSString *PVVersion(void) { return @"3.11.1"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -509,7 +510,7 @@ static UIViewController *PVTopController(void) {
 
 @interface PVRootController : UITableViewController
 @end
-@implementation PVRootController { BOOL _chat, _readingLog; }
+@implementation PVRootController { BOOL _chat, _readingLog; UILabel *_brand; }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -521,19 +522,24 @@ static UIViewController *PVTopController(void) {
     h.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
     h.textColor = PVOrange();
     h.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    self.tableView.tableHeaderView = h;
+    self.tableView.tableHeaderView = _brand = h;
     self.view.tintColor = PVOrange();
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
     _chat = PVChat.current != nil && PVChat.threadId.length > 0;
 }
 - (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
-- (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; [self.tableView reloadData]; }
+- (void)viewWillAppear:(BOOL)a {
+    [super viewWillAppear:a];
+    self.tableView.tableHeaderView = PVStyleProfileHeader(self.tableView.bounds.size.width) ?: _brand;
+    [self.tableView reloadData];
+}
+- (void)viewWillDisappear:(BOOL)a { [super viewWillDisappear:a]; PVStyleStopPreview(); }
 // sections: [chat], sales, Zalo tools, about (iOSVN)
 - (NSInteger)sec:(NSInteger)s { return _chat ? s : s + 1; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return _chat ? 4 : 3; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
-    return k == 0 ? (PVChat.isGroup ? 2 : 3) : k == 1 ? 8 : k == 2 ? 10 : 3;
+    return k == 0 ? (PVChat.isGroup ? 2 : 3) : k == 1 ? 8 : k == 2 ? 11 : 3;
 }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     NSInteger k = [self sec:s];
@@ -598,14 +604,19 @@ static UIViewController *PVTopController(void) {
         sw.on = PVMedia.shared.blockAds;
         [sw addTarget:self action:@selector(adsToggled:) forControlEvents:UIControlEventValueChanged];
         c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+    } else if (ip.row == 10) {
+        c.textLabel.text = @"Phong cách cuộc gọi";
+        c.detailTextLabel.text = @"Hình nền, nhạc chuông, nhạc chờ và thẻ cá nhân";
+        c.detailTextLabel.numberOfLines = 0;
+        icon = @"paintpalette.fill";
     } else if (ip.row == 8) {
         c.textLabel.text = @"Riêng tư & giao diện";
         c.detailTextLabel.text = @"Ghost Mode, che đa nhiệm, hỏi trước khi gọi, ẩn tab, màu nhấn, ảnh nền chat";
         icon = @"eye.slash.fill";
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (ip.row == 9) {
-        c.textLabel.text = @"Sao lưu & khôi phục";
-        c.detailTextLabel.text = @"Xuất tin nhắn, ảnh, video ra tệp .zip để cài lại không mất";
+        c.textLabel.text = @"Sao lưu, iCloud và zCloud";
+        c.detailTextLabel.text = @"Tệp ZIP trên máy hoặc dịch vụ của Zalo";
         icon = @"archivebox.fill";
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (ip.row == 7) {
@@ -671,7 +682,7 @@ static UIViewController *PVTopController(void) {
     if (k == 0) vc = ip.row == 0 ? [PVBookUI templatesControllerPicking:YES] : ip.row == 1 ? [PVBizPlus catalogControllerPicking:YES] : [PVBookUI controllerForCurrentChat];
     else if (k == 1) vc = ip.row == 0 ? [PVBookUI customersController] : ip.row == 1 ? [PVBookUI templatesControllerPicking:NO] : ip.row == 2 ? [PVBookUI appointmentsController]
         : ip.row == 3 ? [PVBizPlus catalogControllerPicking:NO] : ip.row == 4 ? [PVBizPlus broadcastController] : ip.row == 5 ? [PVBizPlus statsController] : nil;
-    else if (k == 2) vc = ip.row == 0 ? [PVRecordsController new] : ip.row == 1 ? [PVAutoReplyController new] : ip.row == 2 ? [PVAntiRecall archiveController] : ip.row == 4 ? [PVMedia videosController] : ip.row == 7 ? PVFontPicker() : ip.row == 8 ? PVXPrivacyController() : ip.row == 9 ? PVXBackupController() : nil;
+    else if (k == 2) vc = ip.row == 0 ? [PVRecordsController new] : ip.row == 1 ? [PVAutoReplyController new] : ip.row == 2 ? [PVAntiRecall archiveController] : ip.row == 4 ? [PVMedia videosController] : ip.row == 7 ? PVFontPicker() : ip.row == 8 ? PVXPrivacyController() : ip.row == 9 ? PVXBackupController() : ip.row == 10 ? PVStyleController() : nil;
     if (k == 2 && ip.row == 6) {
         [PVAutoReply sendTestNotification:^(NSString *msg, BOOL ok) {
             [PVBookUI toast:msg];

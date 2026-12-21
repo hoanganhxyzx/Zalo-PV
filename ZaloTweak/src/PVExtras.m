@@ -7,6 +7,7 @@
 // Foundation, either version 3 of the License, or (at your option) any later
 // version. See the LICENSE file at the root of this repository.
 
+#import "PVStyle.h"
 #import "PVExtras.h"
 #import "PVBookUI.h"
 #import "PVLog.h"
@@ -178,7 +179,7 @@ static BOOL PVXSkip(NSString *rel) {
     NSString *l = rel.lowercaseString;
     for (NSString *p in @[ @"library/caches", @"library/splashboard", @"library/webkit", @"library/saved application state",
                            @"library/cookies", @"library/httpstorages", @"library/logs", @"documents/logs", @"tmp",
-                           @"library/pvrestore", @"documents/pvbackup", @"library/application support/com.crashlytics",
+                           @"library/pvrestore", @"documents/pvbackup", @"library/application support/pvappearance", @"library/application support/com.crashlytics",
                            @"library/application support/firebase", @"library/application support/google" ])
         if ([l isEqualToString:p] || [l hasPrefix:[p stringByAppendingString:@"/"]]) return YES;
     return [l hasSuffix:@".lock"] || [l containsString:@"/caches/"] || [l containsString:@"/cache/"];
@@ -236,7 +237,7 @@ static NSURL *PVXMakeBackup(NSString **problem, unsigned long long *bytesOut,
     NSDateFormatter *df = [NSDateFormatter new]; df.dateFormat = @"yyyyMMdd-HHmm";
     NSString *name = [@"ZaloBackup-" stringByAppendingString:[df stringFromDate:NSDate.date]];
     NSURL *outDir = [[PVXHome() URLByAppendingPathComponent:@"Documents"] URLByAppendingPathComponent:@"PVBackup" isDirectory:YES];
-    [fm removeItemAtURL:outDir error:nil];
+    name = [name stringByAppendingFormat:@"-%@", [NSUUID.UUID.UUIDString substringToIndex:8]];
     [fm createDirectoryAtURL:outDir withIntermediateDirectories:YES attributes:nil error:nil];
     NSURL *zip = [outDir URLByAppendingPathComponent:[name stringByAppendingPathExtension:@"zip"]];
     FILE *o = fopen(zip.path.fileSystemRepresentation, "wb");
@@ -707,13 +708,14 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
 
 @interface PVXBackupCtl : UITableViewController <UIDocumentPickerDelegate>
 @end
-@implementation PVXBackupCtl { BOOL _busy; NSString *_status; }
+@implementation PVXBackupCtl { BOOL _busy; NSString *_status; __weak UIDocumentPickerViewController *_exportPicker; NSURL *_exportFile; }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
-- (void)viewDidLoad { [super viewDidLoad]; self.title = @"Sao lưu & khôi phục"; self.view.tintColor = PVBizOrange(); }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
+- (void)viewDidLoad { [super viewDidLoad]; self.title = @"Tệp, iCloud và zCloud"; self.view.tintColor = PVBizOrange(); }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 3; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 1; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"Gói tin nhắn, ảnh, video và cài đặt của Zalo trên máy này thành một tệp .zip, rồi bạn chọn nơi lưu (Tệp, iCloud Drive, Google Drive…). Bộ nhớ đệm không được gói. Cần trống dung lượng bằng cỡ dữ liệu Zalo. Từ iOS 26, bạn thoát Zalỏ trong lúc chờ cũng được: iPhone hiện thanh tiến độ và sao lưu vẫn chạy tiếp.";
+    if (s == 2) return @"Cá nhân → zCloud. Quản lý gói và đồng bộ trong Zalo. Dịch vụ này tách biệt với tệp ZIP của PV.";
+    if (s == 0) return @"Gói tin nhắn, ảnh, video và cài đặt của Zalo trên máy này thành một tệp .zip, rồi bạn chọn nơi lưu (Tệp, iCloud Drive, Google Drive…). Giữ tệp riêng tư vì có dữ liệu cá nhân. Bộ nhớ đệm và tệp phong cách PV được bỏ qua. Cần trống dung lượng bằng cỡ dữ liệu Zalo. Từ iOS 26, bạn thoát Zalỏ trong lúc chờ cũng được: iPhone hiện thanh tiến độ và sao lưu vẫn chạy tiếp.";
     return @"Chọn tệp .zip đã xuất. Zalỏ giải nén trước, rồi đặt dữ liệu vào chỗ ở lần mở Zalỏ tiếp theo. Dữ liệu hiện có sẽ bị thay bằng bản sao lưu. Nên đăng nhập đúng tài khoản cũ trước khi khôi phục.";
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -722,6 +724,18 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
     c.textLabel.textColor = PVBizOrange();
     c.detailTextLabel.numberOfLines = 0; c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     c.imageView.tintColor = PVBizOrange();
+    if (ip.section == 2) {
+        c.textLabel.text = @"zCloud của Zalo";
+        c.imageView.image = [UIImage systemImageNamed:@"cloud.fill"];
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        return c;
+    }
+    if (ip.section == 0) {
+        NSDate *last = [NSUserDefaults.standardUserDefaults objectForKey:@"pv.export.date"];
+        c.detailTextLabel.text = [last isKindOfClass:NSDate.class] ?
+            [@"Lần xuất gần nhất · " stringByAppendingString:[NSDateFormatter localizedStringFromDate:last dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle]] :
+            @"Chọn iCloud Drive hoặc thư mục trong Tệp";
+    }
     c.textLabel.text = ip.section == 0 ? @"Xuất bản sao lưu (.zip)" : @"Khôi phục từ tệp .zip";
     c.imageView.image = [UIImage systemImageNamed:ip.section == 0 ? @"archivebox.fill" : @"arrow.down.doc.fill"];
     if (_busy && _status) {
@@ -742,6 +756,7 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
     if (_busy) { [PVBookUI toast:@"Đang xử lý, chờ chút"]; return; }
+    if (ip.section == 2) { PVStyleService(self,YES); return; }
     if (ip.section == 0) {
         [self setBusy:YES status:@"Đang gom tin nhắn, ảnh, video…"];
         __weak typeof(self) weakSelf = self;
@@ -757,11 +772,12 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
             finish(zip != nil);
             dispatch_async(dispatch_get_main_queue(), ^{
                 PVXBackupCtl *me = weakSelf;
-                if (!me) return;
+                if (!me) { if (zip) [NSFileManager.defaultManager removeItemAtURL:zip error:nil]; return; }
                 [me setBusy:NO status:nil];
                 if (!zip) { [PVBookUI toast:problem ?: @"Không tạo được bản sao lưu"]; return; }
                 [PVBookUI toast:[NSString stringWithFormat:@"Đã tạo bản sao lưu %.0f MB, chọn nơi lưu", bytes / 1048576.0]];
                 UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[ zip ] asCopy:YES];
+                me->_exportPicker = p; me->_exportFile = zip;
                 p.delegate = me;
                 [me presentViewController:p animated:YES completion:nil];
             });
@@ -775,13 +791,11 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)c didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *u = urls.firstObject;
-    // The export picker also reports here: the copy in Documents is no longer needed.
-    NSURL *ours = [[PVXHome() URLByAppendingPathComponent:@"Documents"] URLByAppendingPathComponent:@"PVBackup" isDirectory:YES];
-    if (c.documentPickerMode == UIDocumentPickerModeExportToService || !u) {
-        [NSFileManager.defaultManager removeItemAtURL:ours error:nil];
-        if (u) [PVBookUI toast:@"Đã lưu bản sao lưu"];
+    if (c == _exportPicker) {
+        [self finishExport:u];
         return;
     }
+    if (!u) return;
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Khôi phục bản sao lưu?"
         message:@"Tin nhắn, ảnh, video và cài đặt Zalo hiện có trên máy này sẽ bị thay bằng dữ liệu trong tệp. Không hoàn tác được."
         preferredStyle:UIAlertControllerStyleAlert];
@@ -790,8 +804,18 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
     [self presentViewController:a animated:YES completion:nil];
 }
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)c {
-    if (c.documentPickerMode == UIDocumentPickerModeExportToService)
-        [NSFileManager.defaultManager removeItemAtURL:[[PVXHome() URLByAppendingPathComponent:@"Documents"] URLByAppendingPathComponent:@"PVBackup" isDirectory:YES] error:nil];
+    if (c == _exportPicker) [self finishExport:nil];
+}
+- (void)finishExport:(NSURL *)destination {
+    if (_exportFile && ![destination.URLByStandardizingPath isEqual:_exportFile.URLByStandardizingPath])
+        [NSFileManager.defaultManager removeItemAtURL:_exportFile error:nil];
+    _exportFile = nil;
+    _exportPicker = nil;
+    if (destination) {
+        [NSUserDefaults.standardUserDefaults setObject:NSDate.date forKey:@"pv.export.date"];
+        [self.tableView reloadData];
+        [PVBookUI toast:@"Đã xuất tệp sao lưu"];
+    }
 }
 - (void)restoreFrom:(NSURL *)u {
     [self setBusy:YES status:@"Đang giải nén bản sao lưu…"];

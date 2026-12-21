@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#import "PVStyle.m"
+
+// Standalone, generated media and synthetic state transitions only.
+static __weak UIWindow *styleWindow;
+UIViewController *PVBizTop(void) { return styleWindow.rootViewController; }
+@interface FixtureLine : NSObject
+@property(nonatomic,strong) NSUUID *UUID;
+@property(nonatomic) BOOL isOutgoing, hasConnected, isOnHold, hasEnded;
+@end
+@implementation FixtureLine
+@end
+@interface FixtureLines : NSObject
+@property(nonatomic,strong) NSArray *calls;
+@end
+@implementation FixtureLines
+@end
+
+static void styleResult(NSString *status) {
+    NSURL *dir = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    [status writeToURL:[dir URLByAppendingPathComponent:@"style-status"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+static void awaitStyle(NSInteger tries, BOOL (^ready)(void), void (^then)(BOOL)) {
+    if (ready()) { then(YES); return; }
+    if (!tries) { then(NO); return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/10),dispatch_get_main_queue(),^{ awaitStyle(tries-1,ready,then); });
+}
+#define CHECKSTYLE(cond,detail) if (!(cond)) { styleResult(@"FAIL " detail); return; }
+static void exerciseStyle(UIWindow *window) {
+    styleWindow = window;
+    NSURL *dir = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *wav = [NSBundle.mainBundle URLForResource:@"audio" withExtension:@"wav"];
+    NSURL *jpg = [dir URLByAppendingPathComponent:@"fixture.jpg"];
+    UIGraphicsImageRenderer *canvas = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(300,140)];
+    UIImage *picture = [canvas imageWithActions:^(UIGraphicsImageRendererContext *context){
+        [UIColor.systemIndigoColor setFill]; UIRectFill(CGRectMake(0,0,300,140));
+        [UIColor.systemOrangeColor setFill]; [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(180,-20,164,164)] fill];
+    }];
+    [UIImageJPEGRepresentation(picture,.95) writeToURL:jpg atomically:YES];
+    for (NSInteger i=0; i<6; i++) {
+        CHECKSTYLE(!PVStoreAsset((PVAsset)i,i<3?jpg:wav),@"asset import");
+    }
+    CHECKSTYLE(PVStoreAsset(PVRingtone,jpg) && PVLoadPlayer(PVLocalAsset(PVRingtone)),@"reject wrong audio without overwriting");
+    CHECKSTYLE(PVStoreAsset(PVRingingImage,wav) && PVStylePicture(PVLocalAsset(PVRingingImage),120),@"reject wrong image");
+    UITableViewController *page = (id)PVStyleController();
+    window.rootViewController = [[UINavigationController alloc] initWithRootViewController:page];
+    [window makeKeyAndVisible]; [window layoutIfNeeded];
+    CHECKSTYLE(page.tableView.numberOfSections == 5 && page.tableView.tableHeaderView,@"menu");
+    FixtureLines *lines = [FixtureLines new];
+    FixtureLine *line = [FixtureLine new];
+    line.UUID = NSUUID.UUID; lines.calls = @[line];
+    CXCallObserver *observer = (id)lines;
+    CXCall *call = (id)line;
+    PVStyleEngine *e = PVStyleEngine.shared;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults removeObjectForKey:PVStyleActive];
+    PVStyleKnownCall(line.UUID,observer);
+    CHECKSTYLE(e.phase == PVIdle && !e.player && !e.wall,@"default off");
+    [defaults setBool:YES forKey:PVStyleActive];
+    [page.tableView reloadData]; [window layoutIfNeeded];
+    [e.known removeAllObjects]; PVStyleCallsChanged(observer,call);
+    CHECKSTYLE(e.phase == PVIdle,@"unrelated call");
+    PVStyleKnownCall(line.UUID,observer);
+    awaitStyle(80,^BOOL{ return e.player.isPlaying && e.wall.window; },^(BOOL ok){
+        CHECKSTYLE(ok && e.phase == PVIncoming && !e.wall.userInteractionEnabled,@"ring");
+        line.hasConnected = YES; PVStyleCallsChanged(observer,call);
+        CHECKSTYLE(e.phase == PVConnected && !e.player,@"answer stops audio");
+        awaitStyle(50,^BOOL{ return e.wall.window != nil; },^(BOOL shown){
+            CHECKSTYLE(shown && !e.player,@"talk image");
+            line.isOnHold = YES; PVStyleCallsChanged(observer,call);
+            CHECKSTYLE(!e.wall && !e.player,@"on hold");
+            line.isOnHold = NO; line.hasConnected = NO; line.isOutgoing = YES;
+            PVStyleCallsChanged(observer,call);
+            awaitStyle(80,^BOOL{ return e.player.isPlaying && e.wall.window; },^(BOOL waiting){
+                CHECKSTYLE(waiting && e.phase == PVOutgoing,@"outgoing");
+                [e suspend:nil]; CHECKSTYLE(!e.wall && !e.player,@"background");
+                [e resume:nil]; CHECKSTYLE(e.phase == PVOutgoing,@"return");
+                lines.calls = @[line,[FixtureLine new]]; [e refresh];
+                CHECKSTYLE(e.phase == PVIdle && !e.player && !e.wall,@"second call");
+                lines.calls = @[line]; [e refresh];
+                line.hasEnded = YES; PVStyleCallsChanged(observer,call);
+                CHECKSTYLE(!e.known.count && !e.player && !e.wall,@"end");
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/2),dispatch_get_main_queue(),^{
+                    CHECKSTYLE(!e.player && !e.wall,@"stale callbacks");
+                    UIGraphicsImageRenderer *screen = [[UIGraphicsImageRenderer alloc] initWithBounds:window.bounds];
+                    NSData *png = [screen PNGDataWithActions:^(UIGraphicsImageRendererContext *context){
+                        [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:YES];
+                    }];
+                    [png writeToURL:[dir URLByAppendingPathComponent:@"style.png"] atomically:YES];
+                    [defaults removeObjectForKey:PVStyleActive];
+                    styleResult(@"PASS Style media, offline UI, opt-in, unrelated, ring, answer, hold, outgoing, background, multiple, end");
+                });
+            });
+        });
+    });
+}
+#undef CHECKSTYLE

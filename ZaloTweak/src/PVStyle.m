@@ -1,0 +1,483 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#import "PVStyle.h"
+#import "PVBookUI.h"
+
+#import <AVFoundation/AVFoundation.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <PhotosUI/PhotosUI.h>
+#import <ImageIO/ImageIO.h>
+#import <QuartzCore/QuartzCore.h>
+
+typedef NS_ENUM(NSInteger, PVPhase) { PVIdle, PVIncoming, PVOutgoing, PVConnected };
+typedef NS_ENUM(NSInteger, PVAsset) { PVRingingImage, PVConnectedImage, PVProfileImage, PVRingtone, PVWaiting, PVProfileMusic };
+static NSString *const PVStyleActive = @"pv.style.active.v1";
+static NSString *const PVStyleVolume = @"pv.style.volume.v1";
+static NSString *const PVStyleOpacity = @"pv.style.opacity.v1";
+
+static NSString *PVAssetTitle(PVAsset asset) {
+    return @[@"Nền khi đổ chuông",@"Nền khi đang gọi",@"Ảnh bìa cá nhân",@"Nhạc chuông đến",@"Nhạc chờ gọi đi",@"Nhạc trên thẻ cá nhân"][asset];
+}
+static NSString *PVAssetKey(PVAsset asset) { return [NSString stringWithFormat:@"pv.style.item.%ld",(long)asset]; }
+
+static NSURL *PVLocalAsset(PVAsset asset) {
+    NSURL *dir = [[NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject
+        URLByAppendingPathComponent:@"PVAppearance" isDirectory:YES];
+    return [dir URLByAppendingPathComponent:@[@"ring.jpg",@"talk.jpg",@"cover.jpg",@"ring.audio",@"wait.audio",@"profile.audio"][asset]];
+}
+static NSString *PVAssetName(PVAsset asset) {
+    NSString *name = [NSUserDefaults.standardUserDefaults stringForKey:PVAssetKey(asset)];
+    return name.length && [NSFileManager.defaultManager fileExistsAtPath:PVLocalAsset(asset).path] ? name : nil;
+}
+static float PVStyleSetting(NSString *key, float fallback, float max) {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    return [d objectForKey:key] ? MIN(max,MAX(0,[d floatForKey:key])) : fallback;
+}
+static UIImage *PVStylePicture(NSURL *file, NSInteger max) {
+    if (!file.isFileURL) return nil;
+    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)file,NULL);
+    if (!src) return nil;
+    NSDictionary *options = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways:@YES,
+        (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform:@YES,
+        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize:@(max),
+        (__bridge NSString *)kCGImageSourceShouldCacheImmediately:@YES};
+    CGImageRef cg = CGImageSourceCreateThumbnailAtIndex(src,0,(__bridge CFDictionaryRef)options);
+    CFRelease(src);
+    if (!cg) return nil;
+    UIImage *image = [UIImage imageWithCGImage:cg];
+    CGImageRelease(cg);
+    return image;
+}
+static AVAudioPlayer *PVLoadPlayer(NSURL *url) {
+    if (!url.isFileURL) return nil;
+    NSNumber *bytes = nil;
+    if (![url getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil] || !bytes.unsignedLongLongValue ||
+        bytes.unsignedLongLongValue > 40ULL*1024*1024) return nil;
+    NSData *data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil];
+    AVAudioPlayer *player = data ? [[AVAudioPlayer alloc] initWithData:data error:nil] : nil;
+    return isfinite(player.duration) && player.duration > 0 ? player : nil;
+}
+// Import only the item explicitly selected in a system picker. Do not persist
+// a security-scoped URL, original image metadata or a music library identifier.
+static NSString *PVStoreAsset(PVAsset asset, NSURL *url) {
+    if (!url.isFileURL) return @"Tệp không hợp lệ.";
+    NSData *data;
+    NSString *name;
+    if (asset < PVRingtone) {
+        UIImage *image = PVStylePicture(url,1920);
+        if (!image) return @"Không đọc được ảnh này.";
+        data = UIImageJPEGRepresentation(image,0.92);
+        name = @"Ảnh đã chọn";
+    } else {
+        if (!PVLoadPlayer(url)) return @"Chọn tệp âm thanh phát được, tối đa 40 MB.";
+        data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:nil];
+        name = @"Âm thanh đã chọn";
+    }
+    NSURL *dest = PVLocalAsset(asset);
+    [NSFileManager.defaultManager createDirectoryAtURL:dest.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+    [dest.URLByDeletingLastPathComponent setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+    if (!data.length || ![data writeToURL:dest options:NSDataWritingAtomic|NSDataWritingFileProtectionComplete error:nil])
+        return @"Không lưu được tệp. Hãy kiểm tra dung lượng iPhone.";
+    [NSUserDefaults.standardUserDefaults setObject:name forKey:PVAssetKey(asset)];
+    return nil;
+}
+
+@interface PVStyleEngine : NSObject
++ (instancetype)shared;
+@property(nonatomic,weak) CXCallObserver *calls;
+@property(nonatomic,strong) NSMutableSet<NSUUID *> *known;
+@property(nonatomic,strong) NSUUID *current;
+@property(nonatomic) PVPhase phase;
+@property(nonatomic,strong) UIImageView *wall;
+@property(nonatomic,strong) AVAudioPlayer *player;
+@property(nonatomic) NSUInteger generation, audition;
+@property(nonatomic) BOOL blocked;
+- (void)refresh;
+- (void)stopPreview;
+- (void)preview:(PVAsset)asset;
+@end
+
+@implementation PVStyleEngine
++ (instancetype)shared {
+    static PVStyleEngine *engine;
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        engine = [PVStyleEngine new];
+        engine.known = [NSMutableSet set];
+        NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+        [nc addObserver:engine selector:@selector(suspend:) name:UIApplicationWillResignActiveNotification object:nil];
+        [nc addObserver:engine selector:@selector(resume:) name:UIApplicationDidBecomeActiveNotification object:nil];
+        [nc addObserver:engine selector:@selector(interrupt:) name:AVAudioSessionInterruptionNotification object:nil];
+        [nc addObserver:engine selector:@selector(route:) name:AVAudioSessionRouteChangeNotification object:nil];
+    });
+    return engine;
+}
+- (void)suspend:(NSNotification *)n { [self clear]; }
+- (void)resume:(NSNotification *)n { [self refresh]; }
+- (void)interrupt:(NSNotification *)n {
+    if ([n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan)
+        dispatch_async(dispatch_get_main_queue(),^{ [self silence]; });
+}
+- (void)route:(NSNotification *)n {
+    if ([n.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue] == AVAudioSessionRouteChangeReasonOldDeviceUnavailable)
+        dispatch_async(dispatch_get_main_queue(),^{ [self silence]; });
+}
+- (void)silence {
+    _audition++;
+    [_player stop]; _player = nil;
+}
+- (void)clear {
+    _generation++;
+    [self silence];
+    [_wall removeFromSuperview]; _wall = nil; _phase = PVIdle; _current = nil;
+}
+- (void)stopPreview { if (_phase == PVIdle) [self silence]; }
+- (void)play:(PVAsset)asset preview:(BOOL)preview {
+    [self silence];
+    if (!PVAssetName(asset).length) return;
+    NSUInteger token = _audition;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        AVAudioPlayer *player = PVLoadPlayer(PVLocalAsset(asset));
+        dispatch_async(dispatch_get_main_queue(),^{
+            if (token != self.audition || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+            if (preview && (self.blocked || self.phase != PVIdle)) return;
+            if (!preview && self.phase != PVIncoming && self.phase != PVOutgoing) return;
+            // Leave the application's call session, microphone and output route alone.
+            player.volume = PVStyleSetting(PVStyleVolume,0.35f,1);
+            player.numberOfLoops = preview ? 0 : -1;
+            if (!player || ![player play]) {
+                if (preview) [PVBookUI toast:@"Không phát được âm thanh lúc này."];
+                return;
+            }
+            self.player = player;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(preview ? 30 : 90)*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+                if (token == self.audition) [self silence];
+            });
+        });
+    });
+}
+- (void)preview:(PVAsset)asset {
+    if (_blocked || _phase != PVIdle) { [PVBookUI toast:@"Chờ cuộc gọi kết thúc để nghe thử."]; return; }
+    [self play:asset preview:YES];
+}
+- (void)show:(PVPhase)phase identifier:(NSUUID *)identifier window:(UIWindow *)window {
+    if (_phase == phase && [_current isEqual:identifier] && (!_wall || _wall.window == window)) return;
+    [self clear];
+    if (phase == PVIdle || !window || window.hidden) return;
+    _phase = phase; _current = identifier;
+    NSUInteger ticket = _generation;
+    PVAsset imageAsset = phase == PVConnected ? PVConnectedImage : PVRingingImage;
+    if (PVAssetName(imageAsset).length) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+            UIImage *picture = PVStylePicture(PVLocalAsset(imageAsset),1600);
+            dispatch_async(dispatch_get_main_queue(),^{
+                if (ticket != self.generation || !picture || !window.isKeyWindow || window.hidden) return;
+                UIImageView *wall = [[UIImageView alloc] initWithImage:picture];
+                wall.frame = window.bounds;
+                wall.accessibilityElementsHidden = YES;
+                wall.userInteractionEnabled = NO;
+                wall.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+                wall.contentMode = UIViewContentModeScaleAspectFill;
+                wall.clipsToBounds = YES;
+                wall.alpha = 0;
+                self.wall = wall;
+                [window addSubview:wall];
+                [UIView animateWithDuration:UIAccessibilityIsReduceMotionEnabled()?0:0.22 animations:^{
+                    wall.alpha = PVStyleSetting(PVStyleOpacity,0.28f,0.5f);
+                }];
+            });
+        });
+    }
+    if (phase != PVConnected) [self play:(phase == PVIncoming ? PVRingtone : PVWaiting) preview:NO];
+}
+- (void)refresh {
+    CXCall *live = nil;
+    NSUInteger count = 0;
+    for (CXCall *c in _calls.calls) {
+        if (c.hasEnded) continue;
+        live = c; count++;
+    }
+    _blocked = count > 0;
+    if (count != 1 || live.isOnHold || ![_known containsObject:live.UUID] ||
+        ![NSUserDefaults.standardUserDefaults boolForKey:PVStyleActive] ||
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+        [self clear]; return;
+    }
+    UIWindow *window = PVBizTop().viewIfLoaded.window;
+    if (!window.isKeyWindow || window.windowLevel != UIWindowLevelNormal) { [self clear]; return; }
+    PVPhase phase = live.hasConnected ? PVConnected : (live.isOutgoing ? PVOutgoing : PVIncoming);
+    [self show:phase identifier:live.UUID window:window];
+}
+@end
+
+void PVStyleKnownCall(NSUUID *identifier, CXCallObserver *calls) {
+    if (!identifier || !calls) return;
+    PVStyleEngine *e = PVStyleEngine.shared;
+    e.calls = calls;
+    [e.known addObject:identifier];
+    [e refresh];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,120*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+        for (CXCall *c in e.calls.calls) if (!c.hasEnded && [identifier isEqual:c.UUID]) return;
+        [e.known removeObject:identifier];
+    });
+}
+void PVStyleCallsChanged(CXCallObserver *calls, CXCall *changed) {
+    PVStyleEngine *engine = PVStyleEngine.shared;
+    engine.calls = calls;
+    if (changed.hasEnded) [engine.known removeObject:changed.UUID];
+    if (changed.hasEnded || changed.hasConnected || changed.isOnHold) [engine silence];
+    [engine refresh];
+}
+
+void PVStyleStopPreview(void) { [PVStyleEngine.shared stopPreview]; }
+
+static __weak UIViewController *profileTab;
+void PVStyleRememberMe(UIViewController *vc) { profileTab = vc; }
+
+static UITabBarController *PVFindTabs(UIViewController *root) {
+    if ([root isKindOfClass:UITabBarController.class]) return (UITabBarController *)root;
+    for (UIViewController *child in root.childViewControllers) {
+        UITabBarController *tabs = PVFindTabs(child);
+        if (tabs) return tabs;
+    }
+    return nil;
+}
+void PVStyleService(UIViewController *owner, BOOL cloud) {
+    NSString *title = cloud ? @"zCloud" : @"zStyle";
+    NSString *message = cloud ? @"Vào Cá nhân → zCloud để xem gói và quản lý dữ liệu trên Zalo. Tệp ZIP của PV không đồng bộ với zCloud." :
+        @"Vào Cá nhân → zStyle để chọn hiệu ứng công khai theo gói của tài khoản. Ảnh và nhạc đã chọn ở PV chỉ dùng trên máy này.";
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+    UITabBarController *tabs = PVFindTabs(owner.view.window.rootViewController);
+    UIViewController *target = profileTab;
+    while (target && target.parentViewController != tabs) target = target.parentViewController;
+    for (UIViewController *item in tabs.viewControllers) {
+        if (target) break;
+        if ([@[@"cá nhân",@"me",@"personal"] containsObject:item.tabBarItem.title.lowercaseString ?: @""]) target = item;
+    }
+    if (tabs && target && [tabs.viewControllers containsObject:target] && owner.navigationController.presentingViewController) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"Đến tab Cá nhân" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            [owner.navigationController dismissViewControllerAnimated:YES completion:^{
+                if ([tabs.viewControllers containsObject:target]) tabs.selectedViewController = target;
+            }];
+        }]];
+    }
+    [alert addAction:[UIAlertAction actionWithTitle:@"Xem hướng dẫn của Zalo" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+        NSString *path = cloud ? @"dich-vu-nang-cao/giai-dap-ve-zcloud/phan-biet-zcloud-va-my-documents-tren-zalo/" :
+            @"quan-ly-tai-khoan-zalo/tai-khoan/zstyle-tuy-chinh-tai-khoan-noi-bat-tren-zalo/";
+        NSURL *url = [NSURL URLWithString:[@"https://help.zalo.me/huong-dan/chuyen-muc/" stringByAppendingString:path]];
+        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
+    [owner presentViewController:alert animated:YES completion:nil];
+}
+
+static void PVLoadCover(UIImageView *view, PVAsset asset, NSInteger pixels) {
+    if (!PVAssetName(asset).length) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        UIImage *picture = PVStylePicture(PVLocalAsset(asset),pixels);
+        dispatch_async(dispatch_get_main_queue(),^{ view.image = picture; });
+    });
+}
+UIView *PVStyleProfileHeader(CGFloat width) {
+    BOOL music = PVAssetName(PVProfileMusic).length > 0;
+    if (!music && !PVAssetName(PVProfileImage).length) return nil;
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0,0,width,156)];
+    header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    UIImageView *cover = [[UIImageView alloc] initWithFrame:CGRectInset(header.bounds,20,4)];
+    cover.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    cover.contentMode = UIViewContentModeScaleAspectFill;
+    cover.clipsToBounds = YES;
+    cover.layer.cornerRadius = 22;
+    cover.backgroundColor = [UIColor colorWithRed:.89 green:.31 blue:.06 alpha:1];
+    PVLoadCover(cover,PVProfileImage,1080);
+    [header addSubview:cover];
+    UIView *scrim = [[UIView alloc] initWithFrame:cover.bounds];
+    scrim.backgroundColor = [UIColor.blackColor colorWithAlphaComponent:.4];
+    scrim.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [cover addSubview:scrim];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(38,21,width-76,42)];
+    title.text = @"Góc của tôi";
+    title.font = [UIFont systemFontOfSize:25 weight:UIFontWeightBold];
+    title.textColor = UIColor.whiteColor;
+    [header addSubview:title];
+    UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(38,62,width-76,19)];
+    hint.text = music ? PVAssetName(PVProfileMusic) : @"Chỉ hiển thị trên iPhone này";
+    hint.textColor = UIColor.whiteColor;
+    hint.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+    [header addSubview:hint];
+    if (music) {
+        for (NSUInteger i=0;i<2;i++) {
+            UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+            b.frame = CGRectMake(38+i*120,95,i?80:110,44);
+            b.backgroundColor = UIColor.whiteColor;
+            b.tintColor = UIColor.blackColor;
+            b.layer.cornerRadius = 22;
+            [b setTitle:i ? @"Dừng" : @"Phát 30 giây" forState:UIControlStateNormal];
+            [b addAction:[UIAction actionWithHandler:^(UIAction *a){
+                if (i) PVStyleStopPreview(); else [PVStyleEngine.shared preview:PVProfileMusic];
+            }] forControlEvents:UIControlEventTouchUpInside];
+            [header addSubview:b];
+        }
+    }
+    return header;
+}
+
+@interface PVThemeController : UITableViewController <PHPickerViewControllerDelegate,UIDocumentPickerDelegate>
+@property(nonatomic) PVAsset selection;
+@property(nonatomic) BOOL importing;
+@end
+@implementation PVThemeController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Phong cách của tôi";
+    self.view.tintColor = UIColor.systemOrangeColor;
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 64;
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemStop target:self action:@selector(stopMusic)];
+    [self updateHeader];
+}
+- (void)updateHeader { self.tableView.tableHeaderView = PVStyleProfileHeader(self.tableView.bounds.size.width); }
+- (void)stopMusic { PVStyleStopPreview(); }
+- (void)viewWillDisappear:(BOOL)animate { [super viewWillDisappear:animate]; [self stopMusic]; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 5; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 || s == 4 ? 1 : s == 3 ? 2 : 3; }
+- (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
+    return @[@"Cuộc gọi trong ứng dụng",@"Hình nền",@"Âm thanh",@"Thẻ cá nhân PV",@"Dịch vụ Zalo"][s];
+}
+- (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+    return @[@"Chỉ áp dụng trên máy này khi đang mở ứng dụng. Màn hình cuộc gọi của iOS giữ nguyên.",
+        @"Ảnh phủ mờ cửa sổ khi có một cuộc gọi Zalo được nhận diện, kể cả khi bạn thu nhỏ cuộc gọi.",
+        @"Chỉ bạn nghe thấy. Nhạc dừng khi kết nối. iOS có thể tạm ngưng nhạc hoặc phát cùng âm báo gốc. Nút ■ dừng nghe thử.",
+        @"Thẻ này hiện trong menu PV. Ảnh và nhạc không đăng lên trang cá nhân Zalo.",
+        @"Dùng zStyle của Zalo nếu muốn người khác thấy thay đổi."][s];
+}
+- (PVAsset)asset:(NSIndexPath *)ip {
+    if (ip.section == 1) return ip.row ? PVConnectedImage : PVRingingImage;
+    if (ip.section == 2) return ip.row ? PVWaiting : PVRingtone;
+    return ip.row ? PVProfileMusic : PVProfileImage;
+}
+- (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    c.textLabel.numberOfLines = 0;
+    c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    c.imageView.tintColor = UIColor.systemOrangeColor;
+    c.selectionStyle = UITableViewCellSelectionStyleNone;
+    if (ip.section == 0) {
+        c.textLabel.text = @"Bật nền và nhạc";
+        UISwitch *toggle = [UISwitch new];
+        toggle.onTintColor = UIColor.systemOrangeColor;
+        toggle.on = [NSUserDefaults.standardUserDefaults boolForKey:PVStyleActive];
+        [toggle addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];
+        c.accessoryView = toggle;
+    } else if (ip.row == 2) {
+        BOOL volume = ip.section == 2;
+        c.textLabel.text = volume ? @"Âm lượng" : @"Độ đậm ảnh";
+        UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(0,0,MIN(160,t.bounds.size.width*.36),44)];
+        slider.tag = ip.section;
+        slider.maximumValue = volume ? 1 : .5;
+        slider.value = PVStyleSetting(volume?PVStyleVolume:PVStyleOpacity,volume ? .35 : .28,slider.maximumValue);
+        slider.accessibilityLabel = c.textLabel.text;
+        [slider addTarget:self action:@selector(slide:) forControlEvents:UIControlEventValueChanged];
+        c.accessoryView = slider;
+    } else {
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        c.selectionStyle = UITableViewCellSelectionStyleDefault;
+        if (ip.section == 4) {
+            c.textLabel.text = @"zStyle của Zalo";
+            c.imageView.image = [UIImage systemImageNamed:@"sparkles"];
+        } else {
+            PVAsset asset = [self asset:ip];
+            c.textLabel.text = PVAssetTitle(asset);
+            c.detailTextLabel.text = PVAssetName(asset) ?: (asset < PVRingtone ? @"Chọn từ Ảnh" : @"Chọn từ Tệp");
+            UIImageView *icon = [[UIImageView alloc] initWithFrame:CGRectMake(0,0,40,40)];
+            icon.contentMode = UIViewContentModeScaleAspectFill;
+            icon.layer.cornerRadius = 9; icon.clipsToBounds = YES;
+            icon.image = [UIImage systemImageNamed:asset < PVRingtone ? @"photo" : @"music.note"];
+            if (asset < PVRingtone) PVLoadCover(icon,asset,130);
+            c.accessoryView = icon;
+        }
+    }
+    return c;
+}
+- (void)toggle:(UISwitch *)s {
+    [NSUserDefaults.standardUserDefaults setBool:s.on forKey:PVStyleActive];
+    [PVStyleEngine.shared refresh];
+}
+- (void)slide:(UISlider *)s {
+    if (s.tag == 2) {
+        [NSUserDefaults.standardUserDefaults setFloat:s.value forKey:PVStyleVolume];
+        PVStyleEngine.shared.player.volume = s.value;
+    } else {
+        [NSUserDefaults.standardUserDefaults setFloat:s.value forKey:PVStyleOpacity];
+        PVStyleEngine.shared.wall.alpha = s.value;
+    }
+}
+- (void)pick:(PVAsset)asset {
+    self.selection = asset;
+    if (asset < PVRingtone) {
+        PHPickerConfiguration *config = [PHPickerConfiguration new];
+        config.filter = PHPickerFilter.imagesFilter;
+        PHPickerViewController *p = [[PHPickerViewController alloc] initWithConfiguration:config];
+        p.delegate = self;
+        [self presentViewController:p animated:YES completion:nil];
+    } else {
+        UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeAudio] asCopy:YES];
+        p.delegate = self;
+        [self presentViewController:p animated:YES completion:nil];
+    }
+}
+- (void)finished:(NSString *)error {
+    dispatch_async(dispatch_get_main_queue(),^{
+        self.importing = NO;
+        [self.tableView reloadData]; [self updateHeader];
+        if (error) [PVBookUI toast:error];
+    });
+}
+- (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    NSItemProvider *item = results.firstObject.itemProvider;
+    if (!item) return;
+    PVAsset asset = self.selection;
+    self.importing = YES;
+    [item loadFileRepresentationForTypeIdentifier:UTTypeImage.identifier completionHandler:^(NSURL *url,NSError *error){
+        [self finished:url ? PVStoreAsset(asset,url) : @"Không tải được ảnh đã chọn."];
+    }];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    self.importing = YES;
+    PVAsset asset = self.selection;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+        [self finished:PVStoreAsset(asset,url)];
+    });
+}
+- (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [t deselectRowAtIndexPath:ip animated:YES];
+    if (ip.section == 0 || ip.row == 2 || self.importing) return;
+    if (ip.section == 4) { PVStyleService(self,NO); return; }
+    PVAsset asset = [self asset:ip];
+    [self stopMusic];
+    if (!PVAssetName(asset).length) { [self pick:asset]; return; }
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:PVAssetTitle(asset) message:PVAssetName(asset) preferredStyle:UIAlertControllerStyleActionSheet];
+    if (asset >= PVRingtone) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"Nghe thử" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
+            [PVStyleEngine.shared preview:asset];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Chọn tệp khác" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [self pick:asset]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Gỡ khỏi PV" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a){
+        NSURL *url = PVLocalAsset(asset);
+        if ([NSFileManager.defaultManager fileExistsAtPath:url.path] && ![NSFileManager.defaultManager removeItemAtURL:url error:nil]) {
+            [PVBookUI toast:@"Không thể gỡ tệp."]; return;
+        }
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:PVAssetKey(asset)];
+        [PVStyleEngine.shared clear];
+        [self updateHeader]; [t reloadData];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Hủy" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = t;
+    sheet.popoverPresentationController.sourceRect = [t rectForRowAtIndexPath:ip];
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+@end
+UIViewController *PVStyleController(void) { return [[PVThemeController alloc] initWithStyle:UITableViewStyleInsetGrouped]; }

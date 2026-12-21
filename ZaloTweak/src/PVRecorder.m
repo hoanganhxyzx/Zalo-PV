@@ -7,6 +7,7 @@
 // Foundation, either version 3 of the License, or (at your option) any later
 // version. See the LICENSE file at the root of this repository.
 
+#import "PVStyle.h"
 #import "PVRecorder.h"
 #import "PVAudioTap.h"
 #import "PVLog.h"
@@ -170,6 +171,7 @@ static double PVSeconds(uint64_t machDelta) {
 }
 
 - (void)noteCall:(NSUUID *)uuid name:(NSString *)name {
+    if (uuid) dispatch_async(dispatch_get_main_queue(),^{ PVStyleKnownCall(uuid,self->_observer); });
     if (!uuid || name.length == 0) return;
     dispatch_async(dispatch_get_main_queue(), ^{ self->_names[uuid] = name; });
 }
@@ -178,6 +180,7 @@ static double PVSeconds(uint64_t machDelta) {
 - (NSString *)currentName { return _call ? (_names[_call] ?: @"Cuộc gọi Zalo") : nil; }
 
 - (void)callObserver:(CXCallObserver *)observer callChanged:(CXCall *)call {
+    PVStyleCallsChanged(observer,call);
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     if (call.hasEnded) {
         if ([call.UUID isEqual:_call]) [self finish];
