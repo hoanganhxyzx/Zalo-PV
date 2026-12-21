@@ -275,8 +275,8 @@ static void PVCollect(UIView *v, UIWindow *w, CGFloat top, BOOL inGlass, NSMutab
         if (inGlass || [v isKindOfClass:UITextField.class] || [v isKindOfClass:UISwitch.class] ||
             [v isKindOfClass:UISlider.class] || [v isKindOfClass:UISegmentedControl.class]) return;
         CGFloat cw = r.size.width, ch = r.size.height;
-        if (cw < 20 || ch < 20 || cw > 64 || ch > 56) return;
-        if (CGRectGetMinY(r) < top - 8 || CGRectGetMaxY(r) > top + 64) return;
+        if (cw < 20 || ch < 20 || cw > 66 || ch > 56) return;
+        if (CGRectGetMinY(r) < top - 18 || CGRectGetMaxY(r) > top + 64) return;
         if (CGRectGetMaxX(r) <= 0 || CGRectGetMinX(r) >= w.bounds.size.width) return;
         // Skip circular full-bleed profile photos/avatars, keep circular toolbar icon buttons.
         if (v.layer.cornerRadius >= MIN(cw,ch)*.42 && v.clipsToBounds && [v isKindOfClass:UIButton.class]) {

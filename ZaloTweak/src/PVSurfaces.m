@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "PVExtras.h"
+#import "PVLog.h"
 #import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -264,10 +265,19 @@ static UIImageView *backdrop(UIImage *image, NSURL *videoURL, BOOL soften) {
 @property(nonatomic,strong) NSHashTable<PVPane *> *rows;
 @property(nonatomic) BOOL glassEnabled, updating;
 @end
-static BOOL neutral(UIColor *color) {
-    CGFloat r=0,g=0,b=0,a=0;
-    return [color getRed:&r green:&g blue:&b alpha:&a] && a>.45 && MAX(r,MAX(g,b))-MIN(r,MIN(g,b))<.075;
+static BOOL neutralFor(UIColor *color, UITraitCollection *traits) {
+    if (!color) return NO;
+    UIColor *c = traits ? [color resolvedColorWithTraitCollection:traits] : color;
+    CGFloat r=0,g=0,b=0,a=0,w=0;
+    if ([c getRed:&r green:&g blue:&b alpha:&a]) {
+        return a>.45 && MAX(r,MAX(g,b))-MIN(r,MIN(g,b))<.08;
+    }
+    if ([c getWhite:&w alpha:&a]) {
+        return a>.45;
+    }
+    return NO;
 }
+static BOOL neutral(UIColor *color) { return neutralFor(color, nil); }
 @implementation PVSurfaceState
 - (instancetype)init {
     if ((self = [super init])) {
@@ -286,7 +296,7 @@ static BOOL neutral(UIColor *color) {
     if (!view || [view isKindOfClass:UIControl.class] || [view isKindOfClass:UIImageView.class] ||
         [view isKindOfClass:UILabel.class] || [view isKindOfClass:UIVisualEffectView.class]) return;
     UIColor *color = view.backgroundColor;
-    if (neutral(color)) {
+    if (neutralFor(color, view.traitCollection)) {
         if (![_colors objectForKey:view]) [_colors setObject:color forKey:view];
         view.backgroundColor = UIColor.clearColor;
         if (view.opaque) { [_nonOpaque addObject:view]; view.opaque = NO; }
@@ -294,7 +304,7 @@ static BOOL neutral(UIColor *color) {
     CGColorRef backing = view.layer.backgroundColor;
     if (backing && CGColorGetAlpha(backing) > .45) {
         UIColor *fill = [UIColor colorWithCGColor:backing];
-        if (neutral(fill)) {
+        if (neutralFor(fill, view.traitCollection)) {
             if (![_layerColors objectForKey:view]) [_layerColors setObject:fill forKey:view];
             view.layer.backgroundColor = nil;
         }
@@ -303,7 +313,7 @@ static BOOL neutral(UIColor *color) {
         if ([sl isKindOfClass:CATextLayer.class] || [sl.delegate isKindOfClass:UIView.class] || sl.hidden) continue;
         if (sl.backgroundColor && CGColorGetAlpha(sl.backgroundColor) > .45) {
             UIColor *sf = [UIColor colorWithCGColor:sl.backgroundColor];
-            if (neutral(sf)) {
+            if (neutralFor(sf, view.traitCollection)) {
                 if (![_sublayerColors objectForKey:sl]) [_sublayerColors setObject:sf forKey:sl];
                 sl.backgroundColor = nil;
             }
@@ -500,8 +510,7 @@ static void decorateHeader(PVSurfaceState *state, UIView *header) {
     [state clearPanel:content];
     clearShells(state,content,content.bounds.size.width,0);
     BOOL profile = content.bounds.size.height >= 100 && content.bounds.size.height <= 285 &&
-        [state.list isKindOfClass:UITableView.class] && ((UITableView *)state.list).tableHeaderView == header &&
-        state.bar.items.count && state.bar.selectedItem == state.bar.items.lastObject;
+        [state.list isKindOfClass:UITableView.class] && ((UITableView *)state.list).tableHeaderView == header;
     if (profile && ![state.search isDescendantOfView:header] && !containsOtherPane(content,0)) tile(state,content,YES);
 }
 static void decorateRows(PVSurfaceState *state, UIView *parent, int depth) {
@@ -806,6 +815,16 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
         if (v.bounds.size.width >= root.bounds.size.width*.78) [s clearPanel:v];
 
     if (glassEnabled && tabPage(vc)) applySearch(vc,s);
+#if !TARGET_OS_SIMULATOR
+    static char loggedKey;
+    if (!objc_getAssociatedObject(vc, &loggedKey)) {
+        objc_setAssociatedObject(vc, &loggedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        PVLog(@"ui: tab=%@ glass=%d wall=%d list=%@ search=%d edit=%d",
+              NSStringFromClass(vc.class), glassEnabled, s.wall != nil,
+              list ? NSStringFromClass(list.class) : @"-",
+              s.search.superview != nil, PVXSearchIsEditing(vc));
+    }
+#endif
     s.updating = NO;
     if (list) PVXWallList(list);
 }
@@ -855,6 +874,109 @@ void PVXPlaceQuickButton(UIViewController *vc, UIButton *button) {
     }
     // The existing menu gestures still work when there is no free slot.
     [button removeFromSuperview];
+}
+
+static char pvCellClearedKey;
+static UIViewController *pvOwningVC(UIView *v) {
+    UIResponder *r = v.nextResponder;
+    for (int i = 0; r && i < 16; i++, r = r.nextResponder) {
+        if ([r isKindOfClass:UIViewController.class]) return (UIViewController *)r;
+    }
+    return nil;
+}
+static BOOL pvCellWallActive(UIView *cell) {
+    if (!cell || !cell.window) return NO;
+    BOOL appWall = [prefs() boolForKey:@"pvx.appwall"];
+    BOOL chatWall = [prefs() boolForKey:@"pvx.wall"];
+    if (!appWall && !chatWall) return NO;
+    UIViewController *vc = pvOwningVC(cell);
+    if (!vc) return NO;
+    NSString *cls = NSStringFromClass(vc.class);
+    // Leave PV's own menus and system pickers/alerts untouched.
+    if ([cls hasPrefix:@"PV"] || [vc isKindOfClass:UIAlertController.class] ||
+        [vc isKindOfClass:UIActivityViewController.class] || [vc isKindOfClass:UIImagePickerController.class] ||
+        [vc isKindOfClass:UIDocumentPickerViewController.class]) return NO;
+    if (chatWall && [chats containsObject:vc]) return YES;
+    return appWall && (screenEligible(vc) || [chats containsObject:vc]);
+}
+static void pvStripCellSub(UIView *v, CGSize size, int depth) {
+    if (!v || depth > 6 || v.hidden || [v isKindOfClass:PVPane.class] || [v isKindOfClass:UILabel.class] ||
+        [v isKindOfClass:UIVisualEffectView.class] || [v isKindOfClass:UITextView.class] || [v isKindOfClass:UITextField.class]) return;
+    if ([v isKindOfClass:UIControl.class] && v.bounds.size.width < size.width*.65) return;
+    if (v.bounds.size.height <= 2.5) return;
+    if ([v isKindOfClass:UIImageView.class]) {
+        UIImageView *iv = (UIImageView *)v;
+        if (iv.bounds.size.width >= size.width*.65 && iv.bounds.size.height >= size.height*.65) {
+            BOOL stretch = iv.image && (!UIEdgeInsetsEqualToEdgeInsets(iv.image.capInsets, UIEdgeInsetsZero) ||
+                                        (iv.image.size.width <= 44.0 && iv.image.size.height <= 44.0));
+            if (stretch) iv.image = nil;
+            iv.backgroundColor = UIColor.clearColor;
+            iv.layer.backgroundColor = nil;
+            iv.opaque = NO;
+        }
+        return;
+    }
+    if ((v.bounds.size.width >= size.width*.45 && v.bounds.size.height >= size.height*.45) ||
+        (v.bounds.size.width >= 120.0 && v.bounds.size.height >= 20.0 && neutralFor(v.backgroundColor, v.traitCollection))) {
+        if (neutralFor(v.backgroundColor, v.traitCollection)) { v.backgroundColor = UIColor.clearColor; v.opaque = NO; }
+        if (v.layer.backgroundColor && neutralFor([UIColor colorWithCGColor:v.layer.backgroundColor], v.traitCollection))
+            v.layer.backgroundColor = nil;
+        for (CALayer *sl in v.layer.sublayers) {
+            if ([sl isKindOfClass:CATextLayer.class] || [sl.delegate isKindOfClass:UIView.class] || sl.hidden) continue;
+            if (sl.backgroundColor && neutralFor([UIColor colorWithCGColor:sl.backgroundColor], v.traitCollection))
+                sl.backgroundColor = nil;
+            if ([sl isKindOfClass:CAShapeLayer.class]) {
+                CAShapeLayer *sh = (CAShapeLayer *)sl;
+                if (sh.fillColor && neutralFor([UIColor colorWithCGColor:sh.fillColor], v.traitCollection))
+                    sh.fillColor = nil;
+            }
+        }
+    }
+    for (UIView *sub in v.subviews) pvStripCellSub(sub, size, depth + 1);
+}
+BOOL PVXShouldKeepCellClear(UIView *cell, UIColor *color) {
+    if (!objc_getAssociatedObject(cell, &pvCellClearedKey)) return NO;
+    return pvCellWallActive(cell) && neutralFor(color, cell.traitCollection);
+}
+void PVXMakeCellTransparent(UIView *cell) {
+    if (!pvCellWallActive(cell)) return;
+    objc_setAssociatedObject(cell, &pvCellClearedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (neutralFor(cell.backgroundColor, cell.traitCollection)) cell.backgroundColor = UIColor.clearColor;
+    if (cell.layer.backgroundColor && neutralFor([UIColor colorWithCGColor:cell.layer.backgroundColor], cell.traitCollection))
+        cell.layer.backgroundColor = nil;
+    cell.opaque = NO;
+    if ([cell respondsToSelector:@selector(backgroundView)]) {
+        UIView *bg = [(id)cell backgroundView];
+        if (bg && ![bg isKindOfClass:UIImageView.class] && ![bg isKindOfClass:UIVisualEffectView.class] &&
+            neutralFor(bg.backgroundColor, bg.traitCollection)) {
+            [(id)cell setBackgroundView:nil];
+        }
+    }
+    if ([cell respondsToSelector:@selector(backgroundConfiguration)]) {
+        UIBackgroundConfiguration *cfg = [(id)cell backgroundConfiguration];
+        if (cfg && !cfg.customView && !cfg.image && !cfg.visualEffect &&
+            (!cfg.backgroundColor || neutralFor(cfg.backgroundColor, cell.traitCollection))) {
+            UIBackgroundConfiguration *copy = [cfg copy];
+            copy.backgroundColor = UIColor.clearColor;
+            [(id)cell setBackgroundConfiguration:copy];
+        }
+    }
+    UIView *content = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
+    if (content) {
+        if (neutralFor(content.backgroundColor, content.traitCollection)) content.backgroundColor = UIColor.clearColor;
+        if (content.layer.backgroundColor && neutralFor([UIColor colorWithCGColor:content.layer.backgroundColor], content.traitCollection))
+            content.layer.backgroundColor = nil;
+        content.opaque = NO;
+        pvStripCellSub(content, cell.bounds.size, 0);
+    }
+    for (UIView *sub in cell.subviews) {
+        if (sub == content || sub.hidden || [sub isKindOfClass:PVPane.class]) continue;
+        if ([NSStringFromClass(sub.class) containsString:@"Background"] &&
+            sub.bounds.size.width >= cell.bounds.size.width*.5 &&
+            (!sub.backgroundColor || neutralFor(sub.backgroundColor, sub.traitCollection))) {
+            sub.hidden = YES;
+        }
+    }
 }
 
 void PVXRefreshSurfaces(void) {

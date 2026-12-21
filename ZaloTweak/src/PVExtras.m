@@ -124,7 +124,7 @@ NSArray *PVXFilterTabs(NSArray *vcs) {
 #pragma mark - Start
 
 void PVXStart(void) {
-    [PVXD() registerDefaults:@{ kWallDim: @YES, kAppWallDim: @YES, PVInboxGlassKey: @YES }];
+    [PVXD() registerDefaults:@{ kWallDim: @YES, kAppWallDim: @YES, PVInboxGlassKey: @YES, PVGlassHeaderKey: @YES, PVGlassBubbleKey: @YES }];
     gAccent = PVXHex([PVXD() stringForKey:kAccent]);
 
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;

@@ -38,6 +38,9 @@ FOUNDATION_EXPORT void PVXApplyChatWallpaper(UIViewController *chat);
 FOUNDATION_EXPORT void PVXApplyAppWallpaper(UIViewController *vc);
 /// Refresh the primary list after scrolling or row reuse.
 FOUNDATION_EXPORT void PVXWallList(UIScrollView *sv);
+/// Direct cell/header transparency when wallpaper is active (ZaloLiquidGlass technique).
+FOUNDATION_EXPORT void PVXMakeCellTransparent(UIView *cell);
+FOUNDATION_EXPORT BOOL PVXShouldKeepCellClear(UIView *cell, UIColor *color);
 
 FOUNDATION_EXPORT UIViewController *PVXPrivacyController(void);
 FOUNDATION_EXPORT UIViewController *PVXBackupController(void);

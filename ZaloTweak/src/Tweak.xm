@@ -404,6 +404,34 @@ static void PVAttachTabPress(UIView *v) {
 }
 %end
 
+%hook UITableViewCell
+- (void)layoutSubviews {
+    %orig;
+    PVXMakeCellTransparent(self);
+}
+- (void)setBackgroundColor:(UIColor *)color {
+    %orig(PVXShouldKeepCellClear(self, color) ? UIColor.clearColor : color);
+}
+- (void)setBackgroundView:(UIView *)view {
+    %orig(view);
+    if (view) PVXMakeCellTransparent(self);
+}
+%end
+
+%hook UICollectionViewCell
+- (void)layoutSubviews {
+    %orig;
+    PVXMakeCellTransparent(self);
+}
+%end
+
+%hook UITableViewHeaderFooterView
+- (void)layoutSubviews {
+    %orig;
+    PVXMakeCellTransparent(self);
+}
+%end
+
 %hook UITabBar
 - (void)layoutSubviews {
     PVGlassTabBar(self);
