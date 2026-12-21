@@ -487,6 +487,19 @@ static void bindChatPlayer(UIViewController *chat, UIImageView *view) {
             UIView *main = objc_getAssociatedObject(mainTabs,&sharedKey);
             if (main.window == self.window) screen = main;
         }
+        // A source that stays paused (a chat's wall after a slow swipe back, a wall
+        // marked as behind) froze the strip from the search bar up into a still
+        // picture. Fall back to the main wall, which plays on the list screens.
+        if ([screen isKindOfClass:PVLoopWallView.class] && screen.window == self.window && !_chatOnly) {
+            PVLoopWallView *candidate = (id)screen;
+            [candidate resume];
+            UIView *main = objc_getAssociatedObject(mainTabs,&sharedKey);
+            if (candidate.wallPlayer.rate == 0 && main != candidate && [main isKindOfClass:PVLoopWallView.class] &&
+                main.window == self.window) {
+                [(PVLoopWallView *)main resume];
+                if ([(PVLoopWallView *)main wallPlayer].rate > 0) screen = main;
+            }
+        }
         if ([screen isKindOfClass:PVLoopWallView.class] && screen.window == self.window) live = screen;
         [(PVLoopWallView *)live resume];
         UIView *reference = screen ?: self.window;
@@ -510,6 +523,20 @@ static void bindChatPlayer(UIViewController *chat, UIImageView *view) {
 - (void)layoutSubviews { [super layoutSubviews]; [self align]; [self shade]; }
 - (void)didMoveToWindow { [super didMoveToWindow]; [self align]; }
 @end
+// Once a second, look again at every visible slice. Nothing lays the header out
+// after a cancelled or slow interactive swipe back, so a slice could keep
+// showing a player that stopped (a still picture from the search bar up).
+static void watchCovers(void) {
+    static NSTimer *timer;
+    if (timer) return;
+    timer = [NSTimer timerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t){
+        if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+        for (PVWallSlice *cover in covers.allObjects)
+            if (cover.window && !cover.hidden) [cover align];
+    }];
+    timer.tolerance = 0.3;
+    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+}
 static void coverList(UIScrollView *sv);
 static void coverStacked(UIViewController *vc);
 // One wallpaper for the whole tab bar controller, so the area under the top
@@ -1345,7 +1372,7 @@ static void coverSearch(UIViewController *vc) {
         if (current && !plainEmptyView(current)) return;
         cover = [[PVWallSlice alloc] initWithPicture:appImage soften:[prefs() boolForKey:@"pvx.appwalldim"]];
         if (!covers) covers = NSHashTable.weakObjectsHashTable;
-        [covers addObject:cover];
+        [covers addObject:cover]; watchCovers();
         [UIView performWithoutAnimation:^{
             if (isList(root)) {
                 cover.original = current;
@@ -1483,7 +1510,7 @@ static void headerCover(UIView *view, int kind) {
         cover.frame = view.bounds;
         cover.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
         if (!covers) covers = NSHashTable.weakObjectsHashTable;
-        [covers addObject:cover];
+        [covers addObject:cover]; watchCovers();
         [UIView performWithoutAnimation:^{ [view insertSubview:cover atIndex:0]; }];
     }
     if (cover.hidden) cover.hidden = NO;
@@ -2140,7 +2167,7 @@ static BOOL addCover(UIScrollView *sv) {
     if (!page && current && !plainEmptyView(current)) return NO;
     cover = [[PVWallSlice alloc] initWithPicture:appImage soften:[prefs() boolForKey:@"pvx.appwalldim"]];
     if (!covers) covers = NSHashTable.weakObjectsHashTable;
-    [covers addObject:cover];
+    [covers addObject:cover]; watchCovers();
     [UIView performWithoutAnimation:^{
         if (page) {
             cover.frame = page.bounds;
