@@ -87,7 +87,8 @@ jobs:
           HEAD_MSG: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
-          version="$(printf '%s' "$HEAD_MSG" | head -1 | awk '{print $2}')"
+          version="$(printf '%s' "$HEAD_MSG" | head -1 | awk '{print $2}' | tr -cd '0-9.')"
+          test -n "$version"
           echo "version=$version" >> "$GITHUB_ENV"
           gh release download v3.34 -R "$GITHUB_REPOSITORY" -p 'Zalo-PV-3.34.ipa' -D base
           echo "9c63abd54d412dc628ed207546a970e1dc4905240a2f79d1a97b43518ba53cf8  base/Zalo-PV-3.34.ipa" | sha256sum -c -
