@@ -67,6 +67,11 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
                      @"share: already gone", @"share: gave up", @"share: busy", @"share: cleared leftover", @"share: hid extra window",
                      @"catalog: photo sent", @"catalog: photo failed", @"broadcast: done", @"font: custom", @"font: downloaded",
                      @"ghost: on", @"backup: made", @"backup: staged", @"ui: app wallpaper on"] containsObject:body]) event = body;
+        // Wallpaper placement: class names and counts only.
+        else if ([body hasPrefix:@"ui: cover "] && body.length < 160 &&
+                 [body rangeOfString:@"^ui: cover (search|pushed|chat|screen)=[A-Za-z0-9_.]{1,90}( [a-z]+=[0-9]{1,4}){0,4}$"
+                             options:NSRegularExpressionSearch].location != NSNotFound) event = body;
+        else if ([body isEqualToString:@"ui: mirror ready"]) event = body;
         // Compat layer (Zalo's extensions): only these exact shapes, counts and flags.
         else if (PVCompatLineOK(body)) event = body;
         else if ([body hasPrefix:@"zch: "]) event = [body containsString:@"(none)"] ? @"video: no source" : @"video: event";

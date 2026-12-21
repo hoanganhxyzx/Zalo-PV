@@ -1,0 +1,29 @@
+// Zalo PV — iOSVN (iosvn.com.vn)
+// SPDX-License-Identifier: GPL-3.0-or-later
+//
+// Small optional features. Their switches live on the screens they belong to.
+#import <UIKit/UIKit.h>
+
+FOUNDATION_EXPORT NSString *const PVUKeyNoReceipt;
+FOUNDATION_EXPORT NSString *const PVUKeyHideList;
+FOUNDATION_EXPORT NSString *const PVUKeyAwake;
+
+FOUNDATION_EXPORT void PVUStart(void);
+/// Hands the current switches to the notification extension.
+FOUNDATION_EXPORT void PVUWriteOptions(void);
+
+/// "Đã nhận": returns YES when the receipt must not be sent. A "seen" receipt
+/// is first turned into a plain "received" one while Ghost Mode is on.
+FOUNDATION_EXPORT BOOL PVUDropReceipt(BOOL *isSeen);
+FOUNDATION_EXPORT void PVUMaskInboxCell(UIView *cell);
+FOUNDATION_EXPORT BOOL PVUKeepAwake(void);
+/// Saves the biggest picture on the viewer (avatar, cover). NO if there is none.
+FOUNDATION_EXPORT BOOL PVUSaveViewerPicture(UIViewController *viewer);
+
+/// The chosen message sound when Zalo asks for its own, else nil.
+FOUNDATION_EXPORT NSURL *PVUMessageSound(NSString *name, NSString *ext);
+FOUNDATION_EXPORT BOOL PVUHasMessageSound(void);
+FOUNDATION_EXPORT void PVUChooseMessageSound(UIViewController *from, void (^done)(void));
+
+/// Notification counts and field names only, never names or text.
+FOUNDATION_EXPORT NSString *PVUNoticeReport(void);

@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "PVStyle.h"
+#ifndef PV_STYLE_DEMO
+#import "PVUtility.h"
+#endif
 #import "PVBookUI.h"
 #if !TARGET_OS_SIMULATOR && !defined(PV_STYLE_DEMO)
 #import "PVLog.h"
@@ -577,34 +580,6 @@ static UITabBarController *PVFindTabs(UIViewController *root) {
     }
     return nil;
 }
-void PVStyleService(UIViewController *owner, BOOL cloud) {
-    NSString *title = cloud ? @"zCloud" : @"zStyle";
-    NSString *message = cloud ? @"Vào Cá nhân → zCloud để xem gói và quản lý dữ liệu trên Zalo. Tệp ZIP của PV không đồng bộ với zCloud." :
-        @"Vào Cá nhân → zStyle để chọn hiệu ứng công khai theo gói của tài khoản. Ảnh và nhạc đã chọn ở PV chỉ dùng trên máy này.";
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-    UITabBarController *tabs = PVFindTabs(owner.view.window.rootViewController);
-    UIViewController *target = profileTab;
-    while (target && target.parentViewController != tabs) target = target.parentViewController;
-    for (UIViewController *item in tabs.viewControllers) {
-        if (target) break;
-        if ([@[@"cá nhân",@"me",@"personal"] containsObject:item.tabBarItem.title.lowercaseString ?: @""]) target = item;
-    }
-    if (tabs && target && [tabs.viewControllers containsObject:target] && owner.navigationController.presentingViewController) {
-        [alert addAction:[UIAlertAction actionWithTitle:@"Đến tab Cá nhân" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
-            [owner.navigationController dismissViewControllerAnimated:YES completion:^{
-                if ([tabs.viewControllers containsObject:target]) tabs.selectedViewController = target;
-            }];
-        }]];
-    }
-    [alert addAction:[UIAlertAction actionWithTitle:@"Xem hướng dẫn của Zalo" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){
-        NSString *path = cloud ? @"dich-vu-nang-cao/giai-dap-ve-zcloud/phan-biet-zcloud-va-my-documents-tren-zalo/" :
-            @"quan-ly-tai-khoan-zalo/tai-khoan/zstyle-tuy-chinh-tai-khoan-noi-bat-tren-zalo/";
-        NSURL *url = [NSURL URLWithString:[@"https://help.zalo.me/huong-dan/chuyen-muc/" stringByAppendingString:path]];
-        [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
-    }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
-    [owner presentViewController:alert animated:YES completion:nil];
-}
 
 #endif
 
@@ -722,15 +697,16 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
 - (void)stopMusic { PVStyleStopPreview(); }
 - (void)viewWillDisappear:(BOOL)animate { [super viewWillDisappear:animate]; [self stopMusic]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t {
-#ifdef PV_STYLE_DEMO
     return 4;
-#else
-    return 5;
-#endif
 }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 || s == 4 ? 1 : s == 3 ? 2 : 3; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s {
+#ifndef PV_STYLE_DEMO
+    if (s == 2) return 4;
+#endif
+    return s == 0 ? 1 : s == 3 ? 2 : 3;
+}
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
-    return @[@"Cuộc gọi trong ứng dụng",@"Hình nền",@"Âm thanh",@"Thẻ cá nhân PV",@"Dịch vụ Zalo"][s];
+    return @[@"Cuộc gọi trong ứng dụng",@"Hình nền",@"Âm thanh",@"Thẻ cá nhân PV"][s];
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
 #ifdef PV_STYLE_DEMO
@@ -741,8 +717,7 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
     return @[@"Chỉ áp dụng khi mở ứng dụng. Màn hình khóa giữ nguyên.",
         @"Ảnh nằm sau các nút trên màn hình gọi. Nếu video hoặc giao diện gốc che kín nền, ảnh sẽ không hiện.",
         @"Nhạc dừng khi bắt máy. Chế độ im lặng và đường âm thanh của cuộc gọi có thể làm nhạc nhỏ hoặc không phát.",
-        @"Thẻ này hiện trong menu PV. Ảnh và nhạc không đăng lên trang cá nhân Zalo.",
-        @"Dùng zStyle của Zalo nếu muốn người khác thấy thay đổi."][s];
+        @"Thẻ này hiện trong menu PV. Ảnh và nhạc không đăng lên trang cá nhân Zalo."][s];
 }
 - (PVAsset)asset:(NSIndexPath *)ip {
     if (ip.section == 1) return ip.row ? PVConnectedImage : PVRingingImage;
@@ -769,6 +744,15 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
         [toggle addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];
         c.accessoryView = toggle;
 #endif
+#ifndef PV_STYLE_DEMO
+    } else if (ip.section == 2 && ip.row == 3) {
+        c.textLabel.text = @"Âm báo tin nhắn";
+        c.detailTextLabel.text = PVUHasMessageSound() ? @"Đang dùng tệp của bạn" : @"Mặc định của Zalo · chạm để chọn tệp";
+        c.detailTextLabel.numberOfLines = 0;
+        c.imageView.image = [UIImage systemImageNamed:@"music.note"];
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        c.selectionStyle = UITableViewCellSelectionStyleDefault;
+#endif
     } else if (ip.row == 2) {
         BOOL volume = ip.section == 2;
         c.textLabel.text = volume ? @"Âm lượng" : @"Độ đậm ảnh";
@@ -782,10 +766,7 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
     } else {
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         c.selectionStyle = UITableViewCellSelectionStyleDefault;
-        if (ip.section == 4) {
-            c.textLabel.text = @"zStyle của Zalo";
-            c.imageView.image = [UIImage systemImageNamed:@"sparkles"];
-        } else {
+        {
             PVAsset asset = [self asset:ip];
             c.textLabel.text = PVAssetTitle(asset);
             c.detailTextLabel.text = PVAssetName(asset) ?: (asset < PVRingtone ? @"Chọn từ Ảnh" : @"Chọn từ Tệp");
@@ -870,12 +851,18 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
+#ifndef PV_STYLE_DEMO
+    if (ip.section == 2 && ip.row == 3) {
+        __weak typeof(self) weakSelf = self;
+        PVUChooseMessageSound(self, ^{ [weakSelf.tableView reloadData]; });
+        return;
+    }
+#endif
     if (ip.row == 2 || self.importing) return;
 #ifdef PV_STYLE_DEMO
     if (ip.section == 0) { PVShowDemo(self); return; }
 #else
     if (ip.section == 0) return;
-    if (ip.section == 4) { PVStyleService(self,NO); return; }
 #endif
     PVAsset asset = [self asset:ip];
     [self stopMusic];

@@ -6,10 +6,15 @@
 #import <objc/message.h>
 
 NSString *const PVInboxGlassKey = @"pvx.glass.inbox";
-static char rootKey, listKey, chatKey, rowKey;
+static char rootKey, listKey, chatKey, rowKey, barKey;
 static NSHashTable<UIViewController *> *tabs, *chats;
 static UIImage *appImage, *chatImage;
 static NSUserDefaults *prefs(void) { return NSUserDefaults.standardUserDefaults; }
+// A chat shows its own picture only when asked to; otherwise the app's wallpaper.
+static BOOL ownChatWall(void) {
+    return [prefs() boolForKey:@"pvx.wall"] &&
+        !([prefs() boolForKey:@"pvx.appwall"] && [prefs() boolForKey:@"pvx.chatfollows"]);
+}
 NSURL *PVXWallURL(void) {
     NSURL *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
     NSURL *d = [docs URLByAppendingPathComponent:@"PVBusiness" isDirectory:YES];
@@ -24,6 +29,18 @@ NSURL *PVXAppWallURL(void) {
 }
 NSURL *PVXAppWallVideoURL(void) {
     return [PVXWallURL().URLByDeletingLastPathComponent URLByAppendingPathComponent:@"app-wallpaper.mp4"];
+}
+// Our changes often run inside a transition or keyboard animation. Without this
+// the old solid colours fade out and new backgrounds slide or grow into place.
+static void unanimated(void (^changes)(void)) {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [UIView performWithoutAnimation:changes];
+    [CATransaction commit];
+}
+// Zalo's "RightMenu" screens (group and My Documents info) are whole pages.
+static BOOL popupName(NSString *low) {
+    return [low containsString:@"menu"] && ![low containsString:@"rightmenu"];
 }
 static BOOL isList(UIView *v) {
     return [v isKindOfClass:UITableView.class] || [v isKindOfClass:UICollectionView.class];
@@ -44,8 +61,16 @@ static BOOL tabPage(UIViewController *vc) {
     }
     return NO;
 }
+static BOOL profilePage(UIViewController *vc) {
+    NSString *type = [NSStringFromClass(vc.class) componentsSeparatedByString:@"."].lastObject;
+    return [@[@"ProfileViewControllerV3",@"NIProfileTableViewController",@"NIPreviewProfileViewController",
+              @"ProfileViewfullController"] containsObject:type];
+}
 static BOOL screenEligible(UIViewController *vc) {
     if (tabPage(vc)) return YES;
+    // The profile page is pushed (or embedded) over a tab, so it is not a tab
+    // root, but it needs the same wallpaper behind its cells.
+    if (profilePage(vc)) return YES;
     UINavigationController *nav = vc.navigationController;
     if (!nav || nav.parentViewController != vc.tabBarController || !vc.tabBarController || nav.topViewController != vc) return NO;
     NSString *name = [NSStringFromClass(vc.class) componentsSeparatedByString:@"."].lastObject;
@@ -78,9 +103,25 @@ static UIImage *glassSample(UIImage *image) {
 // and causes visible flickering and scroll stutter on iOS 26).
 @interface PVPane : UIView
 - (void)sample:(UIImage *)image inWall:(UIImageView *)wall;
+- (void)useGlass;   // iOS 26: the system glass, for the fixed top bar only
 @end
 @implementation PVPane {
     CAGradientLayer *_glint;
+    UIVisualEffectView *_real;
+}
+- (void)useGlass {
+    Class c = NSClassFromString(@"UIGlassEffect");
+    if (_real || !c || ![c respondsToSelector:@selector(effectWithStyle:)] || UIAccessibilityIsReduceTransparencyEnabled()) return;
+    id effect = ((id (*)(id, SEL, NSInteger))objc_msgSend)(c, @selector(effectWithStyle:), 1);   // clear
+    if (![effect isKindOfClass:UIVisualEffect.class]) return;
+    _real = [[UIVisualEffectView alloc] initWithEffect:effect];
+    _real.userInteractionEnabled = NO;
+    _real.clipsToBounds = YES;
+    _real.layer.cornerCurve = kCACornerCurveContinuous;
+    [self addSubview:_real];
+    _glint.hidden = YES;
+    [self rim];
+    [self setNeedsLayout];
 }
 - (instancetype)init {
     if ((self = [super initWithFrame:CGRectZero])) {
@@ -103,6 +144,7 @@ static UIImage *glassSample(UIImage *image) {
     BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     self.backgroundColor = dark ? [UIColor colorWithWhite:0.06 alpha:0.56] : [UIColor colorWithWhite:1.0 alpha:0.68];
     self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:dark ? 0.22 : 0.72].CGColor;
+    if (_real) { self.backgroundColor = UIColor.clearColor; self.layer.borderWidth = 0; }
     _glint.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:dark ? 0.13 : 0.30].CGColor,
                       (id)[UIColor colorWithWhite:1.0 alpha:dark ? 0.04 : 0.08].CGColor,
                       (id)[UIColor colorWithWhite:1.0 alpha:0.01].CGColor,
@@ -115,6 +157,7 @@ static UIImage *glassSample(UIImage *image) {
         _glint.frame = self.bounds;
         [CATransaction commit];
     }
+    if (_real) { _real.frame = self.bounds; _real.layer.cornerRadius = self.layer.cornerRadius; }
 }
 - (void)sample:(UIImage *)image inWall:(UIImageView *)wall {
     (void)image; (void)wall;
@@ -136,7 +179,7 @@ static void place(PVPane *panel, UIView *host, CGRect frame, CGFloat radius) {
     if (panel.superview != host) {
         if (bgSub) [host insertSubview:panel aboveSubview:bgSub];
         else [host insertSubview:panel atIndex:0];
-    } else if (!bgSub && ![host.subviews.firstObject isKindOfClass:PVPane.class]) {
+    } else if (!bgSub && ![host.subviews.firstObject isKindOfClass:PVPane.class] && !objc_getAssociatedObject(panel,&barKey)) {
         [host sendSubviewToBack:panel];
     }
     if (!CGRectEqualToRect(panel.frame,frame)) panel.frame = frame;
@@ -146,7 +189,12 @@ static void place(PVPane *panel, UIView *host, CGRect frame, CGFloat radius) {
 @interface PVLoopWallView : UIImageView
 - (instancetype)initWithVideo:(NSURL *)url poster:(UIImage *)poster soften:(BOOL)soften;
 - (void)stopLoop;
+- (void)resume;
+- (void)pause;
+- (void)follow:(PVLoopWallView *)other;
 @end
+static __weak PVLoopWallView *frontWall;   // the mod's own screen, while it is up
+static void resumeWalls(void);
 @implementation PVLoopWallView {
     AVQueuePlayer *_player;
     AVPlayerLooper *_looper;
@@ -165,7 +213,6 @@ static void place(PVPane *panel, UIView *host, CGRect frame, CGFloat radius) {
         AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
         _player = [AVQueuePlayer new];
         _player.muted = YES;
-        _player.actionAtItemEnd = AVPlayerActionAtItemEndNone;
         _player.preventsDisplaySleepDuringVideoPlayback = NO;
         _looper = [AVPlayerLooper playerLooperWithPlayer:_player templateItem:item];
         _layer = [AVPlayerLayer playerLayerWithPlayer:_player];
@@ -193,12 +240,30 @@ static void place(PVPane *panel, UIView *host, CGRect frame, CGFloat radius) {
     [CATransaction commit];
     if (_dim && self.subviews.lastObject != _dim) [self bringSubviewToFront:_dim];
 }
+// A wall hidden behind the mod's sheet would only fight it for the video decoder.
+- (BOOL)behind { return frontWall && frontWall != self && frontWall.window && frontWall.window == self.window; }
+// Zalo's own audio handling can pause the muted wallpaper.
+- (void)resume {
+    if (!_stopped && self.window && !self.behind && _player.rate == 0 &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [_player play];
+}
+- (void)pause { [_player pause]; }
+- (void)follow:(PVLoopWallView *)other {
+    CMTime at = other->_player.currentTime;
+    if (CMTIME_IS_NUMERIC(at)) [_player seekToTime:at toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero];
+}
 - (void)appPaused { [_player pause]; }
-- (void)appActive { if (!_stopped && self.window) [_player play]; }
+- (void)appActive { [self resume]; }
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    if (!_stopped && self.window && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [_player play];
-    else if (!self.window) [_player pause];
+    if (self.window) [self resume];
+    else {
+        [_player pause];
+        if (frontWall == self) {
+            frontWall = nil;
+            dispatch_async(dispatch_get_main_queue(),^{ resumeWalls(); });
+        }
+    }
 }
 - (void)stopLoop {
     _stopped = YES;
@@ -235,13 +300,169 @@ static UIImageView *backdrop(UIImage *image, NSURL *videoURL, BOOL soften) {
     return view;
 }
 
+// Zalo stacks several full-screen pages (Tất cả / Bạn bè / OA) and relies on
+// their solid backgrounds to hide one another. Once those are cleared, each
+// large list carries its own copy of the wallpaper, lined up with the screen
+// behind it, so a page still covers the pages underneath.
+static char screenWallKey, sharedKey;
+static __weak UIViewController *mainTabs;
+@interface PVWallSlice : UIImageView
+@property(nonatomic,strong) UIView *original;
+@property(nonatomic) BOOL still;   // its own picture, not a window onto the app's
+- (instancetype)initWithPicture:(UIImage *)image soften:(BOOL)soften;
+- (void)align;
+@end
+@implementation PVWallSlice {
+    UIImageView *_picture;
+    UIView *_mirror;
+}
+// Shows the moving wallpaper behind, at the same place on screen, using the
+// system's portal view: one video, one decoder, always in step. The still
+// picture stays underneath in case the system refuses.
+- (void)mirror:(UIView *)source {
+    if (!source) { _mirror.hidden = YES; return; }
+    if (!_mirror) {
+        Class type = NSClassFromString(@"_UIPortalView");
+        UIView *view = [[type alloc] initWithFrame:self.bounds];
+        if (![view respondsToSelector:NSSelectorFromString(@"setSourceView:")] ||
+            ![view respondsToSelector:NSSelectorFromString(@"setMatchesPosition:")]) return;
+        view.userInteractionEnabled = NO;
+        [view setValue:@YES forKey:@"matchesPosition"];
+        [view setValue:@YES forKey:@"matchesTransform"];
+        [self addSubview:view];
+        _mirror = view;
+        static dispatch_once_t once;
+        dispatch_once(&once,^{ PVLog(@"ui: mirror ready"); });
+    }
+    if ([_mirror valueForKey:@"sourceView"] != source) [_mirror setValue:source forKey:@"sourceView"];
+    _mirror.hidden = NO;
+    if (!CGRectEqualToRect(_mirror.frame,self.bounds)) _mirror.frame = self.bounds;
+}
+- (instancetype)initWithPicture:(UIImage *)image soften:(BOOL)soften {
+    if ((self = [super initWithFrame:CGRectZero])) {
+        self.userInteractionEnabled = NO;
+        self.accessibilityElementsHidden = YES;
+        self.clipsToBounds = YES;
+        self.backgroundColor = UIColor.blackColor;
+        _picture = backdrop(image,nil,soften);
+        _picture.autoresizingMask = UIViewAutoresizingNone;
+        [self addSubview:_picture];
+    }
+    return self;
+}
+- (void)align {
+    CGRect full = self.bounds;
+    UIView *live = nil;
+    if (self.window) {
+        UIView *screen = nil;
+        for (UIView *v = self.superview; v && !screen && !_still; v = v.superview)
+            for (UIView *sub in v.subviews)
+                if (objc_getAssociatedObject(sub,&screenWallKey)) { screen = sub; break; }
+        if (!screen && !_still) {
+            UIView *main = objc_getAssociatedObject(mainTabs,&sharedKey);
+            if (main.window == self.window) screen = main;
+        }
+        if ([screen isKindOfClass:PVLoopWallView.class] && screen.window == self.window) live = screen;
+        [(PVLoopWallView *)live resume];
+        UIView *reference = screen ?: self.window;
+        CGRect r = [self convertRect:reference.bounds fromView:reference];
+        CGFloat y = MIN(0,r.origin.y);
+        full.origin.y = y;
+        full.size.height = MAX(CGRectGetMaxY(r),CGRectGetMaxY(self.bounds))-y;
+    }
+    if (!CGRectEqualToRect(_picture.frame,full)) _picture.frame = full;
+    [self mirror:live];
+    BOOL mirrored = _mirror && !_mirror.hidden;
+    if (_picture.hidden != mirrored) _picture.hidden = mirrored;
+}
+- (void)layoutSubviews { [super layoutSubviews]; [self align]; }
+- (void)didMoveToWindow { [super didMoveToWindow]; [self align]; }
+@end
+static NSHashTable<PVWallSlice *> *covers;
+static void coverList(UIScrollView *sv);
+static void coverStacked(UIViewController *vc);
+// One wallpaper for the whole tab bar controller, so the area under the top
+// bar and the tab bar shows it too. Tab screens themselves stay see-through.
+static NSHashTable<UIViewController *> *hosts;
+static void collectLists(UIView *v, CGSize screen, int depth, NSMutableArray<UIView *> *out) {
+    if (v.hidden || v.alpha < .01 || depth > 12 ||
+        [v isKindOfClass:UITableViewCell.class] || [v isKindOfClass:UICollectionViewCell.class]) return;
+    if (isList(v) && v.bounds.size.width >= screen.width*.78 && v.bounds.size.height >= screen.height*.38) [out addObject:v];
+    for (UIView *sub in v.subviews) collectLists(sub,screen,depth+1,out);
+}
+// Large lists lying on top of each other (not one inside the other).
+static NSArray<UIView *> *stackedLists(UIViewController *vc) {
+    UIViewController *page = vc;
+    if (tabPage(vc)) {
+        page = vc.tabBarController.selectedViewController ?: vc;
+        if ([page isKindOfClass:UINavigationController.class])
+            page = ((UINavigationController *)page).viewControllers.firstObject ?: page;
+    }
+    UIView *root = page.viewIfLoaded;
+    if (!root.window) return @[];
+    NSMutableArray<UIView *> *lists = [NSMutableArray array];
+    collectLists(root,root.window.bounds.size,0,lists);
+    NSMutableOrderedSet<UIView *> *found = [NSMutableOrderedSet orderedSet];
+    for (NSUInteger i = 0; i < lists.count; i++)
+        for (NSUInteger j = i+1; j < lists.count; j++) {
+            UIView *a = lists[i], *b = lists[j];
+            if ([a isDescendantOfView:b] || [b isDescendantOfView:a]) continue;
+            CGRect ra = [a convertRect:a.bounds toView:nil], rb = [b convertRect:b.bounds toView:nil];
+            CGRect both = CGRectIntersection(ra,rb);
+            if (CGRectIsNull(both)) continue;
+            if (both.size.width*both.size.height > .6*MIN(ra.size.width*ra.size.height,rb.size.width*rb.size.height)) {
+                [found addObject:a]; [found addObject:b];
+            }
+        }
+    return found.array;
+}
+static UIImageView *sharedWall(UIViewController *host) {
+    return host ? objc_getAssociatedObject(host,&sharedKey) : nil;
+}
+static UIImageView *ensureSharedWall(UIViewController *host, UIImage *image, BOOL video) {
+    if (!host.isViewLoaded) return nil;
+    if ([host isKindOfClass:UITabBarController.class]) mainTabs = host;
+    UIImageView *wall = sharedWall(host);
+    if (!wall) {
+        wall = backdrop(image,video ? PVXAppWallVideoURL() : nil,[prefs() boolForKey:@"pvx.appwalldim"]);
+        objc_setAssociatedObject(wall,&screenWallKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(host,&sharedKey,wall,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!hosts) hosts = NSHashTable.weakObjectsHashTable;
+        [hosts addObject:host];
+    }
+    UIView *root = host.view;
+    if (wall.superview != root || root.subviews.firstObject != wall) [root insertSubview:wall atIndex:0];
+    if (!CGRectEqualToRect(wall.frame,root.bounds)) wall.frame = root.bounds;
+    if ([wall isKindOfClass:PVLoopWallView.class]) {
+        PVLoopWallView *video = (id)wall;
+        if ([host isKindOfClass:UINavigationController.class] && host.presentingViewController && video != frontWall &&
+            [NSStringFromClass(((UINavigationController *)host).viewControllers.firstObject.class) hasPrefix:@"PV"]) {
+            UIImageView *main = sharedWall(mainTabs);
+            if ([main isKindOfClass:PVLoopWallView.class] && main != wall) [video follow:(id)main];
+            frontWall = video;
+            for (UIViewController *other in hosts) {
+                UIImageView *behind = sharedWall(other);
+                if (behind != wall && [behind isKindOfClass:PVLoopWallView.class]) [(PVLoopWallView *)behind pause];
+            }
+        }
+        [video resume];
+    }
+    return wall;
+}
+static UIImage *wallImage(NSURL *url) {
+    UIImage *image = [UIImage imageWithContentsOfFile:url.path];
+    // Decode now rather than in the first frame that shows it.
+    if (@available(iOS 15.0, *)) return [image imageByPreparingForDisplay] ?: image;
+    return image;
+}
+
 @interface PVSurfaceState : NSObject
 @property(nonatomic,weak) UIView *root;
 @property(nonatomic,weak) UIScrollView *list;
 @property(nonatomic,weak) UITabBar *bar;
 @property(nonatomic,strong) CALayer *clip;
 @property(nonatomic) CGFloat addedBottom, appliedBottom, baselineBottom;
-@property(nonatomic) CFTimeInterval nextPass, nextDeep, nextShell;
+@property(nonatomic) CFTimeInterval nextPass, nextDeep, nextShell, nextDeepShell;
 @property(nonatomic) CGSize priorSize, shellSize;
 @property(nonatomic) NSUInteger shellCount;
 @property(nonatomic) CGPoint priorOffset;
@@ -410,14 +631,18 @@ static BOOL neutral(UIColor *color) { return neutralFor(color, nil); }
 static BOOL plainEmptyView(UIView *v) {
     return v && [v isMemberOfClass:UIView.class] && !v.subviews.count && !v.layer.contents;
 }
-void PVXApplyChatWallpaper(UIViewController *chat) {
+static void applyChat(UIViewController *chat);
+static void refreshHeader(UIViewController *vc);
+void PVXApplyChatWallpaper(UIViewController *chat) { unanimated(^{ applyChat(chat); }); }
+static void applyChat(UIViewController *chat) {
     if (!chat.isViewLoaded) return;
     if (!chats) chats = NSHashTable.weakObjectsHashTable;
     [chats addObject:chat];
-    BOOL own = [prefs() boolForKey:@"pvx.wall"];
+    refreshHeader(chat);
+    BOOL own = ownChatWall();
     if (!own && ![prefs() boolForKey:@"pvx.appwall"]) return;
-    if (own && !chatImage) chatImage = [UIImage imageWithContentsOfFile:PVXWallURL().path];
-    if (!own && !appImage) appImage = [UIImage imageWithContentsOfFile:PVXAppWallURL().path];
+    if (own && !chatImage) chatImage = wallImage(PVXWallURL());
+    if (!own && !appImage) appImage = wallImage(PVXAppWallURL());
     UIImage *picture = own ? chatImage : appImage;
     NSURL *videoURL = own ? PVXWallVideoURL() : PVXAppWallVideoURL();
     BOOL hasVideo = [NSFileManager.defaultManager fileExistsAtPath:videoURL.path];
@@ -435,7 +660,10 @@ void PVXApplyChatWallpaper(UIViewController *chat) {
     [old reset];
     PVSurfaceState *state = [PVSurfaceState new];
     state.root = table; state.previous = table.backgroundView;
-    state.wall = backdrop(picture,hasVideo ? videoURL : nil,[prefs() boolForKey:own ? @"pvx.walldim" : @"pvx.appwalldim"]);
+    BOOL dim = [prefs() boolForKey:own ? @"pvx.walldim" : @"pvx.appwalldim"];
+    if (!own && ensureSharedWall(chat.tabBarController,picture,hasVideo))
+        state.wall = [[PVWallSlice alloc] initWithPicture:picture soften:dim];
+    else state.wall = backdrop(picture,hasVideo ? videoURL : nil,dim);
     objc_setAssociatedObject(chat,&chatKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [state clearPanel:table];
     table.backgroundView = state.wall;
@@ -473,6 +701,23 @@ static void clearShells(PVSurfaceState *s, UIView *host, CGFloat width, int dept
         clearShells(s,v,width,depth+1);
     }
 }
+// Tab roots and profile screens build their sections from nested containers,
+// cells and inner scroll views. Clear every wide neutral backing, whatever its
+// class, but never controls, artwork, text or transient panels.
+static void deepClear(PVSurfaceState *s, UIView *host, CGFloat width, int depth) {
+    if (!host || width < 250 || depth > 14) return;
+    for (UIView *v in host.subviews) {
+        if (v.hidden || v == s.wall || [v isKindOfClass:PVPane.class] || [v isKindOfClass:UIControl.class] ||
+            [v isKindOfClass:UILabel.class] || [v isKindOfClass:UIImageView.class] ||
+            [v isKindOfClass:UIVisualEffectView.class] || [v isKindOfClass:UINavigationBar.class] ||
+            [v isKindOfClass:UITabBar.class] || [v isKindOfClass:UITextView.class]) continue;
+        NSString *low = NSStringFromClass(v.class).lowercaseString;
+        if ([low containsString:@"popup"] || [low containsString:@"popover"] || [low containsString:@"sheet"] ||
+            [low containsString:@"toast"] || popupName(low) || [low containsString:@"alert"]) continue;
+        if (v.bounds.size.width >= width*.78 && v.bounds.size.height >= 4) [s clearPanel:v];
+        deepClear(s,v,width,depth+1);
+    }
+}
 static void tile(PVSurfaceState *state, UIView *content, BOOL show) {
     if (!content) return;
     PVPane *panel = objc_getAssociatedObject(content,&rowKey);
@@ -494,7 +739,7 @@ static void tile(PVSurfaceState *state, UIView *content, BOOL show) {
 static BOOL containsOtherPane(UIView *host, int depth) {
     if (depth > 2) return NO;
     for (UIView *v in host.subviews) {
-        if (v.hidden || [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class] || [v isKindOfClass:UIControl.class]) continue;
+        if (v.hidden || v.tag == 0x505655 || [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class] || [v isKindOfClass:UIControl.class]) continue;
         if ([v isKindOfClass:PVPane.class] && v == objc_getAssociatedObject(host,&rowKey) && !depth) continue;
         if ([v isKindOfClass:UIVisualEffectView.class] || [v isKindOfClass:UIScrollView.class]) return YES;
         if (containsOtherPane(v,depth+1)) return YES;
@@ -538,6 +783,11 @@ static void decorateRows(PVSurfaceState *state, UIView *parent, int depth) {
         if (existing && !existing.hidden && existing.superview == content &&
             CGRectEqualToRect(existing.frame,CGRectInset(content.bounds,fastMargin,2.5))) {
             if (selected) { tile(state,content,NO); }
+            else if (state.deep) {
+                [state clearPanel:cell]; [state clearPanel:content];
+                clearShells(state,content,w,0);
+                if (content.subviews.firstObject != existing) [content sendSubviewToBack:existing];
+            }
             continue;
         }
         if (selected) { tile(state,content,NO); continue; }
@@ -571,7 +821,29 @@ static void decorateRows(PVSurfaceState *state, UIView *parent, int depth) {
         tile(state,content,YES);
     }
 }
+static void wallList(UIScrollView *sv);
+static void chatCover(UIScrollView *sv);
+static void repaintPass(UIScrollView *sv);
+static void pullShot(UIScrollView *sv);
+static void glassInput(PVSurfaceState *s, UIView *part);
+static void glassSearchField(UIViewController *vc);
+static void glassRow(UIView *cell, UIViewController *vc);
+static void tintOwn(UITableView *table);
+static char ownKey;
 void PVXWallList(UIScrollView *sv) {
+    unanimated(^{
+        chatCover(sv);
+        repaintPass(sv);
+        pullShot(sv);
+        if (objc_getAssociatedObject(sv,&ownKey)) tintOwn((id)sv);
+        wallList(sv);
+    });
+}
+static void wallList(UIScrollView *sv) {
+    coverList(sv);
+    // An outer scroll view moved a cover: keep its picture still.
+    for (PVWallSlice *cover in covers)
+        if (cover.superview != sv && cover.window == sv.window && [cover isDescendantOfView:sv]) [cover align];
     PVSurfaceState *state = objc_getAssociatedObject(sv,&listKey);
     if (!state || state.updating || state.list != sv || ![sv isDescendantOfView:state.root]) return;
     state.updating = YES;
@@ -635,7 +907,8 @@ static BOOL hasTopTextInput(UIView *v, UIWindow *w, int level) {
     if (!v || !w || level>8 || v.hidden || v.alpha < .05 || [v isKindOfClass:PVPane.class] ||
         [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UITableViewCell.class] ||
         [v isKindOfClass:UICollectionViewCell.class]) return NO;
-    if ([v isKindOfClass:UITextField.class] || [v isKindOfClass:UISearchBar.class]) {
+    if (([v isKindOfClass:UITextField.class] || [v isKindOfClass:UISearchBar.class]) &&
+        (v.isFirstResponder || (editingSearch && [editingSearch isDescendantOfView:v]))) {
         CGRect r = [v convertRect:v.bounds toView:w];
         if (!CGRectIsEmpty(r) && CGRectGetMidY(r) <= w.safeAreaInsets.top + 100) return YES;
     }
@@ -679,7 +952,7 @@ BOOL PVXSearchIsEditing(UIViewController *vc) {
 static UIView *searchHost(UIView *v, CGFloat width, int depth) {
     if (!v || depth > 5 || v.hidden || [v isKindOfClass:PVPane.class] || [v isKindOfClass:UIImageView.class]) return nil;
     if ([v isKindOfClass:UIScrollView.class] && ![v isKindOfClass:UISearchBar.class]) return nil;
-    if ([v isKindOfClass:UISearchBar.class] || [v isKindOfClass:UITextField.class]) return nil;
+    if ([v isKindOfClass:UISearchBar.class]) return nil;
     NSString *label = [v isKindOfClass:UILabel.class] ? ((UILabel *)v).text :
         [v isKindOfClass:UITextField.class] ? ((UITextField *)v).placeholder :
         [v isKindOfClass:UIButton.class] ? ((UIButton *)v).currentTitle : nil;
@@ -701,6 +974,22 @@ static UIView *searchHost(UIView *v, CGFloat width, int depth) {
     return nil;
 }
 
+static BOOL barContent(UIView *v, CGFloat width) {
+    if ([v isKindOfClass:UIControl.class] || [v isKindOfClass:UILabel.class]) return YES;
+    if (v.bounds.size.width >= width*.9 && !v.subviews.count) return NO;   // a backing or a hairline
+    if ([v isKindOfClass:UIImageView.class]) return v.bounds.size.width < width*.5;
+    return v.subviews.count > 0;
+}
+static void liftBarPane(PVPane *panel, UIView *host) {
+    objc_setAssociatedObject(panel,&barKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [panel useGlass];
+    for (UIView *child in host.subviews) {
+        if ([child isKindOfClass:PVPane.class] || child.hidden || !barContent(child,host.bounds.size.width)) continue;
+        NSArray *all = host.subviews;
+        if ([all indexOfObject:panel] != [all indexOfObject:child]-1) [host insertSubview:panel belowSubview:child];
+        return;
+    }
+}
 static UIColor *barAccent;
 static void applySearch(UIViewController *vc, PVSurfaceState *state) {
     CGFloat w = vc.view.bounds.size.width;
@@ -708,7 +997,7 @@ static void applySearch(UIViewController *vc, PVSurfaceState *state) {
     if (!host && vc.navigationController.topViewController == vc)
         host = searchHost(vc.navigationController.navigationBar,w,0);
 
-    if (!host || host.bounds.size.width < 265 || PVXSearchIsEditing(vc) || nativeInput(host,0)) {
+    if (!host || host.bounds.size.width < 265 || PVXSearchIsEditing(vc)) {
         [state.search removeFromSuperview]; [state.tools removeFromSuperview]; return;
     }
     if (![host isKindOfClass:UINavigationBar.class]) {
@@ -739,14 +1028,62 @@ static void applySearch(UIViewController *vc, PVSurfaceState *state) {
     place(state.search,host,CGRectMake(6,y,width-12-tail,height),height/2);
     if (tail) place(state.tools,host,CGRectMake(width-tail,y,tail-6,height),height/2);
     else [state.tools removeFromSuperview];
+    liftBarPane(state.search,host);
+    if (tail) liftBarPane(state.tools,host);
     [state.search sample:state.sample inWall:state.wall];
     if (tail) [state.tools sample:state.sample inWall:state.wall];
 }
 
+// Zalo draws its own bar buttons, which leaves an empty system glass button on
+// the navigation bar. Over a black header it was invisible.
+static BOOL barHasContent(UIView *v, int depth) {
+    if (depth > 12 || v.hidden) return NO;
+    if (([v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) ||
+        ([v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image) ||
+        [NSStringFromClass(v.class) containsString:@"Button"]) return YES;
+    for (UIView *sub in v.subviews) if (barHasContent(sub,depth+1)) return YES;
+    return NO;
+}
+static UIView *barPart(UIView *v, NSString *name, int depth) {
+    if (depth > 4) return nil;
+    for (UIView *sub in v.subviews) {
+        if ([NSStringFromClass(sub.class) containsString:name]) return sub;
+        UIView *found = barPart(sub,name,depth+1);
+        if (found) return found;
+    }
+    return nil;
+}
+static BOOL zaloBar(UINavigationBar *bar) {
+    for (UIView *v in bar.superview.subviews)
+        if ([NSStringFromClass(v.class) containsString:@"ZDSNavigationBarContentView"]) return YES;
+    return NO;
+}
+void PVXTidyNavBar(UINavigationBar *bar) {
+    static char hidKey;
+    UIView *platter = barPart(bar,@"NavigationBarPlatterContainer",0);
+    if (!platter) return;
+    UINavigationController *nav = nil;
+    for (UIResponder *r = bar.nextResponder; r && !nav; r = r.nextResponder)
+        if ([r isKindOfClass:UINavigationController.class]) nav = (id)r;
+    // Only a tab's first screen with Zalo's own bar: never a back button.
+    BOOL empty = [prefs() boolForKey:@"pvx.appwall"] && nav.tabBarController &&
+        nav.parentViewController == nav.tabBarController && nav.viewControllers.count == 1 &&
+        zaloBar(bar) && !barHasContent(platter,0);
+    BOOL ours = objc_getAssociatedObject(platter,&hidKey) != nil;
+    if (empty && !platter.hidden) {
+        objc_setAssociatedObject(platter,&hidKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        platter.hidden = YES;
+    } else if (!empty && ours) {
+        objc_setAssociatedObject(platter,&hidKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        platter.hidden = NO;
+    }
+}
 static void pvMakeNavBarClear(UINavigationBar *navBar) {
     if (!navBar) return;
     static char kNavClearedKey;
-    if (!objc_getAssociatedObject(navBar, &kNavClearedKey)) {
+    CGColorRef tone = navBar.standardAppearance.backgroundColor.CGColor;
+    BOOL restyled = tone && CGColorGetAlpha(tone) > .05;
+    if (!objc_getAssociatedObject(navBar, &kNavClearedKey) || restyled) {
         objc_setAssociatedObject(navBar, &kNavClearedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         UINavigationBarAppearance *app = [UINavigationBarAppearance new];
         [app configureWithTransparentBackground];
@@ -779,7 +1116,446 @@ static void pvMakeNavBarClear(UINavigationBar *navBar) {
         }
     }
 }
-void PVXApplyAppWallpaper(UIViewController *vc) {
+static PVWallSlice *coverIn(UIView *host) {
+    for (UIView *v in host.subviews) if ([v isKindOfClass:PVWallSlice.class]) return (id)v;
+    return nil;
+}
+// Zalo lays its search screen over the tab page and relies on a solid
+// background to hide it. That screen gets its own copy of the wallpaper.
+static BOOL searchScreen(UIViewController *vc) {
+    NSString *name = [NSStringFromClass(vc.class) componentsSeparatedByString:@"."].lastObject;
+    if (![name containsString:@"GlobalSearch"] || [name hasPrefix:@"PV"] || [vc isKindOfClass:UINavigationController.class]) return NO;
+    if (vc.parentViewController == vc.tabBarController && vc.tabBarController) return NO;
+    if (vc.navigationController.viewControllers.firstObject == vc) return NO;
+    UIView *root = vc.viewIfLoaded;
+    CGSize screen = root.window ? root.window.bounds.size : UIScreen.mainScreen.bounds.size;
+    return root && root.bounds.size.width >= screen.width*.9 && root.bounds.size.height >= screen.height*.5;
+}
+// Zalo paints search and pushed screens (and the header above them) solid again
+// whenever it builds or reloads rows, so clear those backings after each layout.
+static char repaintKey, repaintPendingKey;
+static NSHashTable<UIView *> *repaintRoots;
+static void repaintTree(PVSurfaceState *s, UIView *host, CGFloat width, int depth) {
+    if (depth > 14) return;
+    for (UIView *v in host.subviews) {
+        if (v.hidden || [v isKindOfClass:PVWallSlice.class] || [v isKindOfClass:PVPane.class] ||
+            [v isKindOfClass:UIControl.class] ||
+            [v isKindOfClass:UILabel.class] || [v isKindOfClass:UIImageView.class] ||
+            [v isKindOfClass:UIVisualEffectView.class] || [v isKindOfClass:UITextView.class]) continue;
+        NSString *low = NSStringFromClass(v.class).lowercaseString;
+        if ([low containsString:@"popup"] || [low containsString:@"popover"] || [low containsString:@"sheet"] ||
+            [low containsString:@"toast"] || popupName(low) || [low containsString:@"alert"]) continue;
+        if (([host isKindOfClass:UITableViewCell.class] && v == ((UITableViewCell *)host).selectedBackgroundView)) continue;
+        if ([v isKindOfClass:UITableViewCell.class] || [v isKindOfClass:UICollectionViewCell.class]) {
+            UIBackgroundConfiguration *config = [(id)v backgroundConfiguration];
+            if (config && !config.customView && !config.image && neutral(config.backgroundColor)) {
+                if (![s.configs objectForKey:v]) [s.configs setObject:[config copy] forKey:v];
+                UIBackgroundConfiguration *copy = [config copy];
+                copy.backgroundColor = UIColor.clearColor;
+                [(id)v setBackgroundConfiguration:copy];
+            }
+        }
+        if (v.bounds.size.width >= width*.78 && v.bounds.size.height >= 4) [s clearPanel:v];
+        repaintTree(s,v,width,depth+1);
+    }
+}
+static void repaint(UIView *root) {
+    PVSurfaceState *s = objc_getAssociatedObject(root,&repaintKey);
+    if (!s) {
+        s = [PVSurfaceState new];
+        objc_setAssociatedObject(root,&repaintKey,s,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!repaintRoots) repaintRoots = NSHashTable.weakObjectsHashTable;
+        [repaintRoots addObject:root];
+    }
+    s.nextShell = CACurrentMediaTime() + .1;
+    [s clearPanel:root];
+    repaintTree(s,root,root.bounds.size.width,0);
+}
+static void repaintSoon(UIView *root) {
+    if (objc_getAssociatedObject(root,&repaintPendingKey)) return;
+    objc_setAssociatedObject(root,&repaintPendingKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIView *weak = root;
+    for (NSNumber *delay in @[@0.05,@0.2,@0.5,@1.0])
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            UIView *view = weak;
+            if (!view) return;
+            if (delay.doubleValue >= 1.0) objc_setAssociatedObject(view,&repaintPendingKey,nil,OBJC_ASSOCIATION_ASSIGN);
+            if (view.window && [prefs() boolForKey:@"pvx.appwall"]) unanimated(^{ repaint(view); });
+        });
+}
+static void coverSearch(UIViewController *vc) {
+    if (![prefs() boolForKey:@"pvx.appwall"]) return;
+    if (!appImage) appImage = wallImage(PVXAppWallURL());
+    if (!appImage) return;
+    for (UIViewController *outer = vc.parentViewController; outer; outer = outer.parentViewController)
+        if (searchScreen(outer)) return;
+    UIView *root = vc.view;
+    UIView *current = isList(root) ? [(id)root backgroundView] : nil;
+    PVWallSlice *cover = isList(root) ? ([current isKindOfClass:PVWallSlice.class] ? (id)current : nil) : coverIn(root);
+    if (!cover) {
+        if (current && !plainEmptyView(current)) return;
+        cover = [[PVWallSlice alloc] initWithPicture:appImage soften:[prefs() boolForKey:@"pvx.appwalldim"]];
+        if (!covers) covers = NSHashTable.weakObjectsHashTable;
+        [covers addObject:cover];
+        [UIView performWithoutAnimation:^{
+            if (isList(root)) {
+                cover.original = current;
+                [(id)root setBackgroundView:cover];
+            } else {
+                cover.frame = root.bounds;
+                cover.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+                [root insertSubview:cover atIndex:0];
+            }
+        }];
+        PVLog(@"ui: cover search=%@", NSStringFromClass(vc.class));
+    }
+    if (!isList(root) && root.subviews.firstObject != cover) [root sendSubviewToBack:cover];
+    [cover align];
+    repaint(root);
+    repaintSoon(root);
+    glassSearchField(vc);
+}
+static BOOL pvBlockedVC(UIViewController *vc);
+static BOOL pushedScreen(UIViewController *vc) {
+    UINavigationController *nav = vc.navigationController;
+    if (!nav || vc.parentViewController != nav || pvBlockedVC(vc)) return NO;
+    NSString *low = NSStringFromClass(vc.class).lowercaseString;
+    for (NSString *word in @[@"call",@"web",@"video",@"scan",@"miniapp",@"livestream",@"map",@"record",@"story",@"crop",@"draw"])
+        if ([low containsString:word]) return NO;
+    return YES;
+}
+static UIViewController *hostFor(UIViewController *vc) {
+    if (vc.tabBarController) return vc.tabBarController;
+    UIViewController *root = vc.viewIfLoaded.window.rootViewController;
+    if ([root isKindOfClass:UITabBarController.class] && [vc.view isDescendantOfView:root.view]) return root;
+    return vc.navigationController ?: vc;
+}
+static BOOL holdsChat(UIView *v, int depth) {
+    NSString *name = NSStringFromClass(v.class);
+    if ([name isEqualToString:@"ZXCollectionView"] || [name hasPrefix:@"KBChat"]) return YES;
+    if (depth > 6) return NO;
+    for (UIView *sub in v.subviews) if (holdsChat(sub,depth+1)) return YES;
+    return NO;
+}
+// One full-screen, solid copy of the wallpaper behind the screen, so it shows
+// edge to edge and still hides the screen underneath during a push.
+static void coverPushed(UIViewController *vc) {
+    if (![prefs() boolForKey:@"pvx.appwall"]) return;
+    UIView *root = vc.view;
+    CGSize screen = root.window ? root.window.bounds.size : UIScreen.mainScreen.bounds.size;
+    if (root.bounds.size.width < screen.width*.9 || root.bounds.size.height < screen.height*.5) return;
+    BOOL video = [NSFileManager.defaultManager fileExistsAtPath:PVXAppWallVideoURL().path];
+    if (!appImage) appImage = wallImage(PVXAppWallURL());
+    if ((!appImage && !video) || !ensureSharedWall(hostFor(vc),appImage,video)) return;
+    PVSurfaceState *s = objc_getAssociatedObject(vc,&rootKey);
+    if (s && s.root != root) { [s reset]; s = nil; }
+    if (!s) {
+        s = [PVSurfaceState new]; s.root = root;
+        objc_setAssociatedObject(vc,&rootKey,s,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!tabs) { tabs = NSHashTable.weakObjectsHashTable; watchSearch(); }
+        [tabs addObject:vc];
+        PVLog(@"ui: cover pushed=%@", NSStringFromClass(vc.class));
+    }
+    UIView *current = isList(root) ? [(id)root backgroundView] : nil;
+    if (!s.wall && (!current || plainEmptyView(current))) {
+        s.wall = [[PVWallSlice alloc] initWithPicture:appImage soften:[prefs() boolForKey:@"pvx.appwalldim"]];
+        if (isList(root)) { s.previous = current; [(id)root setBackgroundView:s.wall]; }
+    }
+    if (s.wall && !isList(root)) {
+        if (s.wall.superview != root) [root insertSubview:s.wall atIndex:0];
+        else if (root.subviews.firstObject != s.wall) [root sendSubviewToBack:s.wall];
+        if (!CGRectEqualToRect(s.wall.frame,root.bounds)) s.wall.frame = root.bounds;
+    }
+    [(PVWallSlice *)s.wall align];
+    [s clearPanel:root];
+    if (vc.navigationController.topViewController == vc) pvMakeNavBarClear(vc.navigationController.navigationBar);
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now >= s.nextShell) {
+        s.nextShell = now + .2;
+        // In a chat only the wide containers around the messages are cleared,
+        // never the bubbles.
+        if (holdsChat(root,0)) clearShells(s,root,root.bounds.size.width,0);
+        else deepClear(s,root,root.bounds.size.width,0);
+    }
+    if (!holdsChat(root,0)) { repaint(root); repaintSoon(root); }
+}
+
+static void repaintPass(UIScrollView *sv) {
+    for (UIView *root in repaintRoots) {
+        if (root.window != sv.window || !sv.window || ![sv isDescendantOfView:root]) continue;
+        PVSurfaceState *s = objc_getAssociatedObject(root,&repaintKey);
+        if (![prefs() boolForKey:@"pvx.appwall"]) continue;
+        if (CACurrentMediaTime() >= s.nextShell) repaint(root);
+        else repaintSoon(root);
+    }
+}
+// Zalo's header backdrop gets its own copy of the wallpaper: it then matches the
+// screen, hides rows scrolling under it, and cannot flash solid.
+static char headerColorKey;
+static BOOL chatScreen(UIViewController *vc) {
+    Class base = NSClassFromString(@"BaseChatTVC");
+    return [chats containsObject:vc] || (base && [vc isKindOfClass:base]);
+}
+// Which picture the header gets: 0 none, 1 the app's, 2 the chat's own. A chat
+// lets messages scroll under its header, so it is covered whatever Zalo asks for.
+static int headerKind(UIView *view, BOOL solid) {
+    UIViewController *top = nil;
+    for (UIResponder *r = view.nextResponder; r && !top; r = r.nextResponder)
+        if ([r isKindOfClass:UINavigationController.class]) top = ((UINavigationController *)r).topViewController;
+    if (!top) return 0;
+    BOOL app = [prefs() boolForKey:@"pvx.appwall"];
+    if (chatScreen(top)) return ownChatWall() ? 2 : (app ? 1 : 0);
+    // Elsewhere only a solid header is replaced: a profile's cover photo stays.
+    return app && solid && ([tabs containsObject:top] || screenEligible(top) || pushedScreen(top) || searchScreen(top)) ? 1 : 0;
+}
+static void headerCover(UIView *view, int kind) {
+    PVWallSlice *cover = coverIn(view);
+    BOOL own = kind == 2;
+    if (cover && kind && cover.still != own) { [cover removeFromSuperview]; cover = nil; }
+    if (own && !chatImage) chatImage = wallImage(PVXWallURL());
+    if (kind == 1 && !appImage) appImage = wallImage(PVXAppWallURL());
+    UIImage *picture = own ? chatImage : appImage;
+    if (!kind || !picture) { if (cover && !cover.hidden) cover.hidden = YES; return; }
+    if (!cover) {
+        cover = [[PVWallSlice alloc] initWithPicture:picture soften:[prefs() boolForKey:own ? @"pvx.walldim" : @"pvx.appwalldim"]];
+        cover.still = own;
+        cover.frame = view.bounds;
+        cover.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        if (!covers) covers = NSHashTable.weakObjectsHashTable;
+        [covers addObject:cover];
+        [UIView performWithoutAnimation:^{ [view insertSubview:cover atIndex:0]; }];
+    }
+    if (cover.hidden) cover.hidden = NO;
+}
+// Zalo's colour is passed on untouched under our copy, since its pages decide
+// where to start from it.
+UIColor *PVXHeaderColor(UIView *view, UIColor *color) {
+    objc_setAssociatedObject(view,&headerColorKey,color,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    int kind = headerKind(view, color && neutralFor(color,view.traitCollection));
+    unanimated(^{ headerCover(view,kind); });
+    return color;
+}
+UIColor *PVXHeaderWanted(UIView *view) {
+    return objc_getAssociatedObject(view,&headerColorKey) ?: view.backgroundColor;
+}
+// The screen on top changed: decide the header again from Zalo's own colour.
+static void refreshHeader(UIViewController *vc) {
+    for (UIView *v in vc.navigationController.viewIfLoaded.subviews)
+        if ([NSStringFromClass(v.class) containsString:@"NavigationBarBackgroundView"])
+            v.backgroundColor = PVXHeaderWanted(v);
+}
+
+// The message list is a collection view of Zalo's own, not a table. The cover
+// goes right behind it, in the view that also holds the input bar.
+static char chatCoverKey, chatStateKey;
+static NSHashTable<UIView *> *chatCovers;
+static NSHashTable<UITableView *> *ownTables;
+static void chatCover(UIScrollView *sv) {
+    static Class type; static dispatch_once_t once;
+    dispatch_once(&once,^{ type = NSClassFromString(@"ZXCollectionView"); });
+    if (!type || ![sv isKindOfClass:type] || !sv.window) return;
+    UIView *body = sv.superview;
+    CGSize screen = sv.window.bounds.size;
+    if (!body || body.bounds.size.width < screen.width*.9 || sv.bounds.size.height < screen.height*.3) return;
+    BOOL own = ownChatWall();
+    if (!own && ![prefs() boolForKey:@"pvx.appwall"]) return;
+    UIImageView *cover = nil;
+    for (UIView *v in body.subviews) if (objc_getAssociatedObject(v,&chatCoverKey)) { cover = (id)v; break; }
+    UINavigationController *nav = nil;
+    for (UIResponder *r = sv.nextResponder; r && !nav; r = r.nextResponder)
+        if ([r isKindOfClass:UINavigationController.class]) nav = (id)r;
+    if (!cover) {
+        NSURL *file = own ? PVXWallVideoURL() : PVXAppWallVideoURL();
+        BOOL video = [NSFileManager.defaultManager fileExistsAtPath:file.path];
+        if (own && !chatImage) chatImage = wallImage(PVXWallURL());
+        if (!own && !appImage) appImage = wallImage(PVXAppWallURL());
+        UIImage *picture = own ? chatImage : appImage;
+        if (!picture && !video) return;
+        BOOL dim = [prefs() boolForKey:own ? @"pvx.walldim" : @"pvx.appwalldim"];
+        if (own) cover = backdrop(picture,video ? file : nil,dim);
+        else {
+            UIViewController *root = sv.window.rootViewController;
+            if ([root isKindOfClass:UITabBarController.class]) ensureSharedWall(root,picture,video);
+            cover = [[PVWallSlice alloc] initWithPicture:picture soften:dim];
+        }
+        objc_setAssociatedObject(cover,&chatCoverKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!chatCovers) chatCovers = NSHashTable.weakObjectsHashTable;
+        [chatCovers addObject:cover];
+        [body insertSubview:cover belowSubview:sv];
+        PVLog(@"ui: cover chat=%@ own=%d video=%d", NSStringFromClass(body.class), own, video);
+    }
+    if ([body.subviews indexOfObject:cover] > [body.subviews indexOfObject:sv]) [body insertSubview:cover belowSubview:sv];
+    // The message area starts under the header; reach up to the top of the
+    // screen so header and messages share one picture.
+    CGFloat top = MIN(220,MAX(0,[body convertPoint:body.bounds.origin toView:nil].y));
+    CGRect full = CGRectMake(body.bounds.origin.x,body.bounds.origin.y-top,body.bounds.size.width,
+        MAX(screen.height,top+body.bounds.size.height));
+    if (!CGRectEqualToRect(cover.frame,full)) cover.frame = full;
+    if ([cover isKindOfClass:PVWallSlice.class]) [(PVWallSlice *)cover align];
+    PVSurfaceState *s = objc_getAssociatedObject(body,&chatStateKey);
+    if (!s) {
+        s = [PVSurfaceState new];
+        objc_setAssociatedObject(body,&chatStateKey,s,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [s clearPanel:body];
+    for (UIView *part in body.subviews) {
+        if (part == sv || part == cover) continue;
+        BOOL input = [NSStringFromClass(part.class) hasPrefix:@"KB"];
+        BOOL strip = part.bounds.size.width >= screen.width*.9 && part.bounds.size.height >= 30 && part.bounds.size.height <= 60;
+        if (!input && !strip) continue;
+        [s clearPanel:part];
+        for (UIView *child in part.subviews)
+            if ([NSStringFromClass(child.class) hasPrefix:@"KB"]) [s clearPanel:child];
+    }
+    // The message box sits beside the navigation bar, not with the messages.
+    for (UIView *part in nav.view.subviews) {
+        if (![NSStringFromClass(part.class) hasPrefix:@"KB"]) continue;
+        [s clearPanel:part];
+        for (UIView *child in part.subviews)
+            if ([NSStringFromClass(child.class) hasPrefix:@"KB"]) [s clearPanel:child];
+        glassInput(s,part);
+    }
+    if (nav) pvMakeNavBarClear(nav.navigationBar);
+}
+
+static void resumeWalls(void) {
+    for (UIViewController *host in hosts) {
+        UIImageView *wall = sharedWall(host);
+        if ([wall isKindOfClass:PVLoopWallView.class]) [(PVLoopWallView *)wall resume];
+    }
+    for (UIView *wall in chatCovers)
+        if ([wall isKindOfClass:PVLoopWallView.class]) [(PVLoopWallView *)wall resume];
+}
+
+// The mod's own settings screens: the same wallpaper, with see-through cells.
+// Runs on every layout of the table, so it must change nothing the second time.
+static void tintOwn(UITableView *table) {
+    static UIColor *fill; static dispatch_once_t once;
+    dispatch_once(&once,^{
+        fill = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+            return [[UIColor.secondarySystemGroupedBackgroundColor resolvedColorWithTraitCollection:t] colorWithAlphaComponent:.55];
+        }];
+    });
+    for (UITableViewCell *cell in table.visibleCells)
+        if (cell.backgroundColor != fill) cell.backgroundColor = fill;
+}
+static void coverOwn(UITableViewController *vc) {
+    if (![prefs() boolForKey:@"pvx.appwall"] || !vc.navigationController) return;
+    UITableView *table = vc.tableView;
+    UIView *current = table.backgroundView;
+    if (current && ![current isKindOfClass:PVWallSlice.class]) return;
+    BOOL video = [NSFileManager.defaultManager fileExistsAtPath:PVXAppWallVideoURL().path];
+    if (!appImage) appImage = wallImage(PVXAppWallURL());
+    if ((!appImage && !video) || !ensureSharedWall(hostFor(vc),appImage,video)) return;
+    if (!current) {
+        PVWallSlice *slice = [[PVWallSlice alloc] initWithPicture:appImage soften:[prefs() boolForKey:@"pvx.appwalldim"]];
+        table.backgroundView = slice;
+        current = slice;
+    }
+    table.backgroundColor = UIColor.clearColor;
+    objc_setAssociatedObject(table,&ownKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!ownTables) ownTables = NSHashTable.weakObjectsHashTable;
+    [ownTables addObject:table];
+    [(PVWallSlice *)current align];
+    pvMakeNavBarClear(vc.navigationController.navigationBar);
+    tintOwn(table);
+}
+// A glass backing kept behind one fixed field or row.
+static char backingKey;
+static PVPane *backing(UIView *host, CGRect frame, CGFloat radius, BOOL real) {
+    PVPane *pane = objc_getAssociatedObject(host,&backingKey);
+    if (!pane) {
+        pane = [PVPane new];
+        if (real) [pane useGlass];
+        objc_setAssociatedObject(host,&backingKey,pane,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (pane.superview != host || host.subviews.firstObject != pane) [host insertSubview:pane atIndex:0];
+    if (!CGRectEqualToRect(pane.frame,frame)) pane.frame = frame;
+    if (pane.layer.cornerRadius != radius) pane.layer.cornerRadius = radius;
+    pane.hidden = NO;
+    return pane;
+}
+static UIView *named(UIView *v, NSString *name, int depth) {
+    if ([NSStringFromClass(v.class) containsString:name]) return v;
+    if (depth <= 0) return nil;
+    for (UIView *sub in v.subviews) {
+        UIView *found = named(sub,name,depth-1);
+        if (found) return found;
+    }
+    return nil;
+}
+// The message box: three stacked solid layers, swapped for one glass capsule.
+static void clearText(PVSurfaceState *s, UIView *v, int depth) {
+    [s clearPanel:v];
+    if (depth <= 0) return;
+    for (UIView *sub in v.subviews)
+        if ([NSStringFromClass(sub.class) containsString:@"TextView"]) clearText(s,sub,depth-1);
+}
+static void glassInput(PVSurfaceState *s, UIView *part) {
+    UIView *field = named(part,@"HPGrowingTextView",3);
+    if (!field || field.bounds.size.height < 28) return;
+    clearText(s,field,2);
+    backing(field,field.bounds,MIN(19,field.bounds.size.height/2),YES);
+}
+// Zalo's search field paints a flat dark picture behind the words.
+static void glassSearchField(UIViewController *vc) {
+    UIView *top = vc.navigationController.viewIfLoaded;
+    for (UIView *bar in top.subviews) {
+        if (![NSStringFromClass(bar.class) containsString:@"NavigationBarContentView"]) continue;
+        UIView *field = named(bar,@"GlobalSearchTextField",4);
+        if (!field) continue;
+        for (UIView *sub in field.subviews) {
+            if (![sub isKindOfClass:UIImageView.class] || sub.bounds.size.width < field.bounds.size.width*.9 ||
+                sub.bounds.size.height < 24 || sub.bounds.size.height > 44) continue;
+            sub.alpha = 0;
+            backing(field,sub.frame,sub.bounds.size.height/2,YES);
+        }
+    }
+}
+// Screens built from stacked blocks instead of a list (the "Cá nhân" tab).
+static void glassBlocks(PVSurfaceState *s, UIView *host, CGFloat width, int depth) {
+    if (depth > 8) return;
+    for (UIView *v in host.subviews) {
+        if (v.hidden || [v isKindOfClass:PVPane.class] || [v isKindOfClass:UILabel.class] ||
+            [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UIControl.class]) continue;
+        CGSize size = v.bounds.size;
+        if ([NSStringFromClass(v.class) hasPrefix:@"ZINS"] && size.width >= width*.9 && size.height >= 44 && size.height <= 135) {
+            [s clearPanel:v];
+            backing(v,CGRectInset(v.bounds,7,2.5),16,NO);
+            continue;
+        }
+        glassBlocks(s,v,width,depth+1);
+    }
+}
+// Rows of the other full screens (privacy, birthday, info pages).
+static void glassRow(UIView *cell, UIViewController *vc) {
+    if (![prefs() boolForKey:PVInboxGlassKey] || screenEligible(vc) || [chats containsObject:vc] ||
+        !objc_getAssociatedObject(vc,&rootKey)) return;
+    UIView *content = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
+    if (!content) return;
+    CGSize size = content.bounds.size;
+    PVPane *pane = objc_getAssociatedObject(content,&backingKey);
+    if (size.height < 35 || size.height > 135 || size.width < cell.superview.bounds.size.width*.8 ||
+        content.layer.cornerRadius > 0 || [(id)cell isSelected] || [(id)cell isHighlighted]) {
+        if (pane) pane.hidden = YES;
+        return;
+    }
+    backing(content,CGRectInset(content.bounds,7,2.5),MIN(16,(size.height-5)/2),NO);
+}
+
+static void applyApp(UIViewController *vc);
+void PVXApplyAppWallpaper(UIViewController *vc) { unanimated(^{ applyApp(vc); }); }
+static void applyApp(UIViewController *vc) {
+    if (vc.isViewLoaded) refreshHeader(vc);
+    if (vc.isViewLoaded && searchScreen(vc)) { coverSearch(vc); return; }
+    if (vc.isViewLoaded && [NSStringFromClass(vc.class) hasPrefix:@"PV"] && [vc isKindOfClass:UITableViewController.class]) {
+        coverOwn((id)vc); return;
+    }
+    if (vc.isViewLoaded && !screenEligible(vc) && pushedScreen(vc) && ![chats containsObject:vc]) { coverPushed(vc); return; }
+    if (vc.isViewLoaded && screenEligible(vc) && pushedScreen(vc) && vc.navigationController.viewControllers.firstObject != vc &&
+        ![chats containsObject:vc] && [prefs() boolForKey:@"pvx.appwall"] && sharedWall(hostFor(vc)) && !holdsChat(vc.view,0)) {
+        repaint(vc.view); repaintSoon(vc.view);
+    }
     if (!vc.isViewLoaded || !screenEligible(vc) || vc.view.bounds.size.width < 250 || vc.view.bounds.size.height < 230) return;
     if ([chats containsObject:vc]) return;
     static UIColor *accent;
@@ -801,17 +1577,18 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
     UIScrollView *list = mainList(root,root.bounds.size,0);
     BOOL tab = vc.tabBarController && (vc.parentViewController == vc.tabBarController ||
         vc.navigationController.viewControllers.firstObject == vc);
-    if (!list && !tab) return;
-    if (isList(root) && [(id)root backgroundView] && !plainEmptyView([(id)root backgroundView]) && !objc_getAssociatedObject(vc,&rootKey)) return;
+    if (!list && !tab && !profilePage(vc)) return;
+    if (isList(root) && [(id)root backgroundView] && !plainEmptyView([(id)root backgroundView]) &&
+        ![[(id)root backgroundView] isKindOfClass:PVWallSlice.class] && !objc_getAssociatedObject(vc,&rootKey)) return;
     if (!tabs) { tabs = NSHashTable.weakObjectsHashTable; watchSearch(); }
     [tabs addObject:vc];
     BOOL glassEnabled = PVXListGlassActive(vc);
     BOOL hasAppWall = [prefs() boolForKey:@"pvx.appwall"];
     BOOL hasAppVideo = hasAppWall && [NSFileManager.defaultManager fileExistsAtPath:PVXAppWallVideoURL().path];
-    if (hasAppWall && !appImage) appImage = [UIImage imageWithContentsOfFile:PVXAppWallURL().path];
+    if (hasAppWall && !appImage) appImage = wallImage(PVXAppWallURL());
     if (!glassEnabled && !appImage && !hasAppVideo) return;
     PVSurfaceState *s = objc_getAssociatedObject(vc,&rootKey);
-    if (s && !s.updating && (s.root != root || (s.list && list && s.list != list))) {
+    if (s && !s.updating && s.root != root) {
         [s reset]; s = nil;
     }
     if (!s) {
@@ -820,15 +1597,36 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
     }
     if (s.updating) return;
     s.updating = YES;
-    if ((appImage || hasAppVideo) && !s.wall) {
+    UIImageView *shared = nil;
+    if ((appImage || hasAppVideo) && tabPage(vc))
+        shared = ensureSharedWall(vc.tabBarController,appImage,hasAppVideo);
+    if (shared) {
+        // A list used as the root keeps its own background for sliceList.
+        if (!s.wall && !isList(root)) {
+            s.wall = [UIImageView new];
+            s.wall.userInteractionEnabled = NO;
+            s.wall.accessibilityElementsHidden = YES;
+            [root insertSubview:s.wall atIndex:0];
+        }
+    } else if ((appImage || hasAppVideo) && !s.wall) {
         if (glassEnabled && appImage) s.sample = glassSample(appImage);
-        s.wall = backdrop(appImage,hasAppVideo ? PVXAppWallVideoURL() : nil,[prefs() boolForKey:@"pvx.appwalldim"]);
+        BOOL dim = [prefs() boolForKey:@"pvx.appwalldim"];
+        if (ensureSharedWall(vc.tabBarController,appImage,hasAppVideo))
+            s.wall = [[PVWallSlice alloc] initWithPicture:appImage soften:dim];
+        else {
+            s.wall = backdrop(appImage,hasAppVideo ? PVXAppWallVideoURL() : nil,dim);
+            objc_setAssociatedObject(s.wall,&screenWallKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
         if (isList(root)) {
-            s.previous = [(id)root backgroundView];
+            UIView *before = [(id)root backgroundView];
+            s.previous = [before isKindOfClass:PVWallSlice.class] ? ((PVWallSlice *)before).original : before;
             [(id)root setBackgroundView:s.wall];
         } else [root insertSubview:s.wall atIndex:0];
     }
-    if (s.wall && isList(root) && ![(id)root backgroundView]) [(id)root setBackgroundView:s.wall];
+    if (s.wall && isList(root) && [(id)root backgroundView] != s.wall &&
+        (![(id)root backgroundView] || plainEmptyView([(id)root backgroundView]) ||
+         [[(id)root backgroundView] isKindOfClass:PVWallSlice.class])) [(id)root setBackgroundView:s.wall];
+    if (s.wall && !isList(root) && s.wall.superview != root) [root insertSubview:s.wall atIndex:0];
     if (s.wall && !isList(root)) {
         if (root.subviews.firstObject != s.wall) [root sendSubviewToBack:s.wall];
         if (!CGRectEqualToRect(s.wall.frame,root.bounds)) s.wall.frame = root.bounds;
@@ -839,8 +1637,10 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
         s.list = list;
         objc_setAssociatedObject(list,&listKey,s,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (s.wall) {
+    if (s.wall || shared) {
         [s clearPanel:root];
+        if (shared && [root isDescendantOfView:shared.superview])
+            for (UIView *v = root.superview; v && v != shared.superview; v = v.superview) [s clearPanel:v];
         if (vc.navigationController.topViewController == vc && tabPage(vc))
             pvMakeNavBarClear(vc.navigationController.navigationBar);
         // Also clear any custom non-UINavigationBar top strip (e.g. Zalo's #222222 header bar).
@@ -863,17 +1663,25 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
             s.nextShell = shellNow + 0.35;
             clearShells(s,root,root.bounds.size.width,0);
         }
+        // The full walk waits while a list is in motion, to keep scrolling smooth.
+        BOOL moving = s.list.dragging || s.list.decelerating;
+        if ((tabPage(vc) || profilePage(vc)) && (shellChanged || (!moving && shellNow >= s.nextDeepShell))) {
+            s.nextDeepShell = shellNow + 0.35;
+            deepClear(s,root,root.bounds.size.width,0);
+        }
     }
     if (list) for (UIView *v = list.superview; v && v != root && [v isDescendantOfView:root]; v = v.superview)
         if (v.bounds.size.width >= root.bounds.size.width*.78) [s clearPanel:v];
 
     if (glassEnabled && tabPage(vc)) applySearch(vc,s);
+    if (glassEnabled && [NSStringFromClass(vc.class) containsString:@"TabMeViewController"])
+        glassBlocks(s,root,root.bounds.size.width,0);
 #if !TARGET_OS_SIMULATOR
     static char loggedKey;
     if (!objc_getAssociatedObject(vc, &loggedKey)) {
         objc_setAssociatedObject(vc, &loggedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         PVLog(@"ui: tab=%@ appwall=%d glass=%d wall=%d nav=%@ list=%@ search=%d edit=%d",
-              NSStringFromClass(vc.class), [prefs() boolForKey:@"pvx.appwall"], glassEnabled, s.wall != nil,
+              NSStringFromClass(vc.class), [prefs() boolForKey:@"pvx.appwall"], glassEnabled, s.wall != nil || shared != nil,
               vc.navigationController.navigationBar ? NSStringFromClass(vc.navigationController.navigationBar.class) : @"-",
               list ? NSStringFromClass(list.class) : @"-",
               s.search.superview != nil, PVXSearchIsEditing(vc));
@@ -881,6 +1689,24 @@ void PVXApplyAppWallpaper(UIViewController *vc) {
 #endif
     s.updating = NO;
     if (list) PVXWallList(list);
+    coverStacked(vc);
+}
+
+// A screen is back in front (e.g. after the profile page): do the whole job
+// again, now and once more after Zalo has finished restyling.
+void PVXSurfaceReturned(UIViewController *vc) {
+    if (!screenEligible(vc)) return;
+    __weak UIViewController *weakVC = vc;
+    void (^again)(void) = ^{
+        UIViewController *strong = weakVC;
+        if (!strong.viewIfLoaded.window) return;
+        PVSurfaceState *s = objc_getAssociatedObject(strong,&rootKey);
+        s.nextShell = 0; s.nextDeepShell = 0; s.nextDeep = 0; s.nextPass = 0;
+        PVXApplyAppWallpaper(strong);
+    };
+    again();
+    for (NSNumber *delay in @[@0.05,@0.15,@0.35,@1.0])
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),again);
 }
 
 BOOL PVXHasSearchGlass(UIViewController *vc) {
@@ -948,7 +1774,7 @@ static BOOL pvBlockedVC(UIViewController *vc) {
     if ([low containsString:@"photo"] || [low containsString:@"media"] || [low containsString:@"viewer"] ||
         [low containsString:@"camera"] || [low containsString:@"gallery"] || [low containsString:@"picker"] ||
         [low containsString:@"sheet"] || [low containsString:@"popup"] || [low containsString:@"popover"] ||
-        [low containsString:@"alert"] || [low containsString:@"menu"] || [low containsString:@"reaction"] ||
+        [low containsString:@"alert"] || popupName(low) || [low containsString:@"reaction"] ||
         [low containsString:@"sticker"] || [low containsString:@"emoji"]) return YES;
     if (vc.presentingViewController) {
         UIModalPresentationStyle st = vc.modalPresentationStyle;
@@ -969,6 +1795,70 @@ static BOOL pvCellWallActive(UIView *cell) {
     if (pvBlockedVC(vc)) return NO;
     if ([chats containsObject:vc]) return chatWall || appWall;
     return appWall;
+}
+// The page view that holds one list and nothing that stacks: the cover can sit
+// there, behind the list, whatever Zalo does with the list's own background.
+static UIView *pageOf(UIView *list) {
+    UIView *page = list.superview;
+    if (!page || [page isKindOfClass:UIScrollView.class] ||
+        page.bounds.size.width > list.bounds.size.width*1.1 || page.bounds.size.height > list.bounds.size.height*1.15) return nil;
+    NSMutableArray<UIView *> *inside = [NSMutableArray array];
+    collectLists(page,list.window.bounds.size,0,inside);
+    return inside.count == 1 ? page : nil;
+}
+static BOOL addCover(UIScrollView *sv) {
+    UIView *page = pageOf(sv);
+    UIView *current = [(id)sv backgroundView];
+    PVWallSlice *cover = page ? coverIn(page) : ([current isKindOfClass:PVWallSlice.class] ? (id)current : nil);
+    if (cover) {
+        if (page && page.subviews.firstObject != cover) [page sendSubviewToBack:cover];
+        [cover align];
+        return NO;
+    }
+    if (!page && current && !plainEmptyView(current)) return NO;
+    cover = [[PVWallSlice alloc] initWithPicture:appImage soften:[prefs() boolForKey:@"pvx.appwalldim"]];
+    if (!covers) covers = NSHashTable.weakObjectsHashTable;
+    [covers addObject:cover];
+    [UIView performWithoutAnimation:^{
+        if (page) {
+            cover.frame = page.bounds;
+            cover.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+            [page insertSubview:cover atIndex:0];
+        } else {
+            cover.original = current;
+            [(id)sv setBackgroundView:cover];
+        }
+        [cover align];
+    }];
+    return YES;
+}
+// Every stacked page is covered in one go: which one Zalo shows on top can
+// change without that list being laid out again.
+static void coverStacked(UIViewController *vc) {
+    if (![prefs() boolForKey:@"pvx.appwall"]) return;
+    NSArray<UIView *> *lists = stackedLists(vc);
+    if (!lists.count) return;
+    if (!appImage) appImage = wallImage(PVXAppWallURL());
+    if (!appImage) return;
+    NSUInteger added = 0, inPage = 0;
+    for (UIView *list in lists) {
+        added += addCover((id)list);
+        inPage += pageOf(list) != nil;
+    }
+    if (added) PVLog(@"ui: cover screen=%@ lists=%lu added=%lu page=%lu", NSStringFromClass(vc.class),
+                     (unsigned long)lists.count, (unsigned long)added, (unsigned long)inPage);
+}
+static void coverList(UIScrollView *sv) {
+    if (!isList(sv) || !sv.window) return;
+    CGSize screen = sv.window.bounds.size;
+    if (sv.bounds.size.width < screen.width*.78 || sv.bounds.size.height < screen.height*.38) return;
+    UIView *current = [(id)sv backgroundView];
+    if ([current isKindOfClass:PVWallSlice.class]) { [(PVWallSlice *)current align]; return; }
+    PVWallSlice *cover = coverIn(sv.superview);
+    if (cover) { if (sv.superview.subviews.firstObject != cover) [sv.superview sendSubviewToBack:cover]; return; }
+    UIViewController *vc = pvOwningVC(sv);
+    if (!vc || pvBlockedVC(vc) || !screenEligible(vc)) return;
+    coverStacked(vc);
 }
 static void pvStripCellSub(UIView *v, CGSize size, int depth) {
     if (!v || depth > 6 || v.hidden || [v isKindOfClass:PVPane.class] || [v isKindOfClass:UILabel.class] ||
@@ -1050,7 +1940,7 @@ UIColor *PVXFilterViewBgColor(UIView *v, UIColor *color) {
             if (okVC) {
                 NSString *low = vCls.lowercaseString;
                 if (![low containsString:@"popup"] && ![low containsString:@"popover"] &&
-                    ![low containsString:@"sheet"] && ![low containsString:@"menu"] &&
+                    ![low containsString:@"sheet"] && !popupName(low) &&
                     ![low containsString:@"alert"] && ![low containsString:@"toast"] &&
                     ![low containsString:@"record"] && ![low containsString:@"voice"] &&
                     ![low containsString:@"wave"]) {
@@ -1151,11 +2041,45 @@ void PVXMakeCellTransparent(UIView *cell) {
             sub.hidden = YES;
         }
     }
+    glassRow(cell,pvOwningVC(cell));
 }
 
 void PVXRefreshSurfaces(void) {
     appImage = chatImage = nil;
     [UIView performWithoutAnimation:^{
+        for (PVWallSlice *cover in covers.allObjects) {
+            UIView *host = cover.superview;
+            if (isList(host) && [(id)host backgroundView] == cover) [(id)host setBackgroundView:cover.original];
+            else [cover removeFromSuperview];
+            [host setNeedsLayout];
+        }
+        [covers removeAllObjects];
+        for (UIView *cover in chatCovers.allObjects) {
+            if ([cover isKindOfClass:PVLoopWallView.class]) [(PVLoopWallView *)cover stopLoop];
+            [cover.superview setNeedsLayout];
+            [cover removeFromSuperview];
+        }
+        [chatCovers removeAllObjects];
+        for (UIView *root in repaintRoots.allObjects) {
+            [(PVSurfaceState *)objc_getAssociatedObject(root,&repaintKey) reset];
+            objc_setAssociatedObject(root,&repaintKey,nil,OBJC_ASSOCIATION_ASSIGN);
+            [root setNeedsLayout];
+        }
+        [repaintRoots removeAllObjects];
+        for (UITableView *table in ownTables.allObjects) {
+            objc_setAssociatedObject(table,&ownKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            table.backgroundColor = UIColor.systemGroupedBackgroundColor;
+            for (UITableViewCell *cell in table.visibleCells) cell.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+            [table setNeedsLayout];
+        }
+        [ownTables removeAllObjects];
+        for (UIViewController *host in hosts.allObjects) {
+            UIImageView *wall = sharedWall(host);
+            if ([wall isKindOfClass:PVLoopWallView.class]) [(PVLoopWallView *)wall stopLoop];
+            [wall removeFromSuperview];
+            objc_setAssociatedObject(host,&sharedKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        [hosts removeAllObjects];
         for (UIViewController *vc in tabs.allObjects) {
             PVSurfaceState *s = objc_getAssociatedObject(vc,&rootKey);
             [s reset];
@@ -1169,4 +2093,79 @@ void PVXRefreshSurfaces(void) {
             if (vc.isViewLoaded) PVXApplyChatWallpaper(vc);
         }
     }];
+}
+
+#pragma mark - Screen structure for diagnostics
+
+// Class names, sizes and colours only: never text, labels, images or names.
+static NSMutableDictionary<NSString *, NSString *> *uiShots;
+static void shoot(UIView *v, UIWindow *w, int depth, NSMutableString *out, int *left) {
+    if (depth > 16 || *left <= 0 || v.hidden || v.alpha < .02) return;
+    CGRect r = [v convertRect:v.bounds toView:w];
+    if (!CGRectIntersectsRect(r,w.bounds)) return;
+    (*left)--;
+    CGFloat red=0,green=0,blue=0,alpha=0;
+    NSString *bg = @"-";
+    if (v.backgroundColor && [v.backgroundColor getRed:&red green:&green blue:&blue alpha:&alpha] && alpha > .01)
+        bg = [NSString stringWithFormat:@"%02x%02x%02x/%d",(int)(red*255),(int)(green*255),(int)(blue*255),(int)(alpha*100)];
+    [out appendFormat:@"%*s%@ %d,%d %dx%d bg=%@%@%@%@\n", depth, "", NSStringFromClass(v.class),
+        (int)r.origin.x, (int)r.origin.y, (int)r.size.width, (int)r.size.height, bg,
+        v.opaque ? @" o" : @"", v.layer.contents ? @" c" : @"",
+        v.layer.cornerRadius > 0 ? @" r" : @""];
+    for (UIView *sub in v.subviews) shoot(sub,w,depth+1,out,left);
+}
+void PVXCaptureUI(UIViewController *vc) {
+    if (!vc.isViewLoaded) return;
+    NSString *name = NSStringFromClass(vc.class);
+    if ([name hasPrefix:@"PV"] || (!screenEligible(vc) && ![chats containsObject:vc] && ![name containsString:@"Profile"] && !searchScreen(vc) && !pushedScreen(vc))) return;
+    // Walking the window costs a few frames, so not on every visit.
+    static NSMutableDictionary<NSString *, NSNumber *> *taken;
+    if (!taken) taken = [NSMutableDictionary dictionary];
+    CFTimeInterval now = CACurrentMediaTime();
+    if (taken[name] && now - taken[name].doubleValue < 60) return;
+    taken[name] = @(now);
+    __weak UIViewController *weakVC = vc;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIViewController *strong = weakVC;
+        UIWindow *w = strong.viewIfLoaded.window;
+        if (!w) return;
+        NSMutableString *out = [NSMutableString stringWithFormat:@"== %@ tab=%d eligible=%d\n",
+                                name, strong.tabBarController != nil, screenEligible(strong)];
+        int left = 450;
+        shoot(w,w,0,out,&left);
+        @synchronized (NSUserDefaults.class) {
+            if (!uiShots) uiShots = [NSMutableDictionary dictionary];
+            if (uiShots.count < 16 || uiShots[name]) uiShots[name] = out;
+        }
+    });
+}
+// Pulling a list down opens Zalo's quick search; keep what is on screen then.
+static void pullShot(UIScrollView *sv) {
+    if (!sv.dragging || !isList(sv) || !sv.window || sv.contentOffset.y + sv.adjustedContentInset.top > -60 ||
+        sv.bounds.size.height < sv.window.bounds.size.height*.5) return;
+    static CFTimeInterval last;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - last < 20) return;
+    last = now;
+    __weak UIWindow *weak = sv.window;
+    NSString *list = NSStringFromClass(sv.class);
+    for (int i = 0; i < 2; i++)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)((i ? 0.9 : 0.05)*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            UIWindow *w = weak;
+            if (!w) return;
+            NSMutableString *out = [NSMutableString stringWithFormat:@"== keo-xuong %d list=%@\n",i,list];
+            int left = 450;
+            shoot(w,w,0,out,&left);
+            @synchronized (NSUserDefaults.class) {
+                if (!uiShots) uiShots = [NSMutableDictionary dictionary];
+                uiShots[[NSString stringWithFormat:@"pull%d",i]] = out;
+            }
+        });
+}
+NSString *PVXUIDump(void) {
+    @synchronized (NSUserDefaults.class) {
+        if (!uiShots.count) return @"";
+        return [@"\n=== Cấu trúc màn hình (chỉ tên lớp, kích thước, màu) ===\n"
+                stringByAppendingString:[uiShots.allValues componentsJoinedByString:@""]];
+    }
 }

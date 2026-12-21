@@ -1,0 +1,244 @@
+// Zalo PV — iOSVN (iosvn.com.vn)
+// SPDX-License-Identifier: GPL-3.0-or-later
+#import "PVUtility.h"
+#import "PVExtras.h"
+#import "PVBookUI.h"
+#import "PVAntiRecall.h"
+#import "PVMedia.h"
+#import "PVLog.h"
+#import "../../ZaloCompat/PVPromo.h"
+#import <UserNotifications/UserNotifications.h>
+#import <AVFoundation/AVFoundation.h>
+#import <Photos/Photos.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <objc/runtime.h>
+
+NSString *const PVUKeyNoReceipt = @"pvu.nodelivered";
+NSString *const PVUKeyHideList  = @"pvu.hidelist";
+NSString *const PVUKeyAwake     = @"pvu.awake";
+static NSString *const kSound   = @"pvu.msgsound";
+
+static NSUserDefaults *prefs(void) { return NSUserDefaults.standardUserDefaults; }
+static BOOL on(NSString *key) { return [prefs() boolForKey:key]; }
+
+#pragma mark - Shared with the notification extension
+
+// The folder both the app and its extensions can reach. nil when the signing
+// certificate grants no App Group.
+static NSURL *sharedRoot(void) {
+    NSURL *mapped = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:@"group.vn.com.vng.zingalo"];
+    if (!mapped) return nil;
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).lastObject;
+    if (docs.length && [mapped.path hasPrefix:docs]) return nil;   // private stand-in, not shared
+    return mapped.URLByDeletingLastPathComponent;
+}
+static NSURL *appSoundURL(void) {
+    return [PVXWallURL().URLByDeletingLastPathComponent URLByAppendingPathComponent:@"message-sound.caf"];
+}
+void PVUWriteOptions(void) {
+    NSURL *root = sharedRoot();
+    if (!root) return;
+    // Text of pushed messages is kept only for Chống thu hồi; promotions follow
+    // "Chặn quảng cáo"; the counts for the error log hold no names or text.
+    NSDictionary *o = @{ @"keepText": @(PVAntiRecall.shared.enabled), @"quietPromo": @(PVMedia.shared.blockAds),
+                         @"diag": @YES, @"msgSound": @(on(kSound)) };
+    [o writeToURL:[root URLByAppendingPathComponent:@"zalopv-opts.plist"] error:nil];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *sounds = [root URLByAppendingPathComponent:@"Library/Sounds" isDirectory:YES];
+    NSURL *shared = [sounds URLByAppendingPathComponent:@"zpv-msg.caf"];
+    [fm removeItemAtURL:shared error:nil];
+    if (on(kSound) && [fm fileExistsAtPath:appSoundURL().path]) {
+        [fm createDirectoryAtURL:sounds withIntermediateDirectories:YES attributes:nil error:nil];
+        [fm copyItemAtURL:appSoundURL() toURL:shared error:nil];
+    }
+}
+static NSDictionary *status(void) {
+    NSURL *root = sharedRoot();
+    NSDictionary *d = root ? [NSDictionary dictionaryWithContentsOfURL:[root URLByAppendingPathComponent:@"zalopv-nse-status.plist"]] : nil;
+    return [d isKindOfClass:NSDictionary.class] ? d : @{};
+}
+// Texts the extension read while the app was closed, handed to Chống thu hồi.
+static void importPushed(void) {
+    if (!PVAntiRecall.shared.enabled) return;
+    NSDictionary *recent = status()[@"recent"];
+    if (![recent isKindOfClass:NSDictionary.class]) return;
+    NSUInteger n = 0;
+    for (NSDictionary *e in recent.allValues) {
+        if (![e isKindOfClass:NSDictionary.class] || ![e[@"gid"] respondsToSelector:@selector(longLongValue)] ||
+            ![e[@"text"] isKindOfClass:NSString.class]) continue;
+        [PVAntiRecall.shared notePushedText:e[@"text"] from:[e[@"name"] isKindOfClass:NSString.class] ? e[@"name"] : @""
+                                   globalId:[e[@"gid"] longLongValue] at:[e[@"ts"] doubleValue]];
+        n++;
+    }
+    if (n) PVLog(@"recall: %lu pushed texts kept", (unsigned long)n);
+}
+NSString *PVUNoticeReport(void) {
+    NSDictionary *d = status();
+    NSMutableString *s = [NSMutableString stringWithString:@"\n=== Thông báo (không có tên hay nội dung) ===\n"];
+    [s appendFormat:@"app group: %@\n", sharedRoot() ? @"có" : @"KHÔNG (tiện ích thông báo không đọc được dữ liệu của app)"];
+    for (NSString *k in @[ @"nseLoaded", @"nseReceived", @"nseCallbacks", @"nseWithId", @"nseWithText", @"nseRewritten",
+                           @"nseGid", @"nseGeneric", @"nseEmptyFallback", @"nseTimeouts", @"nseQuieted", @"nseDropped", @"savedWithText" ])
+        [s appendFormat:@"%@: %lu\n", k, (unsigned long)[d[k] unsignedLongValue]];
+    if (d[@"nseCanFilter"]) [s appendFormat:@"quyền lọc thông báo: %@\n", [d[@"nseCanFilter"] boolValue] ? @"còn" : @"không"];
+    double at = [d[@"nseReceivedAt"] doubleValue];
+    if (at > 0) [s appendFormat:@"lần nhận cuối: %@\n", [NSDate dateWithTimeIntervalSince1970:at]];
+    NSArray *keys = d[@"infoKeys"];
+    if ([keys isKindOfClass:NSArray.class]) [s appendFormat:@"tên trường trong gói đẩy: %@\n", [keys componentsJoinedByString:@", "]];
+    return s;
+}
+
+// Promotions still in Notification Center are cleared when Zalo is opened.
+static void sweepPromos(void) {
+    if (!PVMedia.shared.blockAds) return;
+    UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+    [center getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *list) {
+        NSMutableArray *ids = [NSMutableArray array];
+        for (UNNotification *n in list)
+            if (PVIsPromoTitle(n.request.content.title)) [ids addObject:n.request.identifier];
+        if (ids.count) [center removeDeliveredNotificationsWithIdentifiers:ids];
+    }];
+}
+
+#pragma mark - Receipts
+
+BOOL PVUDropReceipt(BOOL *isSeen) {
+    if (*isSeen && PVXGhost()) *isSeen = NO;
+    return !*isSeen && on(PVUKeyNoReceipt);
+}
+
+#pragma mark - Hide the chat list
+
+static char kMaskKey;
+void PVUMaskInboxCell(UIView *cell) {
+    UIVisualEffectView *mask = objc_getAssociatedObject(cell, &kMaskKey);
+    if (!on(PVUKeyHideList)) {
+        if (mask) { [mask removeFromSuperview]; objc_setAssociatedObject(cell, &kMaskKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        return;
+    }
+    UIView *host = [cell respondsToSelector:@selector(contentView)] ? [(UITableViewCell *)cell contentView] : cell;
+    if (!mask) {
+        mask = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+        mask.userInteractionEnabled = NO;   // taps still open the chat
+        mask.clipsToBounds = YES;
+        mask.tag = 0x505655;   // the row glass ignores this one
+        mask.layer.cornerRadius = 16;
+        objc_setAssociatedObject(cell, &kMaskKey, mask, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (mask.superview != host) [host addSubview:mask];
+    else if (host.subviews.lastObject != mask) [host bringSubviewToFront:mask];
+    mask.frame = CGRectInset(host.bounds, 8, 4);
+    cell.accessibilityElementsHidden = YES;
+}
+
+#pragma mark - Screen awake and saving pictures
+
+BOOL PVUKeepAwake(void) { return on(PVUKeyAwake); }
+
+static void biggestPicture(UIView *v, UIWindow *w, UIImage **best, CGFloat *area, int depth) {
+    if (depth > 14 || v.hidden || v.alpha < .05) return;
+    if ([v isKindOfClass:UIImageView.class]) {
+        UIImage *img = ((UIImageView *)v).image;
+        CGRect r = CGRectIntersection([v convertRect:v.bounds toView:w], w.bounds);
+        CGFloat shown = CGRectIsNull(r) ? 0 : r.size.width * r.size.height;
+        if (img && !img.isSymbolImage && img.size.width * img.scale >= 120 && shown > *area && r.size.width >= w.bounds.size.width * .5) {
+            *best = img; *area = shown;
+        }
+    }
+    for (UIView *sub in v.subviews) biggestPicture(sub, w, best, area, depth + 1);
+}
+BOOL PVUSaveViewerPicture(UIViewController *viewer) {
+    UIWindow *w = viewer.viewIfLoaded.window;
+    if (!w || !PVMedia.shared.allowSave) return NO;
+    UIImage *best = nil; CGFloat area = 0;
+    biggestPicture(viewer.view, w, &best, &area, 0);
+    if (!best) return NO;
+    [PHPhotoLibrary.sharedPhotoLibrary performChanges:^{
+        [PHAssetChangeRequest creationRequestForAssetFromImage:best];
+    } completionHandler:^(BOOL ok, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [PVBookUI toast:ok ? @"Đã lưu vào Ảnh" : @"Chưa lưu được. Hãy cho phép Zalo thêm ảnh trong Cài đặt."];
+        });
+    }];
+    return YES;
+}
+
+#pragma mark - Message sound
+
+NSURL *PVUMessageSound(NSString *name, NSString *ext) {
+    if (name.length != 9 || [name caseInsensitiveCompare:@"ChatSound"] != NSOrderedSame) return nil;
+    if (ext.length && [ext caseInsensitiveCompare:@"wav"] != NSOrderedSame) return nil;
+    if (!on(kSound)) return nil;
+    NSURL *file = appSoundURL();
+    return [NSFileManager.defaultManager fileExistsAtPath:file.path] ? file : nil;
+}
+// iOS only plays notification sounds that are PCM and under 30 seconds.
+static BOOL storeSound(NSURL *source) {
+    NSError *error = nil;
+    AVAudioFile *input = [[AVAudioFile alloc] initForReading:source error:&error];
+    if (!input || input.length <= 0) return NO;
+    AVAudioFormat *format = input.processingFormat;
+    AVAudioFrameCount frames = (AVAudioFrameCount)MIN((double)input.length, format.sampleRate * 29.0);
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frames];
+    if (!buffer || ![input readIntoBuffer:buffer frameCount:frames error:&error]) return NO;
+    NSDictionary *settings = @{ AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @(format.sampleRate),
+                                AVNumberOfChannelsKey: @(format.channelCount), AVLinearPCMBitDepthKey: @16,
+                                AVLinearPCMIsFloatKey: @NO, AVLinearPCMIsBigEndianKey: @NO };
+    NSURL *out = appSoundURL();
+    [NSFileManager.defaultManager removeItemAtURL:out error:nil];
+    AVAudioFile *output = [[AVAudioFile alloc] initForWriting:out settings:settings
+                                                 commonFormat:format.commonFormat interleaved:format.isInterleaved error:&error];
+    return output && [output writeFromBuffer:buffer error:&error];
+}
+
+#pragma mark - Choosing the message sound
+
+@interface PVUSoundPicker : NSObject <UIDocumentPickerDelegate>
+@property(nonatomic,copy) void (^done)(void);
+@end
+@implementation PVUSoundPicker
++ (instancetype)shared { static PVUSoundPicker *p; static dispatch_once_t once; dispatch_once(&once, ^{ p = [PVUSoundPicker new]; }); return p; }
+- (void)open:(UIViewController *)from {
+    UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeAudio ] asCopy:YES];
+    p.delegate = self;
+    [from presentViewController:p animated:YES completion:nil];
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    if (!urls.firstObject) return;
+    if (!storeSound(urls.firstObject)) { [PVBookUI toast:@"Không đọc được tệp âm thanh này"]; return; }
+    [prefs() setBool:YES forKey:kSound];
+    PVUWriteOptions();
+    if (self.done) self.done();
+    [PVBookUI toast:@"Đã đặt âm báo tin nhắn"];
+}
+@end
+
+BOOL PVUHasMessageSound(void) {
+    return on(kSound) && [NSFileManager.defaultManager fileExistsAtPath:appSoundURL().path];
+}
+void PVUChooseMessageSound(UIViewController *from, void (^done)(void)) {
+    PVUSoundPicker.shared.done = done;
+    if (!PVUHasMessageSound()) { [PVUSoundPicker.shared open:from]; return; }
+    UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Âm báo tin nhắn" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    [s addAction:[UIAlertAction actionWithTitle:@"Chọn tệp khác" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { [PVUSoundPicker.shared open:from]; }]];
+    [s addAction:[UIAlertAction actionWithTitle:@"Dùng âm mặc định của Zalo" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [prefs() setBool:NO forKey:kSound];
+        PVUWriteOptions();
+        if (done) done();
+    }]];
+    [s addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
+    s.popoverPresentationController.sourceView = from.view;
+    [from presentViewController:s animated:YES completion:nil];
+}
+
+#pragma mark - Start
+
+void PVUStart(void) {
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
+                                                     queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+        if (on(PVUKeyAwake)) UIApplication.sharedApplication.idleTimerDisabled = YES;
+        sweepPromos();
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            @autoreleasepool { PVUWriteOptions(); importPushed(); }
+        });
+    }];
+}

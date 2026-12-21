@@ -47,15 +47,18 @@ void PVGlassStartSystem(void) {
     CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
 }
 
-/// iOS 26 glass, clear style, not reacting to touch; nil before iOS 26.
-static UIVisualEffect *PVClearGlass(UIColor *tint) {
+/// iOS 26 glass, not reacting to touch; nil before iOS 26. Style 0 is the frosted
+/// one, 1 the clear one.
+static UIVisualEffect *PVGlassOfStyle(NSInteger style, UIColor *tint) {
     Class c = NSClassFromString(@"UIGlassEffect");
     if (!c || ![c respondsToSelector:@selector(effectWithStyle:)]) return nil;
-    id e = ((id (*)(id, SEL, NSInteger))objc_msgSend)(c, @selector(effectWithStyle:), 1);
+    id e = ((id (*)(id, SEL, NSInteger))objc_msgSend)(c, @selector(effectWithStyle:), style);
     if ([e respondsToSelector:@selector(setInteractive:)]) ((void (*)(id, SEL, BOOL))objc_msgSend)(e, @selector(setInteractive:), NO);
     if (tint && [e respondsToSelector:@selector(setTintColor:)]) ((void (*)(id, SEL, id))objc_msgSend)(e, @selector(setTintColor:), tint);
     return e;
 }
+
+static UIVisualEffect *PVClearGlass(UIColor *tint) { return PVGlassOfStyle(1, tint); }
 
 static UIColor *PVAccent(void) {
     NSString *hex = [NSUserDefaults.standardUserDefaults stringForKey:@"pvx.accent"];
@@ -122,9 +125,12 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
     UIColor *tint = pill ? [UIColor colorWithWhite:0 alpha:dark ? 0.08 : 0.14] : nil;
     [UIView performWithoutAnimation:^{
         self->_glass.overrideUserInterfaceStyle = look;
-        if (!self->_glass.effect || pill) self->_glass.effect = PVClearGlass(tint);
-        self->_tint.hidden = self->_kind != PVGlassOutgoing;
-        self->_tint.backgroundColor = [PVAccent() colorWithAlphaComponent:dark ? 0.30 : 0.16];
+        if (!self->_glass.effect || pill) self->_glass.effect = pill ? PVClearGlass(tint) : PVGlassOfStyle(0, nil);
+        // Glass turns pale over a bright picture; a shade keeps names readable.
+        BOOL shade = self->_kind == PVGlassIncoming && dark;
+        self->_tint.hidden = self->_kind != PVGlassOutgoing && !shade;
+        self->_tint.backgroundColor = shade ? [UIColor colorWithWhite:0 alpha:0.24]
+            : [PVAccent() colorWithAlphaComponent:dark ? 0.30 : 0.16];
     }];
     self.backgroundColor = UIColor.clearColor;
     self.layer.borderWidth = 0;

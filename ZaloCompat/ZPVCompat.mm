@@ -17,8 +17,13 @@
 #import <Foundation/Foundation.h>
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
 
 #import "Header.h"
+#import "PVPromo.h"
 
 #pragma mark - Shared log
 
@@ -131,10 +136,20 @@ static BOOL ZCIsGenericText(NSString *body) {
 	       [t isEqualToString:@"new message"] || [t isEqualToString:@"you have a new message"];
 }
 
+// Switches set in the app ("Tiện ích thêm"); all off when the file is missing.
+static NSDictionary *ZCOptions(void) {
+	NSURL *group = getAppGroupPathIfExists();
+	if (!group) return @{};
+	return [NSDictionary dictionaryWithContentsOfURL:[group URLByAppendingPathComponent:@"zalopv-opts.plist"]] ?: @{};
+}
+
 static NSDictionary *ZCUpdateStatus(void (^mutate)(NSMutableDictionary *d)) {
 	NSURL *file = ZCStatusFile();
 	if (!file) return nil;
 	@synchronized ([NSFileManager class]) {
+		// The app and the extension are separate processes: lock across both.
+		int lock = open([file.path stringByAppendingString:@".lock"].fileSystemRepresentation, O_CREAT | O_RDWR, 0644);
+		if (lock >= 0) flock(lock, LOCK_EX);
 		NSMutableDictionary *d = [[NSDictionary dictionaryWithContentsOfURL:file] mutableCopy] ?: [NSMutableDictionary dictionary];
 		if (mutate) mutate(d);
 		d[@"lastGroup"] = file.URLByDeletingLastPathComponent.lastPathComponent ?: @"?";
@@ -142,35 +157,90 @@ static NSDictionary *ZCUpdateStatus(void (^mutate)(NSMutableDictionary *d)) {
 		if (data) {
 			[data writeToURL:file options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
 		}
+		if (lock >= 0) { flock(lock, LOCK_UN); close(lock); }
 		return [d copy];
 	}
 }
 
-static void ZCRecordPush(NSString *msgId, NSString *text, BOOL generic) {
+// Kept only while "Giữ chữ tin khi app đang đóng" is on, for 48 hours.
+static void ZCRecordPush(long long gid, NSString *name, NSString *text, BOOL generic, BOOL keep) {
 	ZCUpdateStatus(^(NSMutableDictionary *d) {
+		if (!keep) { [d removeObjectForKey:@"recent"]; return; }
 		NSTimeInterval now = NSDate.date.timeIntervalSince1970;
 		NSMutableDictionary *recent = [d[@"recent"] isKindOfClass:NSDictionary.class]
 		    ? [d[@"recent"] mutableCopy] : [NSMutableDictionary dictionary];
-		// Prune entries older than 48h and cap at 80 records.
 		NSTimeInterval cutoff = now - 48.0 * 3600.0;
 		for (NSString *k in recent.allKeys) {
 			NSDictionary *entry = recent[k];
-			if (![entry isKindOfClass:NSDictionary.class] || [entry[@"ts"] doubleValue] < cutoff) {
-				[recent removeObjectForKey:k];
-			}
+			if (![entry isKindOfClass:NSDictionary.class] || [entry[@"ts"] doubleValue] < cutoff) [recent removeObjectForKey:k];
 		}
-		if (recent.count >= 80) {
+		if (recent.count >= 200) {
 			NSArray *sorted = [recent keysSortedByValueUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
 				return [a[@"ts"] compare:b[@"ts"]];
 			}];
-			for (NSUInteger i = 0; i + 79 < sorted.count; i++) [recent removeObjectForKey:sorted[i]];
+			for (NSUInteger i = 0; i + 199 < sorted.count; i++) [recent removeObjectForKey:sorted[i]];
 		}
-		if (msgId.length && text.length && !generic) {
-			recent[msgId] = @{ @"text": text.length > 180 ? [text substringToIndex:180] : text, @"ts": @(now) };
+		if (gid > 0 && text.length && !generic) {
+			recent[[NSString stringWithFormat:@"p%lld", gid]] = @{ @"gid": @(gid), @"name": name ?: @"",
+			    @"text": text.length > 500 ? [text substringToIndex:500] : text, @"ts": @(now) };
 			d[@"savedWithText"] = @([d[@"savedWithText"] unsignedLongValue] + 1);
 		}
 		d[@"recent"] = recent;
 	});
+}
+
+// Apple grants some apps the right to drop a push. A re-signed build keeps it
+// only if the certificate carries it, so ask the running process.
+static BOOL ZCCanFilter(void) {
+	static BOOL can;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		typedef CFTypeRef (*CreateTask)(CFAllocatorRef);
+		typedef CFTypeRef (*CopyValue)(CFTypeRef, CFStringRef, CFErrorRef *);
+		CreateTask create = (CreateTask)dlsym(RTLD_DEFAULT, "SecTaskCreateFromSelf");
+		CopyValue copy = (CopyValue)dlsym(RTLD_DEFAULT, "SecTaskCopyValueForEntitlement");
+		if (!create || !copy) return;
+		CFTypeRef task = create(kCFAllocatorDefault);
+		if (!task) return;
+		CFTypeRef value = copy(task, CFSTR("com.apple.developer.usernotifications.filtering"), NULL);
+		can = value && CFGetTypeID(value) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)value);
+		if (value) CFRelease(value);
+		CFRelease(task);
+	});
+	return can;
+}
+
+// Without that right: take the silenced promotion back out of Notification
+// Center once it has landed, along with any older ones still there.
+static void ZCRemoveAfterDelivery(NSString *identifier) {
+	[NSProcessInfo.processInfo performExpiringActivityWithReason:@"zpv-promo" usingBlock:^(BOOL expired) {
+		if (expired) return;
+		UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+		static const useconds_t waits[] = { 300000, 700000, 1500000 };
+		for (size_t i = 0; i < 3; i++) {
+			usleep(waits[i]);
+			if (identifier.length) [center removeDeliveredNotificationsWithIdentifiers:@[ identifier ]];
+		}
+		dispatch_semaphore_t done = dispatch_semaphore_create(0);
+		[center getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *list) {
+			NSMutableArray *old = [NSMutableArray array];
+			for (UNNotification *n in list)
+				if (PVIsPromoTitle(n.request.content.title)) [old addObject:n.request.identifier];
+			if (old.count) [center removeDeliveredNotificationsWithIdentifiers:old];
+			dispatch_semaphore_signal(done);
+		}];
+		dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+	}];
+}
+
+// The global id of the message Zalo's extension just parsed, 0 if unknown.
+static long long ZCGlobalID(id service) {
+	@try {
+		id v = [[service valueForKey:@"payload"] valueForKey:@"globalID"];
+		return [v respondsToSelector:@selector(longLongValue)] ? [v longLongValue] : 0;
+	} @catch (NSException *e) {
+		return 0;
+	}
 }
 
 #pragma mark - Never lose a notification
@@ -200,6 +270,18 @@ static void ZCRecordPush(NSString *msgId, NSString *text, BOOL generic) {
 	ZCLog(@"push in: id=%@ title=%lu body=%lu keys=%lu", msgId ? @"yes" : @"no",
 	      (unsigned long)incoming.title.length, (unsigned long)incoming.body.length,
 	      (unsigned long)incoming.userInfo.count);
+	NSDictionary *opts = ZCOptions();
+	if ([opts[@"diag"] boolValue]) {
+		NSArray *names = [incoming.userInfo.allKeys filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id k, NSDictionary *b) {
+			return [k isKindOfClass:NSString.class] && ((NSString *)k).length < 40;
+		}]];
+		ZCUpdateStatus(^(NSMutableDictionary *d) {
+			NSMutableSet *all = [NSMutableSet setWithArray:[d[@"infoKeys"] isKindOfClass:NSArray.class] ? d[@"infoKeys"] : @[]];
+			[all addObjectsFromArray:names];
+			if (all.count <= 60) d[@"infoKeys"] = [all.allObjects sortedArrayUsingSelector:@selector(compare:)];
+		});
+	}
+	id service = self;
 	// Zalo may answer from one thread while the time-out fires on another:
 	// only the first answer is passed on.
 	NSObject *once = [NSObject new];
@@ -219,11 +301,40 @@ static void ZCRecordPush(NSString *msgId, NSString *text, BOOL generic) {
 			if (empty && hadText) d[@"nseEmptyFallback"] = @([d[@"nseEmptyFallback"] unsignedLongValue] + 1);
 			if (changed && !empty) d[@"nseRewritten"] = @([d[@"nseRewritten"] unsignedLongValue] + 1);
 		});
-		ZCRecordPush(msgId, finalOut.body, generic);
+		long long gid = ZCGlobalID(service);
+		ZCRecordPush(gid, finalOut.title, finalOut.body, generic, [opts[@"keepText"] boolValue]);
+		// Promotions: dropped when iOS lets this build do that, otherwise
+		// delivered silently and removed right after.
+		BOOL quiet = [opts[@"quietPromo"] boolValue] && PVIsPromoTitle(finalOut.title);
+		BOOL drop = quiet && ZCCanFilter();
+		NSURL *group = getAppGroupPathIfExists();
+		BOOL ownSound = !quiet && [opts[@"msgSound"] boolValue] && finalOut.sound && gid > 0 &&
+		    [NSFileManager.defaultManager fileExistsAtPath:[group URLByAppendingPathComponent:@"Library/Sounds/zpv-msg.caf"].path];
+		if (drop) {
+			finalOut = [UNNotificationContent new];
+		} else if (quiet || ownSound) {
+			UNMutableNotificationContent *copy = [finalOut mutableCopy];
+			if (quiet) {
+				copy.sound = nil;
+				copy.badge = nil;
+				if (@available(iOS 15.0, *)) copy.interruptionLevel = UNNotificationInterruptionLevelPassive;
+			} else {
+				copy.sound = [UNNotificationSound soundNamed:@"zpv-msg.caf"];
+			}
+			finalOut = copy;
+		}
+		ZCUpdateStatus(^(NSMutableDictionary *d) {
+			if (gid > 0) d[@"nseGid"] = @([d[@"nseGid"] unsignedLongValue] + 1);
+			if (generic) d[@"nseGeneric"] = @([d[@"nseGeneric"] unsignedLongValue] + 1);
+			d[@"nseCanFilter"] = @(ZCCanFilter());
+			if (drop) d[@"nseDropped"] = @([d[@"nseDropped"] unsignedLongValue] + 1);
+			else if (quiet) d[@"nseQuieted"] = @([d[@"nseQuieted"] unsignedLongValue] + 1);
+		});
 		ZCLog(@"push out after %.1fs: %@ generic=%d", -start.timeIntervalSinceNow,
 		      empty ? (hadText ? @"EMPTY -> keeping Apple's text" : @"empty (silent push)")
 		            : (changed ? @"decrypted / rewritten by Zalo" : @"unchanged"),
 		      generic);
+		if (quiet && !drop) ZCRemoveAfterDelivery(request.identifier);
 		if (handler) handler(finalOut);
 	}];
 }

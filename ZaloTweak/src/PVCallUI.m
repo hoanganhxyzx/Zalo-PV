@@ -23,8 +23,9 @@
 #import "PVBizPlus.h"
 #import "PVFont.h"
 #import "PVExtras.h"
+#import "PVUtility.h"
 
-NSString *PVVersion(void) { return @"3.15.4"; }
+NSString *PVVersion(void) { return @"3.26"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -598,15 +599,16 @@ static UIViewController *PVTopController(void) {
         c.textLabel.text = titles[ip.row]; c.detailTextLabel.text = subs[ip.row]; icon = icons[ip.row];
     } else if (ip.row == 3) {
         c.textLabel.text = @"Chặn quảng cáo";
-        c.detailTextLabel.text = @"Ẩn banner, quảng cáo Nhật ký, Khám phá, Video";
+        c.detailTextLabel.text = @"Banner, Nhật ký, Khám phá, Video và thông báo đẩy của zStyle, zSticker, zBusiness, zCloud";
+        c.detailTextLabel.numberOfLines = 0;
         icon = @"nosign";
         UISwitch *sw = [UISwitch new]; sw.onTintColor = PVOrange();
         sw.on = PVMedia.shared.blockAds;
         [sw addTarget:self action:@selector(adsToggled:) forControlEvents:UIControlEventValueChanged];
         c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
     } else if (ip.row == 10) {
-        c.textLabel.text = @"Phong cách cuộc gọi";
-        c.detailTextLabel.text = @"Hình nền, nhạc chuông, nhạc chờ và thẻ cá nhân";
+        c.textLabel.text = @"Phong cách & âm thanh";
+        c.detailTextLabel.text = @"Hình nền, nhạc chuông, nhạc chờ, âm báo tin nhắn và thẻ cá nhân";
         c.detailTextLabel.numberOfLines = 0;
         icon = @"paintpalette.fill";
     } else if (ip.row == 8) {
@@ -615,8 +617,8 @@ static UIViewController *PVTopController(void) {
         icon = @"eye.slash.fill";
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (ip.row == 9) {
-        c.textLabel.text = @"Sao lưu, iCloud và zCloud";
-        c.detailTextLabel.text = @"Tệp ZIP trên máy hoặc dịch vụ của Zalo";
+        c.textLabel.text = @"Sao lưu và khôi phục";
+        c.detailTextLabel.text = @"Tệp ZIP trên máy hoặc iCloud Drive";
         icon = @"archivebox.fill";
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (ip.row == 7) {
@@ -666,7 +668,10 @@ static UIViewController *PVTopController(void) {
         [PVAutoReply checkPermission];
     }];
 }
-- (void)adsToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVAdsKeyBlock]; }
+- (void)adsToggled:(UISwitch *)sw {
+    [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVAdsKeyBlock];
+    PVUWriteOptions();
+}
 - (void)quickToggled:(UISwitch *)sw {
     [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVBizKeyQuickButton];
     [NSNotificationCenter.defaultCenter postNotificationName:PVBizQuickButtonChanged object:nil];
@@ -701,7 +706,7 @@ static UIViewController *PVTopController(void) {
                 NSURL *grp = [NSFileManager.defaultManager containerURLForSecurityApplicationGroupIdentifier:@"group.vn.com.vng.zingalo"];
                 NSString *ext = grp ? [NSString stringWithContentsOfURL:[grp.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"zalopv-compat.log"] encoding:NSUTF8StringEncoding error:nil] : nil;
                 if (ext.length) raw = [(raw ?: @"") stringByAppendingString:ext];
-                NSString *safe = PVPublicDiagnostics(raw);
+                NSString *safe = [[PVPublicDiagnostics(raw) stringByAppendingString:PVXUIDump()] stringByAppendingString:PVUNoticeReport()];
                 dispatch_async(dispatch_get_main_queue(), ^{
                     self->_readingLog = NO;
                     if (!self.viewIfLoaded.window || self.presentedViewController ||

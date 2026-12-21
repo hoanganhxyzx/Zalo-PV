@@ -7,7 +7,6 @@ void PVStyleKnownCall(NSUUID *identifier, CXCallObserver *calls);
 void PVStyleCallsChanged(CXCallObserver *calls, CXCall *changed);
 UIViewController *PVStyleController(void);
 
-void PVStyleService(UIViewController *owner, BOOL cloud);
 void PVStyleRememberMe(UIViewController *vc);
 UIView *PVStyleProfileHeader(CGFloat width);
 void PVStyleStopPreview(void);

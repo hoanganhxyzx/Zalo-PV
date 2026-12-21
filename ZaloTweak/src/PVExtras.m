@@ -9,6 +9,7 @@
 
 #import "PVStyle.h"
 #import "PVExtras.h"
+#import "PVUtility.h"
 #import "PVBookUI.h"
 #import "PVLog.h"
 #import "PVGlass.h"
@@ -28,6 +29,7 @@ static NSString *const kCallConfirm = @"pvx.callconfirm";
 static NSString *const kHideTab = @"pvx.hidetab.%lu";      // 1 Danh bạ, 2 Khám phá, 3 Nhật ký
 static NSString *const kAccent = @"pvx.accent";            // "RRGGBB", empty = Zalo's blue
 static NSString *const kWall = @"pvx.wall";                // BOOL: wallpaper file present and on
+static NSString *const kChatFollows = @"pvx.chatfollows";  // BOOL: chats use the app wallpaper
 static NSString *const kWallDim = @"pvx.walldim";          // BOOL, default YES
 static NSString *const kAppWall = @"pvx.appwall";          // BOOL: whole-app wallpaper file present and on
 static NSString *const kAppWallDim = @"pvx.appwalldim";    // BOOL, default YES
@@ -112,11 +114,33 @@ UIColor *PVXAccentFor(UIColor *c) {
 
 BOOL PVXTabHidden(NSUInteger i) { return i >= 1 && i <= 3 && [PVXD() boolForKey:[NSString stringWithFormat:kHideTab, (unsigned long)i]]; }
 
+// Zalo keeps naming and badging tabs by their original position, so once tabs
+// are removed those writes would land on the neighbour.
+static BOOL gTabsFiltered;
+static NSMutableSet<NSString *> *gHiddenTitles;
+long long PVXVisibleTabIndex(long long index) {
+    if (!gTabsFiltered || index < 0 || index > 4) return index;
+    if (PVXTabHidden((NSUInteger)index)) return -1;
+    long long visible = 0;
+    for (long long i = 0; i < index; i++) visible += !PVXTabHidden((NSUInteger)i);
+    return visible;
+}
+BOOL PVXDropTabTitle(NSString *title) { return title && [gHiddenTitles containsObject:title]; }
+
 NSArray *PVXFilterTabs(NSArray *vcs) {
     // Zalo's bar has five tabs: Tin nhắn, Danh bạ, Khám phá, Nhật ký, Cá nhân.
     if (vcs.count != 5 || !(PVXTabHidden(1) || PVXTabHidden(2) || PVXTabHidden(3))) return vcs;
     NSMutableArray *out = [NSMutableArray array];
-    [vcs enumerateObjectsUsingBlock:^(id vc, NSUInteger i, BOOL *stop) { if (!PVXTabHidden(i)) [out addObject:vc]; }];
+    NSArray<NSArray<NSString *> *> *names = @[ @[], @[ @"Danh bạ", @"Contacts" ], @[ @"Khám phá", @"Discovery", @"Discover" ],
+                                              @[ @"Nhật ký", @"Tường nhà", @"Timeline" ], @[] ];
+    NSMutableSet<NSString *> *titles = [NSMutableSet set];
+    [vcs enumerateObjectsUsingBlock:^(UIViewController *vc, NSUInteger i, BOOL *stop) {
+        if (!PVXTabHidden(i)) { [out addObject:vc]; return; }
+        [titles addObjectsFromArray:names[i]];
+        if (vc.tabBarItem.title.length) [titles addObject:vc.tabBarItem.title];
+    }];
+    gHiddenTitles = titles;
+    gTabsFiltered = YES;
     PVLog(@"tabs: hidden %lu", (unsigned long)(vcs.count - out.count));
     return out;
 }
@@ -124,7 +148,7 @@ NSArray *PVXFilterTabs(NSArray *vcs) {
 #pragma mark - Start
 
 void PVXStart(void) {
-    [PVXD() registerDefaults:@{ kWallDim: @YES, kAppWallDim: @YES, PVInboxGlassKey: @YES, PVGlassHeaderKey: @YES, PVGlassBubbleKey: @YES }];
+    [PVXD() registerDefaults:@{ kChatFollows: @YES, kWallDim: @YES, kAppWallDim: @YES, PVInboxGlassKey: @YES, PVGlassHeaderKey: @YES, PVGlassBubbleKey: @YES }];
     gAccent = PVXHex([PVXD() stringForKey:kAccent]);
 
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
@@ -561,12 +585,12 @@ void PVXApplyPendingRestore(void) {
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad { [super viewDidLoad]; self.title = @"Riêng tư & giao diện"; self.view.tintColor = PVBizOrange(); }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 5; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { static const NSInteger rows[] = { 1, 2, 3, 6, 4 }; return s < 5 ? rows[s] : 0; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { static const NSInteger rows[] = { 2, 3, 3, 8, 4 }; return s < 5 ? rows[s] : 0; }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return @[ @"Ghost Mode", @"Riêng tư", @"Ẩn tab trên thanh dưới", @"Giao diện", @"Liquid Glass" ][s]; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     if (s == 0) return @"Người khác không thấy \"Đã xem\" và \"Đang nhập\" của bạn. Muốn ẩn cả trạng thái online, dùng mục \"Hiện trạng thái truy cập\" trong Cài đặt → Quyền riêng tư của chính Zalo.";
     if (s == 2) return @"Thử nghiệm. Đổi xong thoát hẳn Zalỏ rồi mở lại. Nếu có tab mở sai, hãy bật lại tab đó.";
-    if (s == 3) return @"Ảnh nền riêng của khung chat được ưu tiên hơn nền chung. Màu nhấn dùng cho thanh điều hướng, thanh tab, biểu tượng tìm kiếm tương thích và bong bóng kính.";
+    if (s == 3) return @"Khi đã đặt nền cả app, khung chat dùng chung nền đó. Muốn khung chat dùng ảnh nền riêng thì tắt công tắc \"Chat dùng chung nền cả app\". Màu nhấn dùng cho thanh điều hướng, thanh tab, biểu tượng tìm kiếm tương thích và bong bóng kính.";
     if (s == 4) return @"Kính thật của iOS 26 (máy cũ hơn dùng kiểu kính vẽ). Đổi xong mở lại khung chat hoặc màn hình đó. Ý tưởng từ ZaloLiquidGlass của LSNguyen.";
     return nil;
 }
@@ -580,8 +604,10 @@ void PVXApplyPendingRestore(void) {
     NSString *key = objc_getAssociatedObject(s, @selector(sw:sel:));
     if (!key) return;
     [PVXD() setBool:s.on forKey:key];
+    if ([key isEqualToString:PVUKeyAwake]) UIApplication.sharedApplication.idleTimerDisabled = s.on;
+    if ([key isEqualToString:PVUKeyHideList]) [PVBookUI toast:@"Cuộn danh sách để áp dụng"];
     if ([key hasPrefix:@"pvx.hidetab"]) [PVBookUI toast:@"Thoát hẳn Zalỏ rồi mở lại để áp dụng"];
-    if ([key isEqualToString:kWallDim] || [key isEqualToString:kAppWallDim] || [key isEqualToString:PVInboxGlassKey]) {
+    if ([key isEqualToString:kChatFollows] || [key isEqualToString:kWallDim] || [key isEqualToString:kAppWallDim] || [key isEqualToString:PVInboxGlassKey]) {
         PVXRefreshSurfaces(); return;
     }
     if ([key hasPrefix:@"pvx.glass"]) [PVBookUI toast:@"Mở lại khung chat hoặc màn hình đó để thấy thay đổi"];
@@ -593,7 +619,9 @@ void PVXApplyPendingRestore(void) {
     c.imageView.tintColor = PVBizOrange();
     c.selectionStyle = UITableViewCellSelectionStyleNone;
     NSString *title = nil, *detail = nil, *icon = nil, *key = nil;
-    if (ip.section == 0) { title = @"Bật Ghost Mode"; detail = @"Ẩn Đã xem và Đang nhập"; icon = @"eye.slash.fill"; key = kGhost; }
+    if (ip.section == 0 && ip.row == 1) { title = @"Không gửi \"Đã nhận\""; detail = @"Thử nghiệm. Thấy tin bị gửi lại thì tắt"; icon = @"checkmark.circle"; key = PVUKeyNoReceipt; }
+    else if (ip.section == 0) { title = @"Bật Ghost Mode"; detail = @"Ẩn Đã xem và Đang nhập"; icon = @"eye.slash.fill"; key = kGhost; }
+    else if (ip.section == 1 && ip.row == 2) { title = @"Che danh sách tin nhắn"; detail = @"Làm mờ ảnh, tên, nội dung; chạm vẫn mở được"; icon = @"text.redaction"; key = PVUKeyHideList; }
     else if (ip.section == 1 && ip.row == 0) { title = @"Che màn hình khi ra đa nhiệm"; detail = @"Làm mờ Zalo khi vuốt lên xem các app đang mở"; icon = @"rectangle.on.rectangle.slash"; key = kBlur; }
     else if (ip.section == 1) { title = @"Hỏi lại trước khi gọi"; detail = @"Tránh bấm nhầm gọi thoại / video"; icon = @"phone.badge.checkmark"; key = kCallConfirm; }
     else if (ip.section == 4 && ip.row == 3) { title = @"Kính trên các tab và danh sách"; detail = @"Năm tab chính và danh sách liên hệ tương thích"; icon = @"rectangle.stack"; key = PVInboxGlassKey; }
@@ -604,6 +632,8 @@ void PVXApplyPendingRestore(void) {
         title = @[ @"Ẩn tab Danh bạ", @"Ẩn tab Khám phá", @"Ẩn tab Nhật ký" ][ip.row];
         icon = @[ @"person.2.fill", @"square.grid.2x2.fill", @"clock.fill" ][ip.row];
         key = [NSString stringWithFormat:kHideTab, (unsigned long)ip.row + 1];
+    } else if (ip.row == 7) {
+        title = @"Chat dùng chung nền cả app"; detail = @"Tắt để khung chat dùng ảnh nền riêng"; icon = @"bubble.left.and.text.bubble.right"; key = kChatFollows;
     } else if (ip.row == 0) {
         title = @"Ảnh / Video nền khung chat";
         detail = [PVXD() boolForKey:kWall] ? @"Đang dùng nền của bạn · chạm để đổi hoặc bỏ" : @"Chọn ảnh hoặc video từ thư viện";
@@ -620,7 +650,8 @@ void PVXApplyPendingRestore(void) {
         title = @"Ảnh / Video nền cả app";
         detail = [PVXD() boolForKey:kAppWall] ? @"Đang dùng nền của bạn · chạm để đổi hoặc bỏ" : @"Nền động hoặc ảnh tĩnh sau 5 tab chính";
         icon = @"photo.on.rectangle.angled"; c.accessoryType = UITableViewCellAccessoryDisclosureIndicator; c.selectionStyle = UITableViewCellSelectionStyleDefault;
-    } else { title = @"Làm tối nhẹ nền app"; detail = @"Chữ dễ đọc hơn trên ảnh"; icon = @"circle.lefthalf.filled"; key = kAppWallDim; }
+    } else if (ip.row == 6) { title = @"Giữ màn hình sáng"; detail = @"Khi đang mở Zalo; tốn pin hơn"; icon = @"sun.max.fill"; key = PVUKeyAwake; }
+    else { title = @"Làm tối nhẹ nền app"; detail = @"Chữ dễ đọc hơn trên ảnh"; icon = @"circle.lefthalf.filled"; key = kAppWallDim; }
     c.textLabel.text = title; c.detailTextLabel.text = detail;
     c.imageView.image = [UIImage systemImageNamed:icon];
     if (key) c.accessoryView = [self sw:key sel:@selector(flip:)];
@@ -690,7 +721,8 @@ void PVXApplyPendingRestore(void) {
     BOOL ok = [UIImageJPEGRepresentation(small, 0.88) writeToURL:app ? PVXAppWallURL() : PVXWallURL() options:NSDataWritingAtomic|NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:nil];
     if (ok) [NSFileManager.defaultManager removeItemAtURL:app ? PVXAppWallVideoURL() : PVXWallVideoURL() error:nil];
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (ok) { [PVXD() setBool:YES forKey:app ? kAppWall : kWall]; PVXRefreshSurfaces(); }
+        // Picking a chat picture means wanting to see it.
+        if (ok) { [PVXD() setBool:YES forKey:app ? kAppWall : kWall]; if (!app) [PVXD() setBool:NO forKey:kChatFollows]; PVXRefreshSurfaces(); }
         [self.tableView reloadData];
         [PVBookUI toast:!ok ? @"Không lưu được ảnh" : app ? @"Đã đặt ảnh nền, quay về các tab để xem" : @"Đã đặt ảnh nền, mở một khung chat để xem"];
     });
@@ -724,7 +756,8 @@ void PVXApplyPendingRestore(void) {
         }
     }
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (ok) { [PVXD() setBool:YES forKey:app ? kAppWall : kWall]; PVXRefreshSurfaces(); }
+        // Picking a chat picture means wanting to see it.
+        if (ok) { [PVXD() setBool:YES forKey:app ? kAppWall : kWall]; if (!app) [PVXD() setBool:NO forKey:kChatFollows]; PVXRefreshSurfaces(); }
         [self.tableView reloadData];
         [PVBookUI toast:!ok ? @"Không lưu được video nền." : app ? @"Đã đặt video nền cả app" : @"Đã đặt video nền khung chat"];
     });
@@ -785,11 +818,10 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
 @end
 @implementation PVXBackupCtl { BOOL _busy; NSString *_status; __weak UIDocumentPickerViewController *_exportPicker; NSURL *_exportFile; }
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
-- (void)viewDidLoad { [super viewDidLoad]; self.title = @"Tệp, iCloud và zCloud"; self.view.tintColor = PVBizOrange(); }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 3; }
+- (void)viewDidLoad { [super viewDidLoad]; self.title = @"Sao lưu và khôi phục"; self.view.tintColor = PVBizOrange(); }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 1; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 2) return @"Cá nhân → zCloud. Quản lý gói và đồng bộ trong Zalo. Dịch vụ này tách biệt với tệp ZIP của PV.";
     if (s == 0) return @"Gói tin nhắn, ảnh, video và cài đặt của Zalo trên máy này thành một tệp .zip, rồi bạn chọn nơi lưu (Tệp, iCloud Drive, Google Drive…). Giữ tệp riêng tư vì có dữ liệu cá nhân. Bộ nhớ đệm và tệp phong cách PV được bỏ qua. Cần trống dung lượng bằng cỡ dữ liệu Zalo. Từ iOS 26, bạn thoát Zalỏ trong lúc chờ cũng được: iPhone hiện thanh tiến độ và sao lưu vẫn chạy tiếp.";
     return @"Chọn tệp .zip đã xuất. Zalỏ giải nén trước, rồi đặt dữ liệu vào chỗ ở lần mở Zalỏ tiếp theo. Dữ liệu hiện có sẽ bị thay bằng bản sao lưu. Nên đăng nhập đúng tài khoản cũ trước khi khôi phục.";
 }
@@ -799,12 +831,6 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
     c.textLabel.textColor = PVBizOrange();
     c.detailTextLabel.numberOfLines = 0; c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     c.imageView.tintColor = PVBizOrange();
-    if (ip.section == 2) {
-        c.textLabel.text = @"zCloud của Zalo";
-        c.imageView.image = [UIImage systemImageNamed:@"cloud.fill"];
-        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        return c;
-    }
     if (ip.section == 0) {
         NSDate *last = [NSUserDefaults.standardUserDefaults objectForKey:@"pv.export.date"];
         c.detailTextLabel.text = [last isKindOfClass:NSDate.class] ?
@@ -831,7 +857,6 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
     if (_busy) { [PVBookUI toast:@"Đang xử lý, chờ chút"]; return; }
-    if (ip.section == 2) { PVStyleService(self,YES); return; }
     if (ip.section == 0) {
         [self setBusy:YES status:@"Đang gom tin nhắn, ảnh, video…"];
         __weak typeof(self) weakSelf = self;

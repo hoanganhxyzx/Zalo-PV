@@ -27,6 +27,7 @@
 #import "PVFont.h"
 #import "PVExtras.h"
 #import "PVGlass.h"
+#import "PVUtility.h"
 #import "PVMedia.h"
 #import "PVLog.h"
 #import "PVStyle.h"
@@ -397,6 +398,13 @@ static void PVAttachTabPress(UIView *v) {
     objc_setAssociatedObject(v, &kPVPress, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+%hook UINavigationBar
+- (void)layoutSubviews {
+    %orig;
+    PVXTidyNavBar(self);
+}
+%end
+
 %hook UIScrollView
 - (void)layoutSubviews {
     %orig;
@@ -453,9 +461,44 @@ static void PVAttachTabPress(UIView *v) {
 }
 %end
 
+// Small optional features (PVUtility).
+%hook ChatSocketCmdHelper
++ (void)sendSingleChatDeliveredMessages:(id)messages isSeen:(BOOL)seen {
+    if (PVUDropReceipt(&seen)) return;
+    %orig(messages, seen);
+}
++ (void)sendE2eeSingleChatDeliveredMessages:(id)messages isSeen:(BOOL)seen {
+    if (PVUDropReceipt(&seen)) return;
+    %orig(messages, seen);
+}
++ (void)sendGroupChatDeliveredMessages:(id)messages isSeen:(BOOL)seen {
+    if (PVUDropReceipt(&seen)) return;
+    %orig(messages, seen);
+}
++ (void)sendE2eeGroupChatDeliveredMessages:(id)messages isSeen:(BOOL)seen {
+    if (PVUDropReceipt(&seen)) return;
+    %orig(messages, seen);
+}
+%end
+
+%hook UXInboxMessageCell
+- (void)layoutSubviews {
+    %orig;
+    PVUMaskInboxCell((UIView *)self);
+}
+%end
+
+%hook UIApplication
+- (void)setIdleTimerDisabled:(BOOL)disabled {
+    %orig(disabled || PVUKeepAwake());
+}
+%end
+
 %hook NSBundle
 - (NSURL *)URLForResource:(NSString *)name withExtension:(NSString *)ext {
     if (self == NSBundle.mainBundle) {
+        NSURL *sound = PVUMessageSound(name, ext);
+        if (sound) return sound;
         NSURL *rep = PVStyleReplaceBundleResource(name, ext);
         if (rep) return rep;
     }
@@ -463,6 +506,8 @@ static void PVAttachTabPress(UIView *v) {
 }
 - (NSString *)pathForResource:(NSString *)name ofType:(NSString *)ext {
     if (self == NSBundle.mainBundle) {
+        NSURL *sound = PVUMessageSound(name, ext);
+        if (sound) return sound.path;
         NSURL *rep = PVStyleReplaceBundleResource(name, ext);
         if (rep) return rep.path;
     }
@@ -490,6 +535,13 @@ static char kPVStyleReplacedKey;
         self.volume = 1.0f;
     }
     return %orig;
+}
+%end
+
+%hook UITabBarItem
+- (void)setTitle:(NSString *)title {
+    if (PVXDropTabTitle(title)) return;
+    %orig;
 }
 %end
 
@@ -580,12 +632,14 @@ static char kPVStyleReplacedKey;
     %orig(index < n ? index : 0);
 }
 - (id)getItemAtIndex:(long long)index {
-    if (index < 0 || index >= (long long)[[(UITabBarController *)self tabBar].items count]) return nil;
-    return %orig;
+    long long at = PVXVisibleTabIndex(index);
+    if (at < 0 || at >= (long long)[[(UITabBarController *)self tabBar].items count]) return nil;
+    return %orig(at);
 }
 - (id)getTabbarViewWithIndex:(long long)index {
-    if (index < 0 || index >= (long long)[[(UITabBarController *)self tabBar].items count]) return nil;
-    return %orig;
+    long long at = PVXVisibleTabIndex(index);
+    if (at < 0 || at >= (long long)[[(UITabBarController *)self tabBar].items count]) return nil;
+    return %orig(at);
 }
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
@@ -828,11 +882,27 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
     return base && [vc isKindOfClass:base];
 }
 
+%hook _ZDSNavigationBarBackgroundView
+- (void)setBackgroundColor:(UIColor *)color { %orig(PVXHeaderColor((UIView *)self, color)); }
+- (void)didMoveToWindow {
+    %orig;
+    UIView *view = (UIView *)self;
+    if (view.window) view.backgroundColor = PVXHeaderWanted(view);
+}
+%end
+
 %hook UIViewController
+// Before the first frame, so the screen does not flash solid and then change.
+- (void)viewIsAppearing:(BOOL)animated {
+    %orig;
+    if (PVIsChatScreen(self)) PVXApplyChatWallpaper(self);
+    else PVXApplyAppWallpaper(self);
+}
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    if (!PVIsChatScreen(self)) PVXApplyAppWallpaper(self);
+    if (!PVIsChatScreen(self)) PVXSurfaceReturned(self);
     PVGlassHeader(self);
+    PVXCaptureUI(self);
     if (!PVIsChatScreen(self)) return;
     [PVChat setCurrent:self];
     [PVBookUI attachFloatButtonTo:self];
@@ -905,6 +975,7 @@ static int PVIgnoringTouches(void) { return UIApplication.sharedApplication.isIg
     PVXApplyPendingRestore();   // a restored backup goes in place before Zalo opens its data
     PVXStart();
     PVStyleStart();
+    PVUStart();
     PVFontLoad();
     PVLog(@"ZaloPV %@ loaded", PVVersion()); PVLog(@"ZaloPV loaded in %@ %@", NSBundle.mainBundle.bundleIdentifier, [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
     [PVRecorder.shared start];

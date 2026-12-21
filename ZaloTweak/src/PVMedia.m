@@ -8,6 +8,7 @@
 // version. See the LICENSE file at the root of this repository.
 
 #import "PVMedia.h"
+#import "PVUtility.h"
 #include <malloc/malloc.h>
 #import "PVAlbum.h"
 #import "PVClip.h"
@@ -528,6 +529,9 @@ static char kDLKey;
     PVLog(@"download: video=%d photo=%d", media[@"video"] != nil, media[@"photo"] != nil);
     if (media[@"video"]) { [self saveVideo:media[@"video"] from:b]; return; }
     if (media[@"photo"]) { [self savePhoto:media[@"photo"] from:b]; return; }
+    // Avatar and cover viewers have no media item: save the picture on screen.
+    if (![NSStringFromClass(viewer.class) containsString:@"Video"] &&
+        ![page respondsToSelector:NSSelectorFromString(@"saveStoryToCameraRoll")] && PVUSaveViewerPicture(viewer)) return;
     // Fall back to Zalo's own savers (Zalo shows its own progress then).
     if ([viewer respondsToSelector:NSSelectorFromString(@"saveVideo")]) {
         ((void (*)(id, SEL))objc_msgSend)(viewer, NSSelectorFromString(@"saveVideo"));

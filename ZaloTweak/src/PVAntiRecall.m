@@ -8,6 +8,7 @@
 // version. See the LICENSE file at the root of this repository.
 
 #import "PVAntiRecall.h"
+#import "PVUtility.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 #import "PVBook.h"
 #import "PVBookUI.h"
@@ -199,6 +200,8 @@ static NSArray<NSString *> *PVKeysFor(id e) {
     if (cs.length && ![cs isEqualToString:@"0"]) [k addObject:[NSString stringWithFormat:@"c%@|%@", thread, cs]];
     NSString *mk = [e respondsToSelector:NSSelectorFromString(@"getMessageKey")] ? PVStr(e, @"getMessageKey") : nil;
     if (mk.length) [k addObject:[@"k" stringByAppendingString:mk]];
+    // Last: a push carries only the global id, no thread.
+    if (gid > 0) [k addObject:[NSString stringWithFormat:@"p%lld", gid]];
     return k.array;
 }
 
@@ -239,6 +242,14 @@ static NSArray<NSString *> *PVKeysForMessageId(id mid, NSString *thread) {
     NSArray *keys = PVKeysFor(e);
     if (!keys.count || PVIsPlaceholder(text) || PVIsRecalled(e)) return;
     [self keep:[self snapshot:e text:text]];
+}
+
+- (void)notePushedText:(NSString *)text from:(NSString *)name globalId:(long long)gid at:(double)ts {
+    if (!self.enabled || gid <= 0 || PVIsPlaceholder(text)) return;
+    NSString *key = [NSString stringWithFormat:@"p%lld", gid];
+    if ([self cachedForKeys:@[ key ]]) return;
+    [self keep:@{ @"gid": @(gid), @"keys": @[ key ], @"thread": @"", @"fuid": @"", @"name": name ?: @"", @"text": text,
+                  @"type": @0, @"group": @NO, @"ts": @(ts * 1000.0), @"seen": @(NSDate.date.timeIntervalSince1970) }];
 }
 
 - (void)noteSeen:(id)e {
@@ -562,7 +573,7 @@ static NSString *PVDaysText(NSInteger d) { return d <= 0 ? @"Không tự xoá" :
     return self.hidden ? @"Tin đã bị thu hồi" : [NSString stringWithFormat:@"Tin đã bị thu hồi (%lu)", (unsigned long)_shown.count];
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    return s == 0 ? @"Khi người gửi thu hồi, nội dung gốc hiện màu cam trong khung chat và được lưu ở danh sách dưới. Danh sách tự dọn theo số ngày đã chọn; khi đầy, tin cũ nhất bị ghi đè. Bật \"Ẩn danh sách\" để phải dùng Face ID / mật mã mới xem được." : nil;
+    return s == 0 ? @"Khi người gửi thu hồi, nội dung gốc hiện màu cam trong khung chat và được lưu ở danh sách dưới. Tin đến lúc app đóng cũng được giữ tạm tối đa 48 giờ nếu chứng chỉ ký có App Group. Danh sách tự dọn theo số ngày đã chọn; khi đầy, tin cũ nhất bị ghi đè. Bật \"Ẩn danh sách\" để phải dùng Face ID / mật mã mới xem được." : nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:(ip.section == 0 && ip.row >= 2) ? UITableViewCellStyleValue1 : UITableViewCellStyleSubtitle reuseIdentifier:nil];
@@ -612,6 +623,7 @@ static NSString *PVDaysText(NSInteger d) { return d <= 0 ? @"Không tự xoá" :
 - (void)toggled:(UISwitch *)sw {
     [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:sw.tag == 0 ? PVRecallKeyEnabled : PVRecallKeyHide];
     if (sw.tag == 1) { _unlocked = NO; [self reload]; }
+    else PVUWriteOptions();
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
