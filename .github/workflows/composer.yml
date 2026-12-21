@@ -63,3 +63,78 @@ jobs:
         with:
           persist-credentials: false
       - run: bash AlbumTests/composer.sh
+  # "Release <version>" commits on the glass branch: the 3.34 IPA from the
+  # repo's own release with this build's ZaloPV.dylib put in its place
+  # (ZaloPVCompat.dylib is unchanged since 3.34), published as v<version>.
+  release:
+    if: github.ref_name == 'fix/glass-wallpaper-335' && startsWith(github.event.head_commit.message, 'Release ')
+    needs: [iphone, simulator]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: composer-arm64
+          path: build
+      - name: Put the new dylib into the 3.34 IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_MSG: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          version="$(printf '%s' "$HEAD_MSG" | head -1 | awk '{print $2}')"
+          echo "version=$version" >> "$GITHUB_ENV"
+          gh release download v3.34 -R "$GITHUB_REPOSITORY" -p 'Zalo-PV-3.34.ipa' -D base
+          echo "9c63abd54d412dc628ed207546a970e1dc4905240a2f79d1a97b43518ba53cf8  base/Zalo-PV-3.34.ipa" | sha256sum -c -
+          mkdir w && cd w && unzip -q ../base/Zalo-PV-3.34.ipa
+          old="$(find Payload -maxdepth 4 -name ZaloPV.dylib -print -quit)"
+          test -n "$old"
+          echo "replacing $old"
+          shasum -a 256 "$old"
+          cp ../build/ZaloPV.dylib "$old"
+          shasum -a 256 "$old"
+          find Payload -maxdepth 4 -name ZaloPVCompat.dylib | grep -q .
+          out="../Zalo-PV-$version.ipa"
+          zip -qry -X "$out" .
+          cd ..
+          unzip -tq "Zalo-PV-$version.ipa"
+          shasum -a 256 "Zalo-PV-$version.ipa" | tee "Zalo-PV-$version.ipa.sha256"
+          ls -la Zalo-PV-*.ipa
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sum="$(cut -d' ' -f1 "Zalo-PV-$version.ipa.sha256")"
+          cat > notes.md <<EOF
+          Bản tùy chỉnh dành cho iPhone, dựa trên Zalo 261202.1. Đây là bản không chính thức. Bạn cần ký lại IPA bằng chứng chỉ phù hợp trước khi cài đặt.
+
+          ### Thay đổi trong $version
+
+          - Gồm các sửa của 3.35: kính trong chat nằm trên nền video, giữ ô nhập gốc, nền video chuẩn bị trước mỗi vòng lặp.
+          - Kính ở thanh tiêu đề chat thành một dải liền, nằm trên nền video.
+          - Bỏ viên kính thừa ở kính lúp góc trên bên trái.
+          - Giảm nhấp nháy của kính trên thanh tiêu đề khi cuộn.
+          - Thanh tab dùng Liquid Glass của iOS 26.
+          - Danh bạ, Khám phá, Cá nhân: làm trong suốt các dòng để thấy nền.
+
+          ### Kiểm tra
+
+          Đã biên dịch ARM64 và chạy thử trên trình giả lập. Chưa xác minh trên iPhone thật.
+
+          Tải tệp **Zalo-PV-$version.ipa** bên dưới. SHA-256 trước khi ký lại:
+
+          \`\`\`text
+          $sum
+          \`\`\`
+          EOF
+          sed -i 's/^          //' notes.md
+          gh release create "v$version" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Zalo PV $version" --notes-file notes.md \
+            "Zalo-PV-$version.ipa" "Zalo-PV-$version.ipa.sha256"
+
