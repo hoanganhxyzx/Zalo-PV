@@ -45,7 +45,7 @@ static void exerciseStyle(UIWindow *window) {
     UITableViewController *page = (id)PVStyleController();
     window.rootViewController = [[UINavigationController alloc] initWithRootViewController:page];
     [window makeKeyAndVisible]; [window layoutIfNeeded];
-    CHECKSTYLE(page.tableView.numberOfSections == 5 && page.tableView.tableHeaderView,@"menu");
+    CHECKSTYLE(page.tableView.numberOfSections == 5,@"menu");
     FixtureLines *lines = [FixtureLines new];
     FixtureLine *line = [FixtureLine new];
     line.UUID = NSUUID.UUID; lines.calls = @[line];
@@ -82,13 +82,20 @@ static void exerciseStyle(UIWindow *window) {
                 CHECKSTYLE(!e.known.count && !e.player && !e.wall,@"end");
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/2),dispatch_get_main_queue(),^{
                     CHECKSTYLE(!e.player && !e.wall,@"stale callbacks");
+                    UIView *header = page.tableView.tableHeaderView;
+                    UIImageView *cover = (id)header.subviews.firstObject;
+                    CHECKSTYLE([cover isKindOfClass:UIImageView.class] && cover.image && CGRectGetMinX(cover.frame) >= 15 &&
+                               fabs(cover.bounds.size.width + 40 - page.tableView.bounds.size.width) < 2,@"profile cover size");
+                    for (UIView *child in header.subviews) {
+                        CHECKSTYLE(CGRectContainsRect(header.bounds,child.frame) && child.frame.size.width > 0,@"profile clipping");
+                    }
                     UIGraphicsImageRenderer *screen = [[UIGraphicsImageRenderer alloc] initWithBounds:window.bounds];
                     NSData *png = [screen PNGDataWithActions:^(UIGraphicsImageRendererContext *context){
                         [window drawViewHierarchyInRect:window.bounds afterScreenUpdates:YES];
                     }];
                     [png writeToURL:[dir URLByAppendingPathComponent:@"style.png"] atomically:YES];
                     [defaults removeObjectForKey:PVStyleActive];
-                    styleResult(@"PASS Style media, offline UI, opt-in, unrelated, ring, answer, hold, outgoing, background, multiple, end");
+                    styleResult(@"PASS Style media, profile geometry, offline UI, opt-in, unrelated, ring, answer, hold, outgoing, background, multiple, end");
                 });
             });
         });

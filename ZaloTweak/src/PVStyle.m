@@ -285,6 +285,9 @@ static void PVLoadCover(UIImageView *view, PVAsset asset, NSInteger pixels) {
 UIView *PVStyleProfileHeader(CGFloat width) {
     BOOL music = PVAssetName(PVProfileMusic).length > 0;
     if (!music && !PVAssetName(PVProfileImage).length) return nil;
+    // A table can still have zero bounds in viewDidLoad. A negative inset
+    // would invert the cover. Start with a real width and resize with the table.
+    if (width < 300) width = MAX(320,UIScreen.mainScreen.bounds.size.width);
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0,0,width,156)];
     header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     UIImageView *cover = [[UIImageView alloc] initWithFrame:CGRectInset(header.bounds,20,4)];
@@ -300,11 +303,13 @@ UIView *PVStyleProfileHeader(CGFloat width) {
     scrim.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [cover addSubview:scrim];
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(38,21,width-76,42)];
+    title.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     title.text = @"Góc của tôi";
     title.font = [UIFont systemFontOfSize:25 weight:UIFontWeightBold];
     title.textColor = UIColor.whiteColor;
     [header addSubview:title];
     UILabel *hint = [[UILabel alloc] initWithFrame:CGRectMake(38,62,width-76,19)];
+    hint.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     hint.text = music ? PVAssetName(PVProfileMusic) : @"Chỉ hiển thị trên iPhone này";
     hint.textColor = UIColor.whiteColor;
     hint.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
@@ -328,7 +333,7 @@ UIView *PVStyleProfileHeader(CGFloat width) {
 
 @interface PVThemeController : UITableViewController <PHPickerViewControllerDelegate,UIDocumentPickerDelegate>
 @property(nonatomic) PVAsset selection;
-@property(nonatomic) BOOL importing;
+@property(nonatomic) BOOL importing, initialLayout;
 @end
 @implementation PVThemeController
 - (void)viewDidLoad {
@@ -337,8 +342,15 @@ UIView *PVStyleProfileHeader(CGFloat width) {
     self.view.tintColor = UIColor.systemOrangeColor;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 64;
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemStop target:self action:@selector(stopMusic)];
-    [self updateHeader];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"stop.circle"] style:UIBarButtonItemStylePlain target:self action:@selector(stopMusic)];
+    self.navigationItem.rightBarButtonItem.accessibilityLabel = @"Dừng nghe thử";
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (!_initialLayout && self.tableView.bounds.size.width >= 300) {
+        _initialLayout = YES;
+        [self updateHeader];
+    }
 }
 - (void)updateHeader { self.tableView.tableHeaderView = PVStyleProfileHeader(self.tableView.bounds.size.width); }
 - (void)stopMusic { PVStyleStopPreview(); }
@@ -362,7 +374,7 @@ UIView *PVStyleProfileHeader(CGFloat width) {
 #endif
     return @[@"Chỉ áp dụng trên máy này khi đang mở ứng dụng. Màn hình cuộc gọi của iOS giữ nguyên.",
         @"Ảnh phủ mờ cửa sổ khi có một cuộc gọi Zalo được nhận diện, kể cả khi bạn thu nhỏ cuộc gọi.",
-        @"Chỉ bạn nghe thấy. Nhạc dừng khi kết nối. iOS có thể tạm ngưng nhạc hoặc phát cùng âm báo gốc. Nút ■ dừng nghe thử.",
+        @"Chỉ bạn nghe thấy. Nhạc dừng khi kết nối. iOS có thể tạm ngưng nhạc hoặc phát cùng âm báo gốc. Chạm nút dừng ở góc trên để ngừng nghe thử.",
         @"Thẻ này hiện trong menu PV. Ảnh và nhạc không đăng lên trang cá nhân Zalo.",
         @"Dùng zStyle của Zalo nếu muốn người khác thấy thay đổi."][s];
 }
