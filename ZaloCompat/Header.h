@@ -4,7 +4,7 @@
 #import <Foundation/Foundation.h>
 
 #if DEBUG
-#define PILog(fmt, ...) NSLog(@"[Zalo PV] " fmt, ##__VA_ARGS__)
+#define PILog(fmt, ...) NSLog(@"[Zalỏ] " fmt, ##__VA_ARGS__)
 #else
 #define PILog(fmt, ...) do {} while (0)
 #endif

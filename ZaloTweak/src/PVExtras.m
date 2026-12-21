@@ -872,7 +872,7 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return 1; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"Gói tin nhắn, ảnh, video và cài đặt của Zalo trên máy này thành một tệp .zip, rồi bạn chọn nơi lưu (Tệp, iCloud Drive, Google Drive…). Giữ tệp riêng tư vì có dữ liệu cá nhân. Bộ nhớ đệm và tệp phong cách PV được bỏ qua. Cần trống dung lượng bằng cỡ dữ liệu Zalo. Từ iOS 26, bạn thoát Zalỏ trong lúc chờ cũng được: iPhone hiện thanh tiến độ và sao lưu vẫn chạy tiếp.";
+    if (s == 0) return @"Gói tin nhắn, ảnh, video và cài đặt của Zalo trên máy này thành một tệp .zip, rồi bạn chọn nơi lưu (Tệp, iCloud Drive, Google Drive…). Giữ tệp riêng tư vì có dữ liệu cá nhân. Bộ nhớ đệm và tệp phong cách của Zalỏ được bỏ qua. Cần trống dung lượng bằng cỡ dữ liệu Zalo. Từ iOS 26, bạn thoát Zalỏ trong lúc chờ cũng được: iPhone hiện thanh tiến độ và sao lưu vẫn chạy tiếp.";
     return @"Chọn tệp .zip đã xuất. Zalỏ giải nén trước, rồi đặt dữ liệu vào chỗ ở lần mở Zalỏ tiếp theo. Dữ liệu hiện có sẽ bị thay bằng bản sao lưu. Nên đăng nhập đúng tài khoản cũ trước khi khôi phục.";
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {

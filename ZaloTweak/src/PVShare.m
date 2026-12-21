@@ -43,9 +43,43 @@ static BOOL PVIsShareLeftover(UIViewController *vc) {
         w.hidden = YES;
     }
 }
+// After a share that stayed inside Zalo (3.34 log: "share: finished", "already
+// gone", then no touch worked until Zalo was restarted) something invisible was
+// left over the screen. Close any share controller still presented anywhere in
+// the window, and when nothing is presented any more, let touches pass through
+// a presentation container UIKit forgot in the window.
+- (void)releaseStuckOverlays {
+    UIWindow *w = self.owner.viewIfLoaded.window ?: self.host.viewIfLoaded.window;
+    UIViewController *root = w.rootViewController;
+    if (!w || !root) return;
+    for (UIViewController *vc = root.presentedViewController; vc; vc = vc.presentedViewController) {
+        if (vc.isBeingDismissed || vc.isBeingPresented || !PVIsShareLeftover(vc)) continue;
+        PVLog(@"share: closed %@", NSStringFromClass(vc.class));
+        [vc.presentingViewController dismissViewControllerAnimated:NO completion:nil];
+        return;
+    }
+    if (root.presentedViewController || root.transitionCoordinator) return;
+    NSMutableString *seen = [NSMutableString string];
+    for (UIView *v in w.subviews.reverseObjectEnumerator) {
+        NSString *n = NSStringFromClass(v.class);
+        [seen appendFormat:@"%@%@", seen.length ? @"," : @"", n];
+        if (v.hidden || !v.userInteractionEnabled || [root.view isDescendantOfView:v] || v == root.view) continue;
+        if (![n containsString:@"TransitionView"] && ![n containsString:@"DimmingView"]) continue;
+        if (!CGRectContainsRect(v.frame, CGRectInset(w.bounds, 1, 1))) continue;
+        PVLog(@"share: let touches through %@", n);
+        v.userInteractionEnabled = NO;
+    }
+    PVLog(@"share: after top=%@ views=%@", NSStringFromClass(root.class), seen);
+}
 - (void)clearLeftovers {
     UIViewController *host = self.host;
-    if (!host || !self.leftApp) return;
+    if (!host) return;
+    // Inside Zalo too, not only after a visit to another app.
+    for (NSNumber *ms in @[ @300, @1200 ])
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms.longLongValue * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [self releaseStuckOverlays];
+        });
+    if (!self.leftApp) return;
     // The sheet usually closes while the user is still in the other app: wait
     // for Zalo to come back before looking (the 3.5.2 log: "already gone"
     // came while Zalo was in the background).

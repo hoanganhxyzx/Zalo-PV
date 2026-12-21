@@ -32,3 +32,5 @@ FOUNDATION_EXPORT void PVGlassTabBar(UITabBar *bar);
 /// iOS 26 blurs the top and bottom edges of every list; Zalo's chat list has huge insets,
 /// so that blur spread over whole chats. Turned off per scroll view as it lays out.
 FOUNDATION_EXPORT void PVGlassScrollView(UIScrollView *sv);
+
+FOUNDATION_EXPORT void PVGlassReorderHeader(UIView *background);

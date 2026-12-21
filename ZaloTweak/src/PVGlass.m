@@ -86,6 +86,7 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
     CAGradientLayer *_shine;
     UIVisualEffectView *_glass;   // iOS 26: real glass; the drawn look is only the fallback
     UIView *_tint;                // outgoing colour over the glass, so reused cells never swap effects
+    NSInteger _effectShade;       // which shade the glass effect was made with, 0 = none
     NSInteger _styled;   // kind*2+dark+1 last drawn, 0 = never
 }
 - (instancetype)initWithKind:(PVGlassKind)kind {
@@ -125,7 +126,13 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
     UIColor *tint = pill ? [UIColor colorWithWhite:0 alpha:dark ? 0.08 : 0.14] : nil;
     [UIView performWithoutAnimation:^{
         self->_glass.overrideUserInterfaceStyle = look;
-        if (!self->_glass.effect || pill) self->_glass.effect = PVClearGlass(tint);   // bubbles and pills bend the picture
+        // Setting a glass effect again replays its appear animation: the pills
+        // blinked on every restyle. Set it only when it is missing or its shade changes.
+        NSInteger shadeKey = pill ? (dark ? 2 : 1) : 3;
+        if (!self->_glass.effect || self->_effectShade != shadeKey) {
+            self->_effectShade = shadeKey;
+            self->_glass.effect = PVClearGlass(tint);   // bubbles and pills bend the picture
+        }
         // Clear glass lets a bright picture through; a light shade keeps names readable.
         BOOL shade = self->_kind == PVGlassIncoming && dark;
         self->_tint.hidden = self->_kind != PVGlassOutgoing && !shade;
@@ -283,11 +290,64 @@ static void PVHideListPanes(UIView *v, int depth) {
     }
 }
 
+// The content can be INSIDE UXNavigationBar, or next to it. During
+// transitions pick the front visible instance, not the departing title.
+static UIView *PVBarContent(UINavigationBar *bar) {
+    for (UIView *parent in @[bar,bar.superview ?: bar]) {
+        for (UIView *v in parent.subviews.reverseObjectEnumerator) {
+            if (v.hidden || v.alpha <= .01 || v.bounds.size.width < bar.bounds.size.width*.6 ||
+                ![NSStringFromClass(v.class) containsString:@"ZDSNavigationBarContentView"]) continue;
+            if (CGRectIntersectsRect(v.frame, [bar convertRect:bar.bounds toView:parent])) return v;
+        }
+    }
+    return nil;
+}
+static void PVOrderChatPane(UIView *pane, UIView *content) {
+    UIView *parent = content.superview;
+    if (!parent || !pane) return;
+    NSArray *views = parent.subviews;
+    NSUInteger index = [views indexOfObjectIdenticalTo:content];
+    if (index == NSNotFound) return;
+    // The video background can be inserted *between* the pane and the controls.
+    if (!index || views[index-1] != pane) [parent insertSubview:pane belowSubview:content];
+}
+// Zalo's own header background (_ZDSNavigationBarBackgroundView) next to the bar.
+// The video slice sits in it, so a capsule anywhere below it is hidden (3.34 log:
+// "chatbar=UXNavigationBar own=0", the capsule was behind the header background).
+static UIView *PVBarBackground(UINavigationBar *bar) {
+    CGRect barRect = bar.frame;
+    for (UIView *parent in @[bar, bar.superview ?: bar]) {
+        for (UIView *v in parent.subviews.reverseObjectEnumerator) {
+            if (v.hidden || v.alpha <= .01 || ![NSStringFromClass(v.class) containsString:@"NavigationBarBackgroundView"]) continue;
+            if (v.bounds.size.width < bar.bounds.size.width*.9) continue;
+            CGRect r = parent == bar ? [bar convertRect:v.frame toView:bar.superview] : v.frame;
+            if (CGRectIntersectsRect(r, barRect)) return v;
+        }
+    }
+    return nil;
+}
+static char kChatBarKey;
+void PVGlassReorderHeader(UIView *background) {
+    // The capsule lives inside the header background: keep it above the video slice.
+    for (UIView *v in background.subviews.reverseObjectEnumerator) {
+        if (![v.accessibilityIdentifier isEqualToString:@"PVChatHeaderGlass"]) continue;
+        if (!v.hidden && background.subviews.lastObject != v) [background bringSubviewToFront:v];
+        return;
+    }
+    UIView *host = background.superview;
+    UINavigationBar *bar = [host isKindOfClass:UINavigationBar.class] ? (id)host : nil;
+    if (!bar) for (UIView *v in host.subviews)
+        if ([v isKindOfClass:UINavigationBar.class]) { bar = (id)v; break; }
+    if (!bar) return;
+    UIView *pane = objc_getAssociatedObject(bar,&kChatBarKey);
+    if (!pane || pane.hidden) return;
+    UIView *content = PVBarContent(bar);
+    if (content && content.superview == pane.superview) PVOrderChatPane(pane,content);
+}
 // The navigation bar stays from screen to screen. The chat used to show whatever
 // capsule the message list had left on it, which the list takes away again
 // whenever it reloads while the chat is open.
 void PVGlassChatBar(UIViewController *vc) {
-    static char kChatBarKey;
     UINavigationController *nav = vc.navigationController;
     if (!nav || vc.parentViewController != nav) return;
     UINavigationBar *bar = nav.navigationBar;
@@ -296,21 +356,28 @@ void PVGlassChatBar(UIViewController *vc) {
                 bar.bounds.size.height >= 36 && !UIAccessibilityIsReduceTransparencyEnabled();
     if (!want) { pane.hidden = YES; return; }
     // Below the words and buttons: under Zalo's own bar when it has one.
-    UIView *content = nil;
-    for (UIView *v in bar.superview.subviews)
-        if ([NSStringFromClass(v.class) containsString:@"ZDSNavigationBarContentView"]) { content = v; break; }
-    UIView *host = content ? content.superview : bar;
+    UIView *content = PVBarContent(bar);
+    UIView *back = content ? nil : PVBarBackground(bar);
+    UIView *host = content ? content.superview : (back ?: bar);
     if (!pane) {
         pane = [[PVGlassLook alloc] initWithKind:PVGlassPill];
         pane.tag = kPillTag;
+        pane.accessibilityIdentifier = @"PVChatHeaderGlass";
         objc_setAssociatedObject(bar, &kChatBarKey, pane, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     CGRect frame = CGRectMake(4, 2, bar.bounds.size.width - 8, MIN(44.0, bar.bounds.size.height - 4));
     [UIView performWithoutAnimation:^{
         if (content) {
-            NSUInteger at = [host.subviews indexOfObject:pane], top = [host.subviews indexOfObject:content];
-            if (at == NSNotFound || at > top) [host insertSubview:pane belowSubview:content];
-            pane.frame = [bar convertRect:frame toView:host];
+            PVOrderChatPane(pane,content);
+            CGRect rect = [bar convertRect:frame toView:host];
+            rect.origin.y = round(CGRectGetMidY(content.frame) - rect.size.height/2);
+            if (!CGRectEqualToRect(pane.frame,rect)) pane.frame = rect;
+        } else if (back) {
+            // One strip from the back button to the menu, on top of the video slice.
+            if (pane.superview != back) [back addSubview:pane];
+            else if (back.subviews.lastObject != pane) [back bringSubviewToFront:pane];
+            CGRect rect = [bar convertRect:frame toView:back];
+            if (!CGRectEqualToRect(pane.frame,rect)) pane.frame = rect;
         } else {
             if (pane.superview != bar) PVInsertAtBack(bar, pane);
             pane.frame = frame;
@@ -322,7 +389,7 @@ void PVGlassChatBar(UIViewController *vc) {
     }];
     pane.hidden = NO;
     static BOOL said;
-    if (!said) { said = YES; PVLog(@"ui: cover chatbar=%@ own=%d", NSStringFromClass(host.class), content != nil); }
+    if (!said) { said = YES; PVLog(@"ui: cover chatbar=%@ own=%d back=%d", NSStringFromClass(host.class), content != nil, back != nil); }
 }
 
 #pragma mark - Header buttons
@@ -339,6 +406,27 @@ static BOOL PVHasGlassInside(UIView *v, int depth) {
 static BOOL PVGlassyName(UIView *v) {
     NSString *n = NSStringFromClass(v.class);
     return [v isKindOfClass:UIVisualEffectView.class] || [n containsString:@"Glass"] || [n containsString:@"Platter"];
+}
+
+// The magnifier at the start of a search prompt ("Tìm kiếm", "Tra hóa đơn"): its
+// words sit right next to it. It already lies on the search glass; a pill of its
+// own peeked out above the field in the top-left corner and shook with the video.
+static BOOL PVSearchPromptIcon(UIView *c) {
+    UIView *row = c.superview;
+    for (int level = 0; row && level < 2; level++, row = row.superview) {
+        CGRect me = [c convertRect:c.bounds toView:row];
+        for (UIView *s in row.subviews) {
+            if (s == c || s.hidden || s.alpha < .05) continue;
+            BOOL words = ([s isKindOfClass:UILabel.class] && ((UILabel *)s).text.length) ||
+                         [s isKindOfClass:UITextField.class];
+            if (!words) continue;
+            CGRect r = s.frame;
+            CGFloat gap = CGRectGetMinX(r) - CGRectGetMaxX(me);
+            CGFloat overlap = MIN(CGRectGetMaxY(r), CGRectGetMaxY(me)) - MAX(CGRectGetMinY(r), CGRectGetMinY(me));
+            if (gap >= -6 && gap <= 30 && overlap >= MIN(r.size.height, me.size.height) * .5) return YES;
+        }
+    }
+    return NO;
 }
 
 static void PVCollect(UIView *v, UIWindow *w, CGFloat top, BOOL inGlass, NSMutableArray<UIControl *> *out, int depth) {
@@ -361,6 +449,7 @@ static void PVCollect(UIView *v, UIWindow *w, CGFloat top, BOOL inGlass, NSMutab
                 icon.size.width >= 28 && icon.size.height >= 28) return;
         }
         if (PVHasGlassInside(v, 0)) return;
+        if (PVSearchPromptIcon(v)) return;
         [out addObject:(UIControl *)v];
         return;
     }
@@ -399,7 +488,12 @@ void PVGlassHeader(UIViewController *vc) {
     NSMutableArray<UIControl *> *found = [NSMutableArray array];
     PVCollect(vc.view, w, top, NO, found, 0);
     UINavigationBar *bar = vc.navigationController.navigationBar;
-    if (bar && !bar.hidden && vc.navigationController.topViewController == vc) PVCollect(bar, w, top, NO, found, 0);
+    if (bar && !bar.hidden && vc.navigationController.topViewController == vc) {
+        PVCollect(bar, w, top, NO, found, 0);
+        UIView *content = PVBarContent(bar);
+        if (content && content.superview != bar && ![content isDescendantOfView:vc.view])
+            PVCollect(content,w,top,NO,found,0);
+    }
 #if !TARGET_OS_SIMULATOR
     static char kHdrLogKey;
     if (!objc_getAssociatedObject(vc, &kHdrLogKey)) {
@@ -471,9 +565,28 @@ void PVGlassHeader(UIViewController *vc) {
     }
     // A button gone for good: its pill goes too. One that only failed the check for
     // a moment keeps its pill, hidden, instead of the pill being rebuilt (the flicker).
+    // A pill is hidden only after its button has been missing for a while: a single
+    // pass that misses it (mid-scroll, mid-layout) no longer makes it blink.
+    static char kSeenKey;
     for (PVGlassLook *p in pills.allObjects) {
-        if ([used containsObject:p]) { p.hidden = NO; continue; }
-        if (p.superview.window) { p.hidden = YES; continue; }
+        if ([used containsObject:p]) {
+            objc_setAssociatedObject(p, &kSeenKey, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (p.hidden) p.hidden = NO;
+            continue;
+        }
+        if (p.superview.window) {
+            NSNumber *seen = objc_getAssociatedObject(p, &kSeenKey);
+            if (!p.hidden && (!seen || now - seen.doubleValue > 0.6)) p.hidden = YES;
+            else if (!p.hidden) {
+                // Look again once the grace time is over, in case nothing lays out meanwhile.
+                __weak UIViewController *weakVC = vc;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    UIViewController *again = weakVC;
+                    if (again.viewIfLoaded.window) PVGlassHeader(again);
+                });
+            }
+            continue;
+        }
         PVRestoreControls(p);
         [p removeFromSuperview];
         [pills removeObject:p];
@@ -484,7 +597,50 @@ void PVGlassHeader(UIViewController *vc) {
 
 static char kTabTitleKey;
 
+static BOOL PVTabLookMatches(UITabBarAppearance *a, UITabBarAppearance *ref) {
+    if (!a) return YES;
+    if (a.backgroundImage || a.shadowImage) return NO;
+    if ((a.backgroundEffect == nil) != (ref.backgroundEffect == nil)) return NO;
+    UIColor *c = a.backgroundColor, *r = ref.backgroundColor;
+    if (!c || !r) return (c == nil || CGColorGetAlpha(c.CGColor) < .01) == (r == nil || CGColorGetAlpha(r.CGColor) < .01);
+    return [c isEqual:r];
+}
+static UITabBarAppearance *PVTabGlassCopy(UITabBarAppearance *a) {
+    UITabBarAppearance *c = a ? [a copy] : [UITabBarAppearance new];
+    [c configureWithDefaultBackground];   // iOS 26: the system's Liquid Glass bar; item colours stay
+    c.shadowColor = UIColor.clearColor;
+    return c;
+}
+/// iOS 26 draws the floating tab bar in Liquid Glass unless the app gives it a
+/// solid look; Zalo does (solid dark on most tabs). Put the system glass back
+/// each time Zalo sets its look again.
+static void PVTabBarGlass(UITabBar *bar) {
+    if (@available(iOS 26.0, *)) {
+        if (!PVGlassHeaderOn()) return;
+        static UITabBarAppearance *ref;
+        if (!ref) { ref = [UITabBarAppearance new]; [ref configureWithDefaultBackground]; }
+        if (!PVTabLookMatches(bar.standardAppearance, ref) || !PVTabLookMatches(bar.scrollEdgeAppearance, ref)) {
+            bar.standardAppearance = PVTabGlassCopy(bar.standardAppearance);
+            bar.scrollEdgeAppearance = PVTabGlassCopy(bar.scrollEdgeAppearance ?: bar.standardAppearance);
+        }
+        if (bar.backgroundImage) bar.backgroundImage = nil;
+        if (bar.barTintColor) bar.barTintColor = nil;
+        if (bar.backgroundColor && CGColorGetAlpha(bar.backgroundColor.CGColor) > .01) bar.backgroundColor = nil;
+        if (!bar.translucent) bar.translucent = YES;
+        // A solid plate Zalo laid under the items (its own view, not UIKit's).
+        for (UIView *v in bar.subviews) {
+            NSString *n = NSStringFromClass(v.class);
+            if (v.hidden || [n hasPrefix:@"_"] || [n hasPrefix:@"UI"] || [v isKindOfClass:UIControl.class] ||
+                v.bounds.size.width < bar.bounds.size.width * .9 || v.bounds.size.height < bar.bounds.size.height * .6) continue;
+            BOOL plate = [v isKindOfClass:UIImageView.class] ||
+                (v.backgroundColor && CGColorGetAlpha(v.backgroundColor.CGColor) > .45 && !v.subviews.count);
+            if (plate) v.hidden = YES;
+        }
+    }
+}
+
 void PVGlassTabBar(UITabBar *bar) {
+    PVTabBarGlass(bar);
     BOOL bare = [NSUserDefaults.standardUserDefaults boolForKey:PVGlassIconTabsKey];
     for (UITabBarItem *item in bar.items) {
         NSString *saved = objc_getAssociatedObject(item, &kTabTitleKey);
