@@ -6,6 +6,7 @@
 void PVStyleKnownCall(NSUUID *identifier, CXCallObserver *calls);
 void PVStyleCallsChanged(CXCallObserver *calls, CXCall *changed);
 UIViewController *PVStyleController(void);
+FOUNDATION_EXPORT void PVStyleScreenAppeared(UIViewController *vc);
 
 void PVStyleRememberMe(UIViewController *vc);
 UIView *PVStyleProfileHeader(CGFloat width);

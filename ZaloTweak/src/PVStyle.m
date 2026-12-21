@@ -186,6 +186,7 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
 @property(nonatomic,weak) UIWindow *callWindow;
 @property(nonatomic,strong) UIImage *pendingPicture;
 @property(nonatomic) NSUInteger retries;
+@property(nonatomic) BOOL retryScheduled;
 @property(nonatomic) BOOL hasSession;
 @property(nonatomic,copy) AVAudioSessionCategory prevCategory;
 @property(nonatomic,copy) AVAudioSessionMode prevMode;
@@ -256,12 +257,13 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
     if (preview) [NSNotificationCenter.defaultCenter postNotificationName:PVPreviewChanged object:self];
 }
 - (void)clear {
-    _generation++; _pendingPicture = nil; _callWindow = nil; _retries = 0;
+    _generation++; _pendingPicture = nil; _callWindow = nil; _retries = 0; _retryScheduled = NO;
     [self silence];
     [_wallPlayer pause]; [_wallLooper disableLooping]; _wallLayer.player = nil;
     _wallPlayer = nil; _wallLooper = nil; _wallLayer = nil;
     [_wall removeFromSuperview]; _wall = nil; _phase = PVIdle; _current = nil;
-    for (UIView *v in _clearedBgs.keyEnumerator.allObjects) v.backgroundColor = [_clearedBgs objectForKey:v];
+    for (UIView *v in _clearedBgs.keyEnumerator.allObjects)
+        if ([v.backgroundColor isEqual:UIColor.clearColor]) v.backgroundColor = [_clearedBgs objectForKey:v];
     [_clearedBgs removeAllObjects];
 }
 - (void)stopPreview { if (_phase == PVIdle) [self silence]; }
@@ -353,67 +355,79 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
     [self play:asset preview:YES];
 }
 - (void)windowReady:(NSNotification *)note {
-    if (_pendingPicture && note.object == _callWindow) [self placePicture];
+    if (_phase != PVIdle && (_pendingPicture || _wall)) { _retries = 0; [self placePicture]; }
 #ifndef PV_STYLE_DEMO
     else if (_phase == PVIdle && _known.count && _calls.calls.count) [self refresh];
 #endif
 }
 - (void)retryPicture {
-    if (_retries >= 6) { self.pendingPicture = nil; return; }
+    if (_retries >= 8 || _retryScheduled) return;
+    _retryScheduled = YES;
     NSUInteger ticket = _generation;
     _retries++;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(_retries < 3 ? 250 : 1000)*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        if (ticket == self.generation && self.pendingPicture) [self placePicture];
+        if (ticket != self.generation) return;
+        self.retryScheduled = NO;
+        if (self.pendingPicture || self.wall) [self placePicture];
     });
 }
 static BOOL PVIsCallVC(UIViewController *vc) {
+    if (!vc) return NO;
+#ifdef PV_STYLE_DEMO
+    if ([NSStringFromClass(vc.class) isEqualToString:@"SampleCall"]) return YES;
+#endif
     NSString *name = NSStringFromClass(vc.class);
     return [name containsString:@"ZaloCallViewController"] || [name containsString:@"ZAPiPVideoCallViewController"] ||
            [name containsString:@"ZAPictureInPictureVideoCallViewController"];
 }
+// A call can arrive before the in-app controller, or in a different
+// window. Follow the foreground call only, never draw on the chat fallback.
+static UIViewController *PVVisibleCall(UIViewController *vc, int depth) {
+    if (!vc || depth > 10 || vc.isBeingDismissed) return nil;
+    if (vc.presentedViewController && !vc.presentedViewController.isBeingDismissed)
+        return PVVisibleCall(vc.presentedViewController,depth+1);
+    if (!vc.viewIfLoaded.window || vc.viewIfLoaded.hidden || vc.viewIfLoaded.alpha <= .01) return nil;
+    if (PVIsCallVC(vc)) return vc;
+    if ([vc isKindOfClass:UINavigationController.class])
+        return PVVisibleCall(((UINavigationController *)vc).visibleViewController,depth+1);
+    if ([vc isKindOfClass:UITabBarController.class])
+        return PVVisibleCall(((UITabBarController *)vc).selectedViewController,depth+1);
+    for (UIViewController *child in vc.childViewControllers.reverseObjectEnumerator) {
+        UIViewController *call = PVVisibleCall(child,depth+1);
+        if (call) return call;
+    }
+    return nil;
+}
 static UIWindow *PVFindCallWindow(void) {
+    UIWindow *fallback = PVBizTop().viewIfLoaded.window;
+    if (!fallback.hidden && PVVisibleCall(fallback.rootViewController,0)) return fallback;
     for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
-        if (![sc isKindOfClass:UIWindowScene.class]) continue;
-        for (UIWindow *w in ((UIWindowScene *)sc).windows) {
-            if (w.hidden || w.alpha < .05) continue;
-            UIViewController *vc = w.rootViewController;
-            while (vc) {
-                if (PVIsCallVC(vc)) return w;
-                if (vc.presentedViewController) vc = vc.presentedViewController;
-                else if ([vc isKindOfClass:UINavigationController.class]) vc = ((UINavigationController *)vc).visibleViewController;
-                else break;
-            }
+        if (![sc isKindOfClass:UIWindowScene.class] || sc.activationState != UISceneActivationStateForegroundActive) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows.reverseObjectEnumerator) {
+            if (!w.hidden && w.alpha >= .05 && PVVisibleCall(w.rootViewController,0)) return w;
         }
     }
-    return PVBizTop().viewIfLoaded.window;
+    return fallback;
 }
 static BOOL PVNeutralOpaque(UIColor *c) {
     CGFloat r=0,g=0,b=0,a=0;
     return c && [c getRed:&r green:&g blue:&b alpha:&a] && a > .5 && MAX(r,MAX(g,b))-MIN(r,MIN(g,b)) < .08;
 }
 - (void)placePicture {
-    if (!_pendingPicture || _phase == PVIdle) return;
-    UIWindow *window = _callWindow;
-    if (!window || window.hidden) { [self retryPicture]; return; }
-    UIViewController *vc = window.rootViewController;
-    while (vc) {
-        if (PVIsCallVC(vc)) break;
-        if (vc.presentedViewController) vc = vc.presentedViewController;
-        else if ([vc isKindOfClass:UINavigationController.class]) vc = ((UINavigationController *)vc).visibleViewController;
-        else break;
-    }
-    BOOL isCall = PVIsCallVC(vc);
-    if (!isCall && (!window.isKeyWindow || window.windowLevel != UIWindowLevelNormal)) {
-        [self retryPicture]; return;
-    }
+    if ((!_pendingPicture && !_wall) || _phase == PVIdle) return;
+    UIWindow *window = PVFindCallWindow();
+    UIViewController *vc = PVVisibleCall(window.rootViewController,0);
     UIView *host = vc.viewIfLoaded;
-    // Never paint over chats, tabs, alerts, pickers, or another window.
-    if (host.window != window || (!isCall && (vc.tabBarController || [vc isKindOfClass:UITabBarController.class])) ||
-        [vc isKindOfClass:UIAlertController.class] || [vc isKindOfClass:PHPickerViewController.class] ||
-        [vc isKindOfClass:UIDocumentPickerViewController.class] || [host isKindOfClass:UIScrollView.class]) {
-        [self retryPicture]; return;
+    if (!vc || window.hidden || host.window != window || CGRectIsEmpty(host.bounds) ||
+        [host isKindOfClass:UIScrollView.class]) { [self retryPicture]; return; }
+    _callWindow = window;
+    _retries = 0;
+    if (_wall && _wall.superview != host) {
+        for (UIView *v in _clearedBgs.keyEnumerator.allObjects)
+            if ([v.backgroundColor isEqual:UIColor.clearColor]) v.backgroundColor = [_clearedBgs objectForKey:v];
+        [_clearedBgs removeAllObjects];
     }
-    if (isCall) {
+    {
         if (PVNeutralOpaque(host.backgroundColor)) {
             if (![_clearedBgs objectForKey:host]) [_clearedBgs setObject:host.backgroundColor forKey:host];
             host.backgroundColor = UIColor.clearColor;
@@ -425,6 +439,13 @@ static BOOL PVNeutralOpaque(UIColor *c) {
                 sub.backgroundColor = UIColor.clearColor;
             }
         }
+    }
+    if (_wall) {
+        if (_wall.superview != host) [host insertSubview:_wall atIndex:0];
+        _wall.frame = host.bounds;
+        _wallLayer.frame = _wall.bounds;
+        if (_wallPlayer && _wallPlayer.rate == 0) [_wallPlayer play];
+        return;
     }
     UIImageView *wall = [[UIImageView alloc] initWithImage:self.pendingPicture];
     self.pendingPicture = nil;
@@ -458,8 +479,8 @@ static BOOL PVNeutralOpaque(UIColor *c) {
     }];
 }
 - (void)show:(PVPhase)phase identifier:(NSUUID *)identifier window:(UIWindow *)window {
-    if (_phase == phase && [_current isEqual:identifier] && _callWindow == window) {
-        if (_pendingPicture && window.isKeyWindow) [self placePicture];
+    if (_phase == phase && [_current isEqual:identifier]) {
+        if (_pendingPicture || _wall) [self placePicture];
         return;
     }
     [self clear];
@@ -470,6 +491,8 @@ static BOOL PVNeutralOpaque(UIColor *c) {
     if (PVAssetName(imageAsset).length) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
             UIImage *picture = PVStylePicture(PVLocalAsset(imageAsset),1600);
+            if (!picture && [NSFileManager.defaultManager fileExistsAtPath:PVLocalVideo(imageAsset).path])
+                picture = [UIImage new]; // the clip can play even without a poster
             dispatch_async(dispatch_get_main_queue(),^{
                 if (ticket != self.generation || !picture) return;
                 self.pendingPicture = picture;
@@ -522,6 +545,17 @@ void PVStyleCallsChanged(CXCallObserver *calls, CXCall *changed) {
     if (changed.hasEnded) [engine.known removeObject:changed.UUID];
     if (changed.hasEnded || changed.hasConnected || changed.isOnHold) [engine silence];
     [engine refresh];
+}
+
+void PVStyleScreenAppeared(UIViewController *vc) {
+    if (!PVIsCallVC(vc)) return;
+    PVStyleEngine *engine = PVStyleEngine.shared;
+    if (!engine.known.count) return;
+    [engine refresh];
+    NSUInteger generation = engine.generation;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,300*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        if (engine.generation == generation && engine.phase != PVIdle) [engine placePicture];
+    });
 }
 
 void PVStyleStopPreview(void) { [PVStyleEngine.shared stopPreview]; }

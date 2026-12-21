@@ -935,7 +935,8 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
 }
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    if (!PVIsChatScreen(self)) PVXSurfaceReturned(self);
+    PVStyleScreenAppeared(self);
+    PVXSurfaceReturned(self);
     PVGlassHeader(self);
     PVXCaptureUI(self);
     if (!PVIsChatScreen(self)) return;

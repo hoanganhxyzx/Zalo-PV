@@ -85,8 +85,9 @@ static UIView *fieldFor(UIViewController *chat) {
     NSString *name = NSStringFromClass(view.class);
     if (view == _field || [name hasSuffix:@"MyTextView"] || [name hasSuffix:@"HPTextViewInternal"]) {
         UIColor *color = view.backgroundColor;
-        CGFloat white,alpha;
-        if (color && [[color resolvedColorWithTraitCollection:view.traitCollection] getWhite:&white alpha:&alpha] && alpha > .4) {
+        CGFloat red,green,blue,alpha;
+        if (color && [[color resolvedColorWithTraitCollection:view.traitCollection] getRed:&red green:&green blue:&blue alpha:&alpha] &&
+            alpha > .4 && MAX(red,MAX(green,blue)) - MIN(red,MIN(green,blue)) < .08) {
             [_colors setObject:color forKey:view];
             if (view.opaque) [_opaque addObject:view];
             view.backgroundColor = UIColor.clearColor;

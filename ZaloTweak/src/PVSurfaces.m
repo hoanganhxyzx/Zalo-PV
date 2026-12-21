@@ -193,6 +193,7 @@ static void place(PVPane *panel, UIView *host, CGRect frame, CGFloat radius) {
 - (void)stopLoop;
 - (void)resume;
 - (void)pause;
+- (AVPlayer *)wallPlayer;
 - (void)follow:(PVLoopWallView *)other;
 @end
 static __weak PVLoopWallView *frontWall;   // the mod's own screen, while it is up
@@ -296,6 +297,7 @@ static AVPlayerItem *pictureOnly(NSURL *url) {
     if (!_stopped && self.window && !self.behind && _player.rate == 0 &&
         UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [_player play];
 }
+- (AVPlayer *)wallPlayer { return _player; }
 - (void)pause { [_player pause]; }
 // Zalo pauses players at moments of its own. Start again at once: waiting for
 // the next layout left a still screen frozen.
@@ -379,12 +381,26 @@ static char screenWallKey, sharedKey;
 static __weak UIViewController *mainTabs;
 @interface PVWallSlice : UIImageView
 @property(nonatomic,strong) UIView *original;
-@property(nonatomic) BOOL still;   // its own picture, not a window onto the app's
+@property(nonatomic) BOOL chatOnly;
+@property(nonatomic) BOOL header;
 @property(nonatomic) BOOL shaded;  // replaces a blue header: white words sit on it
 - (instancetype)initWithPicture:(UIImage *)image soften:(BOOL)soften;
 - (void)align;
 @end
+// The navigation bar survives pushes. Select its video from the current
+// controller, never from a previously visible conversation or another scene.
+static NSMapTable<UIViewController *,PVLoopWallView *> *chatPlayers;
+static NSHashTable<PVWallSlice *> *covers;
+static void bindChatPlayer(UIViewController *chat, UIImageView *view) {
+    if (!chat || ![view isKindOfClass:PVLoopWallView.class]) return;
+    if (!chatPlayers) chatPlayers = NSMapTable.weakToWeakObjectsMapTable;
+    if ([chatPlayers objectForKey:chat] == view) return;
+    [chatPlayers setObject:(id)view forKey:chat];
+    for (PVWallSlice *cover in covers.allObjects)
+        if (cover.header && cover.window == view.window) [cover align];
+}
 @implementation PVWallSlice {
+    AVPlayerLayer *_headerLayer;
     UIImageView *_picture;
     UIView *_mirror;
     CAGradientLayer *_scrim;
@@ -443,15 +459,46 @@ static __weak UIViewController *mainTabs;
     }
     return self;
 }
+- (PVLoopWallView *)chatSource {
+    for (UIResponder *r = self.nextResponder; r; r = r.nextResponder) {
+        if (![r isKindOfClass:UIViewController.class]) continue;
+        UIViewController *vc = (id)r;
+        if ([vc isKindOfClass:UINavigationController.class]) vc = ((UINavigationController *)vc).topViewController;
+        PVLoopWallView *source = vc ? [chatPlayers objectForKey:vc] : nil;
+        if (source.window == self.window && source) return source;
+    }
+    return nil;
+}
+// Keep the poster underneath until the first video frame is available.
+// The title uses the exact same clock as the chat, with no second looper.
+- (void)displayHeaderVideo:(AVPlayer *)player {
+    if (!player) {
+        _headerLayer.player = nil;
+        [_headerLayer removeFromSuperlayer];
+        _headerLayer = nil;
+        return;
+    }
+    if (!_headerLayer) {
+        _headerLayer = [AVPlayerLayer playerLayerWithPlayer:player];
+        _headerLayer.videoGravity = AVLayerVideoGravityResizeAspectFill;
+        [_picture.layer insertSublayer:_headerLayer atIndex:0];
+    }
+    if (_headerLayer.player != player) _headerLayer.player = player;
+    if (!CGRectEqualToRect(_headerLayer.frame,_picture.bounds)) {
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        _headerLayer.frame = _picture.bounds;
+        [CATransaction commit];
+    }
+}
 - (void)align {
     CGRect full = self.bounds;
     UIView *live = nil;
     if (self.window) {
-        UIView *screen = nil;
-        for (UIView *v = self.superview; v && !screen && !_still; v = v.superview)
+        UIView *screen = _header ? [self chatSource] : nil;
+        for (UIView *v = self.superview; v && !screen && !_chatOnly; v = v.superview)
             for (UIView *sub in v.subviews)
                 if (objc_getAssociatedObject(sub,&screenWallKey)) { screen = sub; break; }
-        if (!screen && !_still) {
+        if (!screen && !_chatOnly) {
             UIView *main = objc_getAssociatedObject(mainTabs,&sharedKey);
             if (main.window == self.window) screen = main;
         }
@@ -464,6 +511,11 @@ static __weak UIViewController *mainTabs;
         full.size.height = MAX(CGRectGetMaxY(r),CGRectGetMaxY(self.bounds))-y;
     }
     if (!CGRectEqualToRect(_picture.frame,full)) _picture.frame = full;
+    if (_header) {
+        _picture.hidden = NO;
+        [self displayHeaderVideo:(!self.hidden && self.window) ? [(PVLoopWallView *)live wallPlayer] : nil];
+        return;
+    }
     [self mirror:live];
     BOOL mirrored = _mirror && !_mirror.hidden;
     if (_picture.hidden != mirrored) _picture.hidden = mirrored;
@@ -471,7 +523,6 @@ static __weak UIViewController *mainTabs;
 - (void)layoutSubviews { [super layoutSubviews]; [self align]; [self shade]; }
 - (void)didMoveToWindow { [super didMoveToWindow]; [self align]; }
 @end
-static NSHashTable<PVWallSlice *> *covers;
 static void coverList(UIScrollView *sv);
 static void coverStacked(UIViewController *vc);
 // One wallpaper for the whole tab bar controller, so the area under the top
@@ -760,6 +811,7 @@ static void applyChat(UIViewController *chat) {
     objc_setAssociatedObject(chat,&chatKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [state clearPanel:table];
     table.backgroundView = state.wall;
+    bindChatPlayer(chat,state.wall);
 }
 
 // Only the large, vertical, primary list. Never walk into an avatar carousel,
@@ -1406,14 +1458,18 @@ static int headerKind(UIView *view, BOOL solid) {
 static void headerCover(UIView *view, int kind) {
     PVWallSlice *cover = coverIn(view);
     BOOL own = kind == 2;
-    if (cover && kind && cover.still != own) { [cover removeFromSuperview]; cover = nil; }
+    if (cover && kind && cover.chatOnly != own) { [cover removeFromSuperview]; cover = nil; }
     if (own && !chatImage) chatImage = wallImage(PVXWallURL());
     if (kind == 1 && !appImage) appImage = wallImage(PVXAppWallURL());
     UIImage *picture = own ? chatImage : appImage;
-    if (!kind || !picture) { if (cover && !cover.hidden) cover.hidden = YES; return; }
+    if (!kind || !picture) {
+        if (cover && !cover.hidden) { cover.hidden = YES; [cover displayHeaderVideo:nil]; }
+        return;
+    }
     if (!cover) {
         cover = [[PVWallSlice alloc] initWithPicture:picture soften:[prefs() boolForKey:own ? @"pvx.walldim" : @"pvx.appwalldim"]];
-        cover.still = own;
+        cover.chatOnly = own;
+        cover.header = YES;
         cover.frame = view.bounds;
         cover.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
         if (!covers) covers = NSHashTable.weakObjectsHashTable;
@@ -1421,6 +1477,7 @@ static void headerCover(UIView *view, int kind) {
         [UIView performWithoutAnimation:^{ [view insertSubview:cover atIndex:0]; }];
     }
     if (cover.hidden) cover.hidden = NO;
+    [cover align];
     if (view.subviews.lastObject != cover && [NSStringFromClass(view.class) containsString:@"NavigationBarBackgroundView"])
         [view bringSubviewToFront:cover];
 }
@@ -1438,7 +1495,10 @@ static BOOL zaloBlue(UIColor *color, UITraitCollection *traits) {
 // Zalo adds its own background after asking for the colour: stay above it.
 void PVXHeaderLayout(UIView *view) {
     PVWallSlice *cover = coverIn(view);
-    if (cover && !cover.hidden && view.subviews.lastObject != cover) [view bringSubviewToFront:cover];
+    if (cover && !cover.hidden) {
+        [cover align];
+        if (view.subviews.lastObject != cover) [view bringSubviewToFront:cover];
+    }
 }
 UIColor *PVXHeaderColor(UIView *view, UIColor *color) {
     objc_setAssociatedObject(view,&headerColorKey,color,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1509,6 +1569,8 @@ static void chatCover(UIScrollView *sv) {
         MAX(screen.height,top+body.bounds.size.height));
     if (!CGRectEqualToRect(cover.frame,full)) cover.frame = full;
     if ([cover isKindOfClass:PVWallSlice.class]) [(PVWallSlice *)cover align];
+    else if (nav.topViewController && chatScreen(nav.topViewController) && [sv isDescendantOfView:nav.topViewController.viewIfLoaded])
+        bindChatPlayer(nav.topViewController,cover);
     PVSurfaceState *s = objc_getAssociatedObject(body,&chatStateKey);
     if (!s) {
         s = [PVSurfaceState new];
@@ -1537,6 +1599,8 @@ static void resumeWalls(void) {
     }
     for (UIView *wall in chatCovers)
         if ([wall isKindOfClass:PVLoopWallView.class]) [(PVLoopWallView *)wall resume];
+    for (PVWallSlice *cover in covers.allObjects)
+        if (cover.header && cover.window && !cover.hidden) [cover align];
 }
 
 // The mod's own settings screens: the same wallpaper, with see-through cells.
@@ -1920,7 +1984,13 @@ static void applyApp(UIViewController *vc) {
 // A screen is back in front (e.g. after the profile page): do the whole job
 // again, now and once more after Zalo has finished restyling.
 void PVXSurfaceReturned(UIViewController *vc) {
-    if (!screenEligible(vc)) return;
+    if (vc.viewIfLoaded.window && vc.navigationController.topViewController == vc) {
+        for (PVWallSlice *cover in covers.allObjects) {
+            if (!cover.header || cover.window != vc.viewIfLoaded.window || cover.hidden) continue;
+            [cover align];
+        }
+    }
+    if (chatScreen(vc) || !screenEligible(vc)) return;
     __weak UIViewController *weakVC = vc;
     void (^again)(void) = ^{
         UIViewController *strong = weakVC;
@@ -2285,6 +2355,7 @@ void PVXRefreshSurfaces(void) {
             [cover removeFromSuperview];
         }
         [chatCovers removeAllObjects];
+        [chatPlayers removeAllObjects];
         for (UIView *root in repaintRoots.allObjects) {
             [(PVSurfaceState *)objc_getAssociatedObject(root,&repaintKey) reset];
             objc_setAssociatedObject(root,&repaintKey,nil,OBJC_ASSOCIATION_ASSIGN);

@@ -4,6 +4,10 @@
 // Standalone, generated media and synthetic state transitions only.
 static __weak UIWindow *styleWindow;
 UIViewController *PVBizTop(void) { return styleWindow.rootViewController; }
+@interface FixtureZaloCallViewController : UIViewController
+@end
+@implementation FixtureZaloCallViewController
+@end
 @interface FixtureLine : NSObject
 @property(nonatomic,strong) NSUUID *UUID;
 @property(nonatomic) BOOL isOutgoing, hasConnected, isOnHold, hasEnded;
@@ -59,7 +63,7 @@ static void exerciseStyle(UIWindow *window) {
     [defaults setBool:YES forKey:PVStyleActive];
     [page.tableView reloadData]; [window layoutIfNeeded];
     UIViewController *menu = window.rootViewController;
-    UIViewController *voice = [UIViewController new];
+    UIViewController *voice = [FixtureZaloCallViewController new];
     UIButton *answer = [UIButton buttonWithType:UIButtonTypeSystem];
     answer.frame = CGRectMake(40,110,160,72);
     [voice.view addSubview:answer];
