@@ -333,7 +333,7 @@ static NSURL *PVXMakeBackup(NSString **problem, unsigned long long *bytesOut,
     }
     failed = (fclose(o) != 0) || failed;
     if (failed || cancelled || !count) {
-        [fm removeItemAtURL:outDir error:nil];
+        [fm removeItemAtURL:zip error:nil];
         if (problem) *problem = cancelled ? @"Đã dừng sao lưu" : @"Không ghi được tệp sao lưu (máy có thể đã hết dung lượng)";
         return nil;
     }

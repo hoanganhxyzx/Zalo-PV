@@ -67,10 +67,12 @@ jobs:
           lipo ZaloPV.dylib -verify_arch arm64
           otool -L ZaloPV.dylib
           shasum -a 256 ZaloPV.dylib > component.sha256
+      - name: Build independent offline preview
+        run: bash AlbumTests/demo.sh
       - name: Upload to existing QA draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="album-$GITHUB_SHA"
           test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
-          gh release upload "$tag" build/ZaloPV.dylib build/component.sha256
+          gh release upload "$tag" build/ZaloPV.dylib build/component.sha256 build/PV-Style-Demo.ipa

@@ -20,6 +20,7 @@ PY
 xcrun --sdk iphonesimulator clang -isysroot "$(xcrun --sdk iphonesimulator --show-sdk-path)" -target "$(uname -m)-apple-ios15.1-simulator" -fobjc-arc -Wno-deprecated-declarations -IZaloTweak/src AlbumTests/Simulator.m ZaloTweak/src/PVShare.m ZaloTweak/src/PVListen.m ZaloTweak/src/PVAlbum.m ZaloTweak/src/PVClip.m ZaloTweak/src/PVPreview.m ZaloTweak/src/PVMedia.m -framework CallKit -framework ImageIO -framework PhotosUI -framework CoreGraphics -framework QuartzCore -framework UniformTypeIdentifiers -framework AVKit -framework UIKit -framework Foundation -framework AVFoundation -framework Photos -framework CoreMedia -o "$app/AlbumCheck"
 codesign --force --sign - --timestamp=none "$app"
 xcrun simctl bootstatus "$device" -b
+bash AlbumTests/demo.sh "$device"
 xcrun simctl install "$device" "$app"
 dir="$(xcrun simctl get_app_container "$device" "$id" data)"
 style_status="$dir/Documents/style-status"

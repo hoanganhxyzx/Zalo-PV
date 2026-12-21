@@ -230,6 +230,9 @@ void PVStyleCallsChanged(CXCallObserver *calls, CXCall *changed) {
 
 void PVStyleStopPreview(void) { [PVStyleEngine.shared stopPreview]; }
 
+#ifdef PV_STYLE_DEMO
+void PVShowDemo(UIViewController *owner);
+#else
 static __weak UIViewController *profileTab;
 void PVStyleRememberMe(UIViewController *vc) { profileTab = vc; }
 
@@ -269,6 +272,8 @@ void PVStyleService(UIViewController *owner, BOOL cloud) {
     [alert addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
     [owner presentViewController:alert animated:YES completion:nil];
 }
+
+#endif
 
 static void PVLoadCover(UIImageView *view, PVAsset asset, NSInteger pixels) {
     if (!PVAssetName(asset).length) return;
@@ -338,12 +343,23 @@ UIView *PVStyleProfileHeader(CGFloat width) {
 - (void)updateHeader { self.tableView.tableHeaderView = PVStyleProfileHeader(self.tableView.bounds.size.width); }
 - (void)stopMusic { PVStyleStopPreview(); }
 - (void)viewWillDisappear:(BOOL)animate { [super viewWillDisappear:animate]; [self stopMusic]; }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 5; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)t {
+#ifdef PV_STYLE_DEMO
+    return 4;
+#else
+    return 5;
+#endif
+}
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 || s == 4 ? 1 : s == 3 ? 2 : 3; }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s {
     return @[@"Cuộc gọi trong ứng dụng",@"Hình nền",@"Âm thanh",@"Thẻ cá nhân PV",@"Dịch vụ Zalo"][s];
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
+#ifdef PV_STYLE_DEMO
+    if (!s) return @"Bản xem thử độc lập. Chọn ảnh và nhạc bên dưới rồi mô phỏng cuộc gọi. Không cần tài khoản.";
+    if (s == 1) return @"Một ảnh dùng khi đổ chuông và một ảnh dùng sau khi bắt máy.";
+    if (s == 3) return @"Thẻ của bạn chỉ hiện trong bản xem thử này.";
+#endif
     return @[@"Chỉ áp dụng trên máy này khi đang mở ứng dụng. Màn hình cuộc gọi của iOS giữ nguyên.",
         @"Ảnh phủ mờ cửa sổ khi có một cuộc gọi Zalo được nhận diện, kể cả khi bạn thu nhỏ cuộc gọi.",
         @"Chỉ bạn nghe thấy. Nhạc dừng khi kết nối. iOS có thể tạm ngưng nhạc hoặc phát cùng âm báo gốc. Nút ■ dừng nghe thử.",
@@ -362,12 +378,19 @@ UIView *PVStyleProfileHeader(CGFloat width) {
     c.imageView.tintColor = UIColor.systemOrangeColor;
     c.selectionStyle = UITableViewCellSelectionStyleNone;
     if (ip.section == 0) {
+#ifdef PV_STYLE_DEMO
+        c.textLabel.text = @"Mô phỏng cuộc gọi";
+        c.imageView.image = [UIImage systemImageNamed:@"play.circle.fill"];
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        c.selectionStyle = UITableViewCellSelectionStyleDefault;
+#else
         c.textLabel.text = @"Bật nền và nhạc";
         UISwitch *toggle = [UISwitch new];
         toggle.onTintColor = UIColor.systemOrangeColor;
         toggle.on = [NSUserDefaults.standardUserDefaults boolForKey:PVStyleActive];
         [toggle addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];
         c.accessoryView = toggle;
+#endif
     } else if (ip.row == 2) {
         BOOL volume = ip.section == 2;
         c.textLabel.text = volume ? @"Âm lượng" : @"Độ đậm ảnh";
@@ -453,8 +476,13 @@ UIView *PVStyleProfileHeader(CGFloat width) {
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {
     [t deselectRowAtIndexPath:ip animated:YES];
-    if (ip.section == 0 || ip.row == 2 || self.importing) return;
+    if (ip.row == 2 || self.importing) return;
+#ifdef PV_STYLE_DEMO
+    if (ip.section == 0) { PVShowDemo(self); return; }
+#else
+    if (ip.section == 0) return;
     if (ip.section == 4) { PVStyleService(self,NO); return; }
+#endif
     PVAsset asset = [self asset:ip];
     [self stopMusic];
     if (!PVAssetName(asset).length) { [self pick:asset]; return; }
