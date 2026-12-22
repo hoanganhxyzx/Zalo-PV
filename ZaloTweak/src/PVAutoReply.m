@@ -7,6 +7,7 @@
 // Foundation, either version 3 of the License, or (at your option) any later
 // version. See the LICENSE file at the root of this repository.
 
+#import "PVOwnCall.h"
 #import "PVAutoReply.h"
 #import "PVBizPlus.h"
 #import "PVLog.h"
@@ -93,7 +94,7 @@ static NSString *PVFold(NSString *s) {
     _handled = [NSMutableOrderedSet orderedSet];
     _notified = [NSMutableOrderedSet orderedSet];
     _recentText = [NSMutableDictionary dictionary];
-    _calls = [CXCallObserver new];
+    _calls = [PVCallObserver new];
     [_calls setDelegate:self queue:dispatch_get_main_queue()];
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserver:self selector:@selector(enteredBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];

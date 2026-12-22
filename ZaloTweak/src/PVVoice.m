@@ -212,8 +212,12 @@ void PVXVoiceAnswered(id chat, BOOL success, id error) {
 // both logs it never came. A card on the window itself does not depend on any screen.
 @interface PVVoiceCard : UIView
 @property (nonatomic, copy) void (^answer)(BOOL send);
+@property (nonatomic, strong) NSURL *sound;
 @end
-@implementation PVVoiceCard
+@implementation PVVoiceCard {
+    AVAudioPlayer *_player;
+    UIButton *_hear;
+}
 - (instancetype)initWithTitle:(NSString *)title text:(NSString *)text {
     if (!(self = [super initWithFrame:CGRectZero])) return nil;
     self.backgroundColor = [UIColor colorWithWhite:0 alpha:.42];
@@ -240,9 +244,10 @@ void PVXVoiceAnswered(id chat, BOOL success, id error) {
     UIStackView *buttons = [[UIStackView alloc] initWithArrangedSubviews:@[ button(@"Huỷ", NO, @selector(no)), button(@"Gửi", YES, @selector(yes)) ]];
     buttons.spacing = 12; buttons.distribution = UIStackViewDistributionFillEqually;
     UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[ label(title, [UIFont systemFontOfSize:21 weight:UIFontWeightBold], UIColor.labelColor),
-        label(text, [UIFont systemFontOfSize:17], UIColor.secondaryLabelColor), buttons ]];
+        label(text, [UIFont systemFontOfSize:17], UIColor.secondaryLabelColor), _hear = button(@"Nghe thử", NO, @selector(hear)), buttons ]];
     all.axis = UILayoutConstraintAxisVertical; all.spacing = 10;
     [all setCustomSpacing:20 afterView:all.arrangedSubviews[1]];
+    [all setCustomSpacing:12 afterView:_hear];
     card.translatesAutoresizingMaskIntoConstraints = all.translatesAutoresizingMaskIntoConstraints = NO;
     [card addSubview:all]; [self addSubview:card];
     NSLayoutConstraint *wide = [card.widthAnchor constraintEqualToAnchor:self.widthAnchor constant:-44];
@@ -255,7 +260,41 @@ void PVXVoiceAnswered(id chat, BOOL success, id error) {
     ]];
     return self;
 }
+- (void)say:(NSString *)words {
+    UIButtonConfiguration *look = _hear.configuration;
+    look.attributedTitle = [[NSAttributedString alloc] initWithString:words attributes:@{ NSFontAttributeName: [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold] }];
+    _hear.configuration = look;
+}
+- (void)hear {
+    if (_player) { [self quiet]; return; }
+    if (PVCallNear()) { [PVBookUI toast:@"Đang có cuộc gọi, chưa nghe thử được"]; return; }
+    AVAudioPlayer *player = self.sound ? [[AVAudioPlayer alloc] initWithContentsOfURL:self.sound error:nil] : nil;
+    if (!player) { [PVBookUI toast:@"Không nghe thử được, vẫn gửi được"]; return; }
+    _player = player;
+    [self say:@"Dừng"];
+    __weak PVVoiceCard *me = self;
+    dispatch_async(PVAudioQueue(), ^{            // starting the phone's sound can take a moment
+        [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:nil];
+        [AVAudioSession.sharedInstance setActive:YES error:nil];
+        [player play];
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((player.duration + .6) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        PVVoiceCard *card = me;
+        if (card && card->_player == player) [card quiet];
+    });
+}
+- (void)quiet {
+    AVAudioPlayer *player = _player;
+    _player = nil;
+    if (!player) return;
+    [self say:@"Nghe thử"];
+    dispatch_async(PVAudioQueue(), ^{
+        [player stop];
+        if (!PVCallNear()) [AVAudioSession.sharedInstance setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+    });
+}
 - (void)done:(BOOL)send {
+    [self quiet];
     void (^answer)(BOOL) = self.answer;
     self.answer = nil;
     [self removeFromSuperview];
@@ -266,11 +305,11 @@ void PVXVoiceAnswered(id chat, BOOL success, id error) {
 @end
 // On the chat's own window at once, above a picker that is still leaving. Only a chat that is
 // not on screen at the moment is waited for, and then the window in front has to do.
-static void ask(NSString *title, NSString *text, UIViewController *chat, int left, void (^answer)(BOOL send)) {
+static void ask(NSString *title, NSString *text, NSURL *sound, UIViewController *chat, int left, void (^answer)(BOOL send)) {
     UIWindow *window = chat.viewIfLoaded.window;
     UIViewController *front = PVBizTop();
     if (!window && left > 0) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ ask(title, text, chat, left - 1, answer); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ ask(title, text, sound, chat, left - 1, answer); });
         return;
     }
     if (!window) window = front.viewIfLoaded.window;
@@ -279,6 +318,7 @@ static void ask(NSString *title, NSString *text, UIViewController *chat, int lef
     [window endEditing:YES];
     PVVoiceCard *card = [[PVVoiceCard alloc] initWithTitle:title text:text];
     card.answer = answer;
+    card.sound = sound;
     card.frame = window.bounds;
     card.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     card.layer.zPosition = 1000;
@@ -381,7 +421,7 @@ static PVVoice *gPicking;   // the pickers hold their delegate weakly
         NSMutableString *ask_text = [NSMutableString stringWithFormat:@"Dài %d:%02d", all / 60, all % 60];
         if (shortened) [ask_text appendString:@", đã cắt còn 5 phút đầu"];
         if (parts.count > 1) [ask_text appendFormat:@".\nGửi thành %lu tin nối nhau để Zalo dễ nhận hơn.", (unsigned long)parts.count];
-        ask(@"Gửi tin thoại vào chat này?", ask_text, self.chat, 40, ^(BOOL send) {
+        ask(@"Gửi tin thoại vào chat này?", ask_text, parts.firstObject[@"file"], self.chat, 40, ^(BOOL send) {
             if (!send) { PVLog(@"voice: cancelled"); drop(); return; }
             [parts enumerateObjectsUsingBlock:^(NSDictionary *part, NSUInteger i, BOOL *stop) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{

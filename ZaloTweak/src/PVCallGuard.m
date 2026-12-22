@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // PVCallGuard — see PVCallGuard.h. Written for Zalỏ Business by iOSVN.
 #import "PVCallGuard.h"
+#import "PVOwnCall.h"
 #import "PVLog.h"
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
@@ -80,7 +81,7 @@ static NSString *traceText(const PVTrace *t, BOOL *telling) {
     }
     return line;
 }
-static void writeTraces(mach_port_t mainThread) {
+static void writeTracesNow(mach_port_t mainThread) {
     static PVTrace traces[PV_THREADS];           // one watcher at a time
     thread_act_array_t threads = NULL;
     mach_msg_type_number_t count = 0;
@@ -100,6 +101,13 @@ static void writeTraces(mach_port_t mainThread) {
     }
     for (mach_msg_type_number_t i = 0; i < count; i++) mach_port_deallocate(mach_task_self(), threads[i]);
     vm_deallocate(mach_task_self(), (vm_address_t)threads, sizeof(thread_t) * count);
+}
+
+static void writeTraces(mach_port_t mainThread) {
+    static _Atomic bool busy;                    // one writer at a time
+    if (atomic_exchange(&busy, true)) return;
+    writeTracesNow(mainThread);
+    atomic_store(&busy, false);
 }
 
 #pragma mark - The steps of a call
@@ -257,6 +265,7 @@ static void closeTask(BOOL on) {                 // time to finish it when Zalo 
     if (on && !gCloseTask) gCloseTask = [app beginBackgroundTaskWithName:@"pv.call" expirationHandler:^{ closeTask(NO); }];
     else if (!on && gCloseTask) { UIBackgroundTaskIdentifier old = gCloseTask; gCloseTask = 0; [app endBackgroundTask:old]; }
 }
+static void makeProvider(id owner);
 static void closeForgotten(void) {
     if (talking()) { gTalked = YES; gQuietFor = gWay = 0; closeTask(NO); return; }
     if (!gTalked || !liveCall()) {
@@ -278,7 +287,7 @@ static void closeForgotten(void) {
     NSMutableArray<NSUUID *> *left = [NSMutableArray array];
     BOOL other = NO;
     for (CXCall *c in gCalls.calls) {
-        if (c.hasEnded) continue;
+        if (c.hasEnded || PVIsOwnCall(c)) continue;   // iOS does not know that one
         BOOL mine = [gKnown containsObject:c.UUID] || ((BOOL (*)(id, SEL, id))objc_msgSend)(flow, ours, c);
         if (mine && !c.hasConnected) other = YES;   // one that rings is a new call
         else if (mine && !c.isOnHold) [left addObject:c.UUID];
@@ -292,7 +301,7 @@ static void closeForgotten(void) {
             SEL anew = NSSelectorFromString(@"_initialize");
             if (![old isKindOfClass:CXProvider.class] || ![owner respondsToSelector:anew]) break;
             [old invalidate];
-            ((void (*)(id, SEL))objc_msgSend)(owner, anew);   // makes the provider and answers for it, as at launch
+            makeProvider(owner);                 // makes the provider and answers for it, as at launch
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (!talking()) report(); });
             break;
         }
@@ -334,6 +343,23 @@ static BOOL sharesName(void) {
     dispatch_once(&once, ^{ own = ownName(); });
     return own == 0;
 }
+BOOL PVCallsShareName(void) { return sharesName(); }
+BOOL PVCallTalking(void) { return talking(); }
+// Withdrawing leaves the name with nobody: Messenger, registered long before, then showed a
+// call whose buttons did nothing. So with calls of Zalo's own (PVOwnCall) there is no
+// registration at all, except for a call that came by Apple's call push.
+static BOOL gMaking;                             // main thread
+static void makeProvider(id owner) {
+    gMaking = YES;
+    ((void (*)(id, SEL))objc_msgSend)(owner, NSSelectorFromString(@"_initialize"));
+    gMaking = NO;
+}
+BOOL PVCallsMayRegister(void) {
+    if (gMaking || !PVOwnCalls()) return YES;
+    atomic_store(&gLent, true);                  // as if withdrawn; taken back when it is needed
+    dispatch_async(PVAudioQueue(), ^{ noteState(@"not registered with ios", 0); });
+    return NO;
+}
 static id callOwner(void) { return asked(asked(NSClassFromString(@"CallKitFlowManager"), @"sharedCallKitFlowManager"), @"handler"); }
 BOOL PVCallIsOurs(NSUUID *uuid) {                // main thread
     if ([gKnown containsObject:uuid]) return YES;
@@ -370,7 +396,7 @@ BOOL PVCallsTakeBack(void) {
         SEL anew = NSSelectorFromString(@"_initialize");
         if (!atomic_load(&gLent) || ![owner respondsToSelector:anew]) return NO;
         atomic_store(&gLent, false);
-        ((void (*)(id, SEL))objc_msgSend)(owner, anew);
+        makeProvider(owner);
     }
     dispatch_async(PVAudioQueue(), ^{ noteState(@"calls taken back", 0); });
     return YES;
@@ -551,10 +577,53 @@ void PVCallListed(void) {
     }
     if (NSThread.isMainThread && calls) beat();
 }
+// "Out of the app for a while, back in, and it is frozen": such a freeze left no line at all,
+// since whatever writes about a slow main thread waits for that thread. This one does not.
+// It asks every two seconds while Zalo is in front, and right after iOS let the app run again.
+static _Atomic bool gFront;
+static void watchApp(void) {
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { atomic_store(&gFront, true); }];
+    [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { atomic_store(&gFront, false); }];
+    NSThread *t = [[NSThread alloc] initWithBlock:^{
+        static _Atomic int answered;             // number of the last question the main thread took
+        int asked = 0, told = 0;
+        double since = 0, last = CACurrentMediaTime(), awake = -1000;
+        while (1) @autoreleasepool {
+            [NSThread sleepForTimeInterval:1];
+            double now = CACurrentMediaTime();
+            if (now - last > 5) { awake = now; since = now; }   // was frozen by iOS: the clock starts here
+            last = now;
+            BOOL open = atomic_load(&answered) != asked;
+            if (!open) {
+                if (told) { PVLog(@"callguard: app goes on again after=%d s", (int)MIN(9999, now - since)); told = 0; }
+                if (!atomic_load(&gFront) && now - awake > 30) continue;
+                int number = ++asked;
+                since = now;
+                dispatch_async(dispatch_get_main_queue(), ^{ atomic_store(&answered, number); });
+                [NSThread sleepForTimeInterval:1];
+                last = CACurrentMediaTime();
+                if (last - now > 5) awake = since = last;
+                continue;
+            }
+            if (!atomic_load(&gFront) && now - awake > 30) { since = now; continue; }
+            // Twice, some seconds apart: the same place is a wait, another place a loop.
+            if (told < 3 && now - since > 3 + told * 4) {
+                told++;
+                PVLog(@"callguard: app stuck main=%d s back=%d s", (int)MIN(9999, now - since), awake < 0 ? 0 : (int)MIN(9999, now - awake));
+                PVMainTrace();
+            }
+        }
+    }];
+    t.name = @"pv.watch";
+    t.qualityOfService = NSQualityOfServiceUtility;
+    [t start];
+}
 void PVCallGuardStart(CXCallObserver *calls) {
     gCalls = calls;
     atomic_store(&gComing, -1000.0); atomic_store(&gEnding, -1000.0); atomic_store(&gLiveAt, -1000.0);
     listen();
     listenForHurt();
     gMain = pthread_mach_thread_np(pthread_self());   // called on the main thread, at launch
+    watchApp();
 }

@@ -44,3 +44,9 @@ FOUNDATION_EXPORT BOOL PVCallIsOurs(NSUUID *uuid);   // main thread; iOS lists o
 FOUNDATION_EXPORT BOOL PVCallHasVideo(void);
 /// Writes where the main thread stands to the log. From another thread, when it does not answer.
 FOUNDATION_EXPORT void PVMainTrace(void);
+/// Signed under a name that other apps of the certificate go by too.
+FOUNDATION_EXPORT BOOL PVCallsShareName(void);
+/// Zalo itself says that a call is connected.
+FOUNDATION_EXPORT BOOL PVCallTalking(void);
+/// Asked by Zalo's own set-up. NO: it leaves iOS's call service alone.
+FOUNDATION_EXPORT BOOL PVCallsMayRegister(void);

@@ -7,6 +7,7 @@
 // Foundation, either version 3 of the License, or (at your option) any later
 // version. See the LICENSE file at the root of this repository.
 
+#import "PVOwnCall.h"
 #import "PVStyle.h"
 #import "PVRecorder.h"
 #import "PVAudioTap.h"
@@ -175,7 +176,7 @@ static double PVSeconds(uint64_t machDelta) {
     _names = [NSMutableDictionary dictionary];
     PVAudioTapWant([NSUserDefaults.standardUserDefaults boolForKey:PVRecKeyEnabled]);
     PVAudioTapInstall();
-    _observer = [CXCallObserver new];
+    _observer = [PVCallObserver new];
     PVCallGuardStart(_observer);
     [_observer setDelegate:self queue:dispatch_get_main_queue()];
     PVLog(@"ready, auto-record %@", [NSUserDefaults.standardUserDefaults boolForKey:PVRecKeyEnabled] ? @"on" : @"off");

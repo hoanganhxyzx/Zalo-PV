@@ -12,6 +12,12 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.61
+
+- **Gọi Zalo không lẫn Messenger:** trên máy mà nhiều app ký chung một tên, iOS chỉ giao cuộc gọi cho app đăng ký sau cùng; khi Zalỏ rút ra thì không còn app nào nhận, nên nút bên Messenger không ăn. Giờ trên máy như vậy Zalỏ không đăng ký với iOS nữa mà dùng màn hình gọi, chuông và tiếng của chính Zalo. Ghi âm, ghi hình, nhạc chuông vẫn chạy. Đổi lại, cuộc gọi Zalo đến lúc khoá máy hiện như thông báo, không phải màn hình gọi của iPhone. Tắt được trong Zalỏ Business.
+- **App đơ khi quay lại sau một lúc:** chưa rõ nguyên nhân. Nhật ký giờ ghi lại chỗ app đang đứng nếu nó không trả lời quá 3 giây.
+- **Gửi giọng nói từ video, tệp:** có nút nghe thử trước khi gửi.
+
 ## Bản 3.35.60
 
 - **Gửi giọng nói từ video, tệp âm thanh:** ở bản 3.35.48, tách tiếng xong nhưng bảng hỏi "Gửi" không hiện. Giờ câu hỏi là một thẻ riêng hiện ngay trên khung chat, không chờ màn hình chọn video đóng xong; chữ và nút lớn hơn. Nhật ký ghi thêm từng bước, kể cả chỗ app đứng nếu nó im lặng.

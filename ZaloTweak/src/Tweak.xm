@@ -22,6 +22,7 @@
 #import <objc/message.h>
 #import "PVRecorder.h"
 #import "PVCallGuard.h"
+#import "PVOwnCall.h"
 #import "PVCallUI.h"
 #import "PVAutoReply.h"
 #import "PVBook.h"
@@ -468,12 +469,12 @@ static NSString *const kPVParserEntity = @"pv.parserEntity";
 static BOOL gPVCallConfirmed;
 %hook ZrtpVoipService
 - (void)makeCallToUserId:(long long)uid withCallType:(long long)type fromSource:(long long)src withParams:(id)params {
-    if (!PVXCallConfirm() || gPVCallConfirmed) { %orig; return; }
+    if (!PVXCallConfirm() || gPVCallConfirmed) { PVOwnCallPlacing(); %orig; return; }
     __weak ZrtpVoipService *me = self;
     PVXConfirmCall(NO, ^{ gPVCallConfirmed = YES; [me makeCallToUserId:uid withCallType:type fromSource:src withParams:params]; gPVCallConfirmed = NO; });
 }
 - (void)makeCallGroupToGroupID:(long long)gid partners:(id)partners withCallType:(long long)type groupName:(id)name groupAvatar:(id)avatar useCallKit:(BOOL)ck fromSource:(long long)src withParams:(id)params {
-    if (!PVXCallConfirm() || gPVCallConfirmed) { %orig; return; }
+    if (!PVXCallConfirm() || gPVCallConfirmed) { PVOwnCallPlacing(); %orig; return; }
     __weak ZrtpVoipService *me = self;
     PVXConfirmCall(NO, ^{
         gPVCallConfirmed = YES;
@@ -1984,8 +1985,13 @@ static __thread struct { int count; const uint8_t *from[3]; size_t stride[3], wi
 
 %hook ProviderDelegate
 - (void)providerDidReset:(id)provider { PVCallNote(@"provider reset by the system", 0); %orig; }
-- (void)_initialize { PVCallsRegistered(); %orig; }
+- (void)_initialize { if (!PVCallsMayRegister()) return; PVCallsRegistered(); %orig; }
 - (void)reportNewIncomingCallWithUUID:(id)uuid shouldIncludeInRecents:(BOOL)recents isVideoCall:(BOOL)video update:(id)update source:(long long)source completion:(id)completion {
+    if (PVOwnCalls()) {                          // told what it hears when iOS will not take a call: it rings by itself
+        void (^answer)(NSError *) = completion;
+        if (answer) dispatch_async(dispatch_get_main_queue(), ^{ answer([NSError errorWithDomain:CXErrorDomainIncomingCall code:CXErrorCodeIncomingCallErrorUnknown userInfo:nil]); });
+        return;
+    }
     PVCallsTakeBack();
     %orig;
 }
@@ -2022,6 +2028,19 @@ static BOOL PVCallMustNotWait(ZrtpVoipService *service, BOOL always) {
     return !PVCallQueueAnswers(service.voipServiceQueue);
 }
 %hook ZrtpVoipService
+- (void)finishCallByReason:(long long)reason { %orig; PVOwnCallFinished(); }
+// Refused by iOS, Zalo asks its server for the call a second time.
+- (void)requestNewVoiceCall {
+    static long long last; static CFTimeInterval at;   // Zalo's call queue only
+    if (PVOwnCalls()) {
+        id entity = [self respondsToSelector:NSSelectorFromString(@"callEntity")] ? ((id (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"callEntity")) : nil;
+        SEL number = NSSelectorFromString(@"callID");
+        long long now = [entity respondsToSelector:number] ? ((long long (*)(id, SEL))objc_msgSend)(entity, number) : 0;
+        if (now && now == last && CACurrentMediaTime() - at < 5) return;
+        last = now; at = CACurrentMediaTime();
+    }
+    %orig;
+}
 // "Loa của bạn bị lỗi" starts here, with Zalo's own number for it.
 - (void)voipStreamOnAudioDeviceError:(id)stream withCode:(long long)code {
     PVCallSoundFault((long)code);
@@ -2046,10 +2065,40 @@ static BOOL PVCallMustNotWait(ZrtpVoipService *service, BOOL always) {
 - (BOOL)zrtcAsync { return (NSThread.isMainThread && gCallNoWait) ? YES : %orig; }
 %end
 
+// Zalo's calls the own way: see PVOwnCall.h. The switch is Zalo's; its servers no longer turn
+// it off, but all the code behind it is there and is used whenever iOS refuses a call.
+%hook CallEntity
+- (void)setIsUseCallkit:(BOOL)use {
+    BOOL own = PVOwnCalls();
+    %orig(use && !own);
+    if (own && use) PVOwnCallBegins(NO);
+}
+%end
+%hook GroupCallEntity
+- (void)setIsUseCallkit:(BOOL)use {
+    BOOL own = PVOwnCalls();
+    %orig(use && !own);
+    if (own && use) PVOwnCallBegins(YES);
+}
+%end
+// With Siri allowed Zalo leaves all of a call's start to iOS.
+%hook ChatFeatureSettings
+- (BOOL)enableSiri { return %orig && !(PVOwnCallPlacedNow() && PVOwnCalls()); }
+%end
+%hook PushKitFlowManager
+- (void)APNSHandler:(id)handler didReceiveIncomingPushWithPayloadDictionary:(id)payload forType:(id)type { PVOwnCallPushed(); %orig; }
+%end
+static void PVRefuseStart(id completion) {
+    void (^answer)(NSError *) = completion;
+    if (answer) dispatch_async(dispatch_get_main_queue(), ^{ answer([NSError errorWithDomain:CXErrorDomainRequestTransaction code:CXErrorCodeRequestTransactionErrorUnknownCallProvider userInfo:nil]); });
+    PVOwnCallStarts();
+}
+
 %hook CXCallController
 - (void)requestTransaction:(CXTransaction *)transaction completion:(id)completion {
     BOOL starts = NO;
     for (CXAction *a in transaction.actions) if ([a isKindOfClass:CXStartCallAction.class]) starts = YES;
+    if (starts && PVOwnCalls()) { PVRefuseStart(completion); return; }
     if (starts && PVCallsTakeBack()) {           // iOS hears of the two on different lines: the registration first
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [self requestTransaction:transaction completion:completion]; });
         return;
@@ -2065,6 +2114,7 @@ static BOOL PVCallMustNotWait(ZrtpVoipService *service, BOOL always) {
 }
 - (void)requestTransactionWithAction:(CXAction *)action completion:(id)completion {
     if ([action isKindOfClass:CXStartCallAction.class]) {
+        if (PVOwnCalls()) { PVRefuseStart(completion); return; }
         if (PVCallsTakeBack()) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [self requestTransactionWithAction:action completion:completion]; });
             return;
