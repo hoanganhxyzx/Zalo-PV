@@ -120,7 +120,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
                  @"|share: touch goes to (-|[A-Za-z0-9_.]{1,90}\\(level -?[0-9]{1,8} key=[01]\\)>[A-Za-z0-9_.<]{1,300})"
                  @"|share: (closed|let touches through) [A-Za-z0-9_.]{1,90}"
                  @"|share: after top=[A-Za-z0-9_.]{1,90} views=[A-Za-z0-9_.,]{0,300}"
-                 @"|record: kept [0-9]{1,3} separate parts"
+                 @"|record: kept [0-9]{1,3} separate parts|record: started by hand (film=[01]|heard nothing)"
                  @"|zcloud: (cloudkit=[01]|account check without cloudkit|apple key unavailable))$"
                  options:NSRegularExpressionSearch].location != NSNotFound) event = body;
         // Wallpaper placement: class names and counts only.

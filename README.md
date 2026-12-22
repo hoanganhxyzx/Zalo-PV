@@ -12,6 +12,11 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.66
+
+- **Ghi âm và ghi hình tách riêng:** trước đây bật ghi hình là tự bật ghi âm, tắt ghi âm là mất ghi hình. Giờ mỗi công tắc một việc: chỉ bật ghi hình thì cuộc gọi thường không bị ghi, cuộc gọi video được ghi cả hình lẫn tiếng.
+- **Nút "Ghi" trong cuộc gọi** (mặc định tắt, bật ở Bản ghi âm cuộc gọi): không cần tự ghi, bấm lúc nào ghi từ lúc đó. Cuộc gọi video thì chọn cả hình hoặc chỉ tiếng. Đầu bên kia vẫn nghe tiếng bíp báo.
+
 ## Bản 3.35.65
 
 - **"Không lấy được tiếng từ file này" dù video có tiếng:** tiếng đã tách gần đủ nhưng bị bỏ cả đoạn vì bước đọc cuối báo lỗi. Giờ giữ phần đã tách, thiếu nhiều thì đọc lại bằng cách khác. Nhật ký ghi mã lỗi của bước đó.

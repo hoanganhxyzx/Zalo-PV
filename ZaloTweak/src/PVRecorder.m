@@ -14,6 +14,7 @@
 #import "PVLog.h"
 #import "PVCallGuard.h"
 #import "PVCallVideo.h"
+#import "PVBookUI.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <CallKit/CallKit.h>
@@ -23,6 +24,7 @@
 NSString *const PVRecKeyEnabled = @"pvcr.enabled";
 NSString *const PVRecKeyOutgoing = @"pvcr.outgoing";
 NSString *const PVRecKeyVideo = @"pvcr.video";
+NSString *const PVRecKeyButton = @"pvcr.button";
 NSString *const PVRecKeyDays = @"pvcr.days";
 NSString *const PVRecKeyMaxMB = @"pvcr.maxmb";
 NSString *const PVRecorderDidChange = @"PVRecorderDidChange";
@@ -146,10 +148,16 @@ static double PVSeconds(uint64_t machDelta) {
     NSURL *_work;
     PVStreamWriter *_mic, *_remote;
     PVCallVideo *_film;
-    BOOL _filmTried;
+    BOOL _filmTried, _filmAsked;
+    NSUUID *_autoDone;           // recorded on its own once; stopped by hand, it stays stopped
+    NSTimer *_watch;             // while a call goes on that is not recorded from its start
     dispatch_group_t _writing;   // left only when the writer thread has closed its files
 }
 
+static BOOL PVMayRecord(void) {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    return [d boolForKey:PVRecKeyEnabled] || [d boolForKey:PVRecKeyVideo] || [d boolForKey:PVRecKeyButton];
+}
 + (instancetype)shared {
     static PVRecorder *r; static dispatch_once_t once;
     dispatch_once(&once, ^{ r = [PVRecorder new]; });
@@ -164,7 +172,14 @@ static double PVSeconds(uint64_t machDelta) {
 }
 
 - (void)start {
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVRecKeyEnabled : @NO, PVRecKeyOutgoing : @YES, PVRecKeyVideo : @NO, PVRecKeyDays : @30, PVRecKeyMaxMB : @500 }];
+    [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVRecKeyEnabled : @NO, PVRecKeyOutgoing : @YES, PVRecKeyVideo : @NO, PVRecKeyButton : @NO, PVRecKeyDays : @30, PVRecKeyMaxMB : @500 }];
+    // The picture used to need the sound's switch. Who had that one off must not find video
+    // calls recorded now that each stands for itself.
+    NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+    if (![settings boolForKey:@"pvcr.apart"]) {
+        if (![settings boolForKey:PVRecKeyEnabled]) [settings setBool:NO forKey:PVRecKeyVideo];
+        [settings setBool:YES forKey:@"pvcr.apart"];
+    }
     // Scheduled clean-up: at launch, whenever Zalo comes back, every few hours.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [self tidyRecordings]; });
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
@@ -174,7 +189,7 @@ static double PVSeconds(uint64_t machDelta) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [self tidyRecordings]; });
     }];
     _names = [NSMutableDictionary dictionary];
-    PVAudioTapWant([NSUserDefaults.standardUserDefaults boolForKey:PVRecKeyEnabled]);
+    PVAudioTapWant(PVMayRecord());
     PVAudioTapInstall();
     _observer = [PVCallObserver new];
     PVCallGuardStart(_observer);
@@ -184,7 +199,7 @@ static double PVSeconds(uint64_t machDelta) {
 
 - (void)noteCall:(NSUUID *)uuid name:(NSString *)name {
     PVCallKnown(uuid);
-    PVAudioTapWant([NSUserDefaults.standardUserDefaults boolForKey:PVRecKeyEnabled]);   // before the call sets up its audio
+    PVAudioTapWant(PVMayRecord());   // before the call sets up its audio
     if (uuid) dispatch_async(dispatch_get_main_queue(),^{ PVStyleKnownCall(uuid,self->_observer); });
     if (!uuid || name.length == 0) return;
     dispatch_async(dispatch_get_main_queue(), ^{ self->_names[uuid] = name; });
@@ -200,11 +215,66 @@ static double PVSeconds(uint64_t machDelta) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     if (call.hasEnded) {
         if ([call.UUID isEqual:_call]) [self finish];
+        [self look];
         return;
     }
     if (!call.hasConnected || _call || !PVCallIsOurs(call.UUID)) return;
-    if (![d boolForKey:PVRecKeyEnabled]) return;
-    if (call.isOutgoing && ![d boolForKey:PVRecKeyOutgoing]) return;
+    if (![d boolForKey:PVRecKeyEnabled] || (call.isOutgoing && ![d boolForKey:PVRecKeyOutgoing]) || [call.UUID isEqual:_autoDone]) {
+        // Whether it is a video call is known only a moment later, and the button can be
+        // pressed at any time: so the call is looked at while it lasts.
+        if (PVMayRecord()) [self watchCalls];
+        return;
+    }
+    _autoDone = call.UUID;
+    [self beginWhenFree:call];
+}
+
+- (CXCall *)callNow {
+    for (CXCall *c in _observer.calls) if (c.hasConnected && !c.hasEnded && PVCallIsOurs(c.UUID)) return c;
+    return nil;
+}
+- (void)watchCalls {
+    if (!_watch) {
+        _watch = [NSTimer timerWithTimeInterval:1 target:self selector:@selector(look) userInfo:nil repeats:YES];
+        [NSRunLoop.mainRunLoop addTimer:_watch forMode:NSRunLoopCommonModes];
+    }
+    [self look];
+}
+- (void)look {
+    if (!_watch) return;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    CXCall *call = [self callNow];
+    if (!call) { [_watch invalidate]; _watch = nil; }
+    else if (!_call && [d boolForKey:PVRecKeyVideo] && ![call.UUID isEqual:_autoDone] &&
+             (!call.isOutgoing || [d boolForKey:PVRecKeyOutgoing]) && PVCallHasVideo()) {
+        _autoDone = call.UUID;
+        [self beginWhenFree:call];
+    }
+    BOOL ready = call && !_call && PVCallTalking() && [d boolForKey:PVRecKeyButton];
+    if (ready == _ready) return;
+    _ready = ready;
+    [NSNotificationCenter.defaultCenter postNotificationName:PVRecorderDidChange object:self];
+}
+- (void)recordNow:(BOOL)film {
+    CXCall *call = [self callNow];
+    if (_call || !call || !PVCallTalking()) return;
+    if (_writing && dispatch_group_wait(_writing, DISPATCH_TIME_NOW) != 0) { [PVBookUI toast:@"Đang lưu bản trước, thử lại sau vài giây"]; return; }
+    _starting = YES;
+    [self beginCall:call];
+    _filmTried = YES; _filmAsked = film;         // chosen by hand, the switches have no say
+    [self look];
+    NSUUID *uuid = _call;
+    NSDate *since = _recordingSince;
+    PVLog(@"record: started by hand film=%d", film);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (self->_heard || self->_recordingSince != since || ![self->_call isEqual:uuid]) return;
+        PVLog(@"record: started by hand heard nothing");
+        [self finish];
+        [PVBookUI toast:@"Chưa nghe được tiếng cuộc gọi này. Tắt rồi gọi lại nhé"];
+    });
+}
+
+- (void)beginWhenFree:(CXCall *)call {
     // The audio rings have one reader. A call that connects right after the
     // last one ended starts only once the previous writer has finished.
     if (_writing && dispatch_group_wait(_writing, DISPATCH_TIME_NOW) != 0) {
@@ -261,8 +331,10 @@ static double PVSeconds(uint64_t machDelta) {
 - (void)heardCall:(NSUUID *)uuid {
     if (![_call isEqual:uuid]) return;
     _heard = YES;
+    _starting = NO;
     _recordingSince = [NSDate dateWithTimeIntervalSinceNow:-2];
     [NSNotificationCenter.defaultCenter postNotificationName:PVRecorderDidChange object:self];
+    if (_filmAsked) { _filmAsked = NO; [self film:YES]; }
 }
 
 - (BOOL)filming { return _film.on; }
@@ -277,7 +349,11 @@ static double PVSeconds(uint64_t machDelta) {
     if (_filmTried || !_heard || ![NSUserDefaults.standardUserDefaults boolForKey:PVRecKeyVideo] || !PVCallHasVideo()) return;
     [self film:YES];
 }
-- (void)stopCurrent { if (_call) [self finish]; }
+- (void)stopCurrent {
+    if (!_call) return;
+    [self finish];
+    if ([NSUserDefaults.standardUserDefaults boolForKey:PVRecKeyButton] && [self callNow]) [self watchCalls];
+}
 
 - (void)finish {
     NSString *name = self.currentName;
@@ -288,10 +364,10 @@ static double PVSeconds(uint64_t machDelta) {
     dispatch_group_t writing = _writing;
     PVCallVideo *film = _film;
     [film stop];
-    _film = nil; _filmTried = NO;
+    _film = nil; _filmTried = _filmAsked = NO;
     PVAudioTapEnd();
     [_writer cancel];
-    _heard = NO;
+    _heard = _starting = NO;
     _call = nil; _writer = nil; _mic = _remote = nil; _recordingSince = nil;
     [NSNotificationCenter.defaultCenter postNotificationName:PVRecorderDidChange object:self];
 
