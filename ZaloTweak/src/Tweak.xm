@@ -522,6 +522,10 @@ static BOOL gPVCallConfirmed;
     PVXGlassStrip((UIView *)self);
 }
 %end
+%hook ZDSTabsItemView
+- (void)layoutSubviews { %orig; PVXGlassTab((UIView *)self); }
+- (void)setBackgroundColor:(UIColor *)color { %orig(PVXTabPaint((UIView *)self, color)); }
+%end
 %hook UIRefreshControl
 - (void)layoutSubviews {
     %orig;
@@ -1626,6 +1630,12 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 
 // A voice message made from a chosen file: tell the uploader where the file is.
 %hook ZAUploadModel
+// A time already used up on the first try refused every later one at once.
+- (long long)uploadTimeOut {
+    long long left = %orig;
+    NSString *path = [(id)self respondsToSelector:NSSelectorFromString(@"localFilePath")] ? ((id (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"localFilePath")) : nil;
+    return [path isKindOfClass:NSString.class] && [path containsString:@"/PVVoice/"] ? MAX(left, 90) : left;
+}
 - (id)getDataFilePathForChat:(id)chat {
     NSString *mine = PVXVoiceFile(chat);
     if (!mine) return %orig;

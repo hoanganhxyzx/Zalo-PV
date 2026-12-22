@@ -184,7 +184,7 @@ long long PVXVisibleTabIndex(long long index) {
     NSUInteger at = [gShownTabs indexOfObjectIdenticalTo:gAllTabs[(NSUInteger)index]];
     return at == NSNotFound ? -1 : (long long)at;
 }
-BOOL PVXDropTabTitle(NSString *title) { return title && [gHiddenTitles containsObject:title.precomposedStringWithCanonicalMapping]; }
+BOOL PVXDropTabTitle(NSString *title) { return title && [gHiddenTitles containsObject:PVPlainTitle(title).precomposedStringWithCanonicalMapping]; }
 
 NSArray *PVXFilterTabs(NSArray *vcs) {
     // Zalo's bar has five tabs: Tin nhắn, Danh bạ, Khám phá, Nhật ký, Cá nhân.
@@ -201,7 +201,7 @@ NSArray *PVXFilterTabs(NSArray *vcs) {
     [vcs enumerateObjectsUsingBlock:^(UIViewController *vc, NSUInteger i, BOOL *stop) {
         if (!PVXTabHidden(i)) { [out addObject:vc]; return; }
         for (NSString *name in names[i]) [titles addObject:name.precomposedStringWithCanonicalMapping];
-        if (vc.tabBarItem.title.length) [titles addObject:vc.tabBarItem.title.precomposedStringWithCanonicalMapping];
+        if (vc.tabBarItem.title.length) [titles addObject:PVPlainTitle(vc.tabBarItem.title).precomposedStringWithCanonicalMapping];
     }];
     gHiddenTitles = titles;
     gAllTabs = [vcs copy];
@@ -230,7 +230,7 @@ void PVXCheckTabs(UITabBarController *controller) {
         long long at = PVXVisibleTabIndex(index.longLongValue);
         if (at < 0 || at >= (long long)gShownTabs.count) continue;
         UITabBarItem *item = ((UIViewController *)gShownTabs[(NSUInteger)at]).tabBarItem;
-        NSString *now = item.title.precomposedStringWithCanonicalMapping;
+        NSString *now = PVPlainTitle(item.title).precomposedStringWithCanonicalMapping;
         if (!now.length || [now isEqualToString:own[index]]) continue;
         if (![others containsObject:now] && ![gHiddenTitles containsObject:now]) continue;
         item.title = own[index];

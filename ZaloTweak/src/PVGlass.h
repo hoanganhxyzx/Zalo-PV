@@ -44,3 +44,5 @@ FOUNDATION_EXPORT void PVGlassTabBar(UITabBar *bar);
 FOUNDATION_EXPORT void PVGlassScrollView(UIScrollView *sv);
 
 FOUNDATION_EXPORT void PVGlassReorderHeader(UIView *background);
+/// A tab's name without the blank room added to widen the bar.
+FOUNDATION_EXPORT NSString *PVPlainTitle(NSString *title);

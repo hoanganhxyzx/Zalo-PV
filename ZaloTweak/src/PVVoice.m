@@ -16,6 +16,12 @@ extern UIViewController *PVBizTop(void);
 // The same shape Zalo's own recorder makes: mono AAC, 44.1 kHz, 64 kbit/s.
 static const double kRate = 44100, kLongest = 300;   // five minutes at most
 static const UInt32 kBits = 64000;
+// Zalo sends its own recordings in small pieces while they are made. A finished file goes
+// up in one piece instead, and there 312 891 bytes passed while 321 910 were refused at
+// once, every time. So each message stays below this, and a long clip becomes several.
+static const double kMostBytes = 290000, kPart = 95;
+static UInt32 bitsFor(double seconds) { return (UInt32)MIN(kBits, kMostBytes * 8 / MAX(1, seconds)); }
+static double rateFor(UInt32 bits) { return bits >= 48000 ? kRate : bits >= 32000 ? 32000 : bits >= 24000 ? 22050 : 16000; }
 
 // Zalo's own classes, declared only so the compiler knows the shapes (never
 // linked or messaged by these names).
@@ -58,7 +64,7 @@ NSString *PVXVoiceFile(id chat) {
 
 // The sound of any video or audio file as AAC, the kind Zalo records.
 // Returns the length in seconds, 0 when nothing usable came out.
-static double makeVoice(NSURL *source, NSURL *target, double rate, UInt32 bits, BOOL *shortened) {
+static double makeVoice(NSURL *source, NSURL *target, double rate, UInt32 bits, double from, double length) {
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:source options:nil];
     NSArray<AVAssetTrack *> *tracks = [asset tracksWithMediaType:AVMediaTypeAudio];
     if (!tracks.count) return 0;
@@ -69,8 +75,7 @@ static double makeVoice(NSURL *source, NSURL *target, double rate, UInt32 bits, 
     AVAssetReaderAudioMixOutput *output = [AVAssetReaderAudioMixOutput assetReaderAudioMixOutputWithAudioTracks:tracks audioSettings:pcm];
     if (![reader canAddOutput:output]) return 0;
     [reader addOutput:output];
-    reader.timeRange = CMTimeRangeMake(kCMTimeZero, CMTimeMakeWithSeconds(kLongest, 600));
-    if (shortened) *shortened = CMTimeGetSeconds(asset.duration) > kLongest + .5;
+    reader.timeRange = CMTimeRangeMake(CMTimeMakeWithSeconds(from, 600), CMTimeMakeWithSeconds(length, 600));
 
     AudioStreamBasicDescription aac = { .mSampleRate = rate, .mFormatID = kAudioFormatMPEG4AAC,
         .mChannelsPerFrame = 1, .mFramesPerPacket = 1024 };
@@ -172,8 +177,8 @@ void PVXVoiceRefused(NSString *path, id info) {
         NSURL *small = [file.URLByDeletingLastPathComponent URLByAppendingPathComponent:[@"nhe-" stringByAppendingString:name]];
         double length = CMTimeGetSeconds([AVURLAsset URLAssetWithURL:file options:nil].duration);
         if (!(length > 0)) length = kLongest;
-        UInt32 bits = (UInt32)MAX(16000, MIN(32000, 280000 * 8 / length));
-        double seconds = makeVoice(file, small, bits < 24000 ? 16000 : 22050, bits, NULL);
+        UInt32 bits = (UInt32)MAX(12000, MIN(24000, 140000 * 8 / length));
+        double seconds = makeVoice(file, small, 16000, bits, 0, kLongest);
         long long bytes = [[NSFileManager.defaultManager attributesOfItemAtPath:small.path error:nil][NSFileSize] longLongValue];
         BOOL placed = seconds >= 1 && bytes > 0 && rename(small.fileSystemRepresentation, file.fileSystemRepresentation) == 0;
         if (!placed) [NSFileManager.defaultManager removeItemAtURL:small error:nil];
@@ -249,7 +254,7 @@ static PVVoice *gPicking;   // the pickers hold their delegate weakly
     }];
     file.detail = @"MP3, M4A, WAV, MP4… trong ứng dụng Tệp";
     PVMenuPresent(PVBizTop(), @"Gửi giọng nói", @[
-        [PVMenuSection title:@"Lấy tiếng từ" style:PVMenuRows items:@[ video, file ] footer:@"Người nhận thấy như một tin thoại bình thường. Lấy tối đa 5 phút đầu, và hỏi lại trước khi gửi."] ]);
+        [PVMenuSection title:@"Lấy tiếng từ" style:PVMenuRows items:@[ video, file ] footer:@"Người nhận thấy như một tin thoại bình thường. Lấy tối đa 5 phút đầu, clip dài hơn một phút rưỡi được chia thành nhiều tin. Zalỏ hỏi lại trước khi gửi."] ]);
 }
 
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
@@ -273,29 +278,48 @@ static PVVoice *gPicking;   // the pickers hold their delegate weakly
 - (void)convert:(NSURL *)source {
     sweep();
     long long stamp = (long long)(NSDate.date.timeIntervalSince1970 * 1000);
-    NSString *mediaId = [NSString stringWithFormat:@"%lld", stamp];
-    NSURL *target = [voiceFolder() URLByAppendingPathComponent:[mediaId stringByAppendingPathExtension:@"aac"]];
-    BOOL shortened = NO;
-    double seconds = source ? makeVoice(source, target, kRate, kBits, &shortened) : 0;
-    long long bytes = [[NSFileManager.defaultManager attributesOfItemAtPath:target.path error:nil][NSFileSize] longLongValue];
-    PVLog(@"voice: converted sec=%d bytes=%lld", (int)seconds, bytes);
+    double whole = source ? CMTimeGetSeconds([AVURLAsset URLAssetWithURL:source options:nil].duration) : 0;
+    if (!(whole > 0)) whole = 0;   // also not-a-number
+    BOOL shortened = whole > kLongest + .5;
+    double total = MIN(whole, kLongest);
+    int count = MAX(1, (int)ceil(total / kPart));
+    double each = total / count;
+    UInt32 bits = bitsFor(each);
+    NSMutableArray<NSDictionary *> *parts = [NSMutableArray array];
+    double seconds = 0;
+    for (int i = 0; i < count && total > 0; i++) {
+        NSString *mediaId = [NSString stringWithFormat:@"%lld", stamp + i];
+        NSURL *target = [voiceFolder() URLByAppendingPathComponent:[mediaId stringByAppendingPathExtension:@"aac"]];
+        double length = makeVoice(source, target, rateFor(bits), bits, i * each, each);
+        long long bytes = [[NSFileManager.defaultManager attributesOfItemAtPath:target.path error:nil][NSFileSize] longLongValue];
+        PVLog(@"voice: converted part=%d/%d sec=%d bytes=%lld", i + 1, count, (int)length, bytes);
+        if (length < 1 || bytes <= 0) { [NSFileManager.defaultManager removeItemAtURL:target error:nil]; continue; }
+        seconds += length;
+        [parts addObject:@{ @"file": target, @"id": mediaId, @"stamp": @(stamp + i), @"sec": @(length), @"bytes": @(bytes) }];
+    }
+    void (^drop)(void) = ^{ for (NSDictionary *part in parts) [NSFileManager.defaultManager removeItemAtURL:part[@"file"] error:nil]; };
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (seconds < 1 || bytes <= 0) {
-            [NSFileManager.defaultManager removeItemAtURL:target error:nil];
+        if (!parts.count) {
             [PVBookUI toast:@"Không lấy được tiếng từ file này (không có tiếng, ngắn hơn 1 giây, hoặc định dạng lạ)"];
             return;
         }
-        int whole = (int)(seconds + .5);
-        NSString *ask = [NSString stringWithFormat:@"Dài %d:%02d%@", whole / 60, whole % 60,
-                         shortened ? @" (đã cắt còn 5 phút đầu)" : @""];
+        int all = (int)(seconds + .5);
+        NSMutableString *ask = [NSMutableString stringWithFormat:@"Dài %d:%02d", all / 60, all % 60];
+        if (shortened) [ask appendString:@", đã cắt còn 5 phút đầu"];
+        if (parts.count > 1) [ask appendFormat:@".\nGửi thành %lu tin nối nhau để Zalo dễ nhận hơn.", (unsigned long)parts.count];
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Gửi tin thoại vào chat này?"
             message:ask preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
             PVLog(@"voice: cancelled");
-            [NSFileManager.defaultManager removeItemAtURL:target error:nil];
+            drop();
         }]];
         [alert addAction:[UIAlertAction actionWithTitle:@"Gửi" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            [self send:target mediaId:mediaId stamp:stamp seconds:seconds bytes:bytes];
+            [parts enumerateObjectsUsingBlock:^(NSDictionary *part, NSUInteger i, BOOL *stop) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [self send:part[@"file"] mediaId:part[@"id"] stamp:[part[@"stamp"] longLongValue]
+                        seconds:[part[@"sec"] doubleValue] bytes:[part[@"bytes"] longLongValue]];
+                });
+            }];
         }]];
         askWhenSettled(alert, 40);
     });

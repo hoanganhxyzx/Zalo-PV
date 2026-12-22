@@ -923,6 +923,7 @@ void PVGlassHeader(UIViewController *vc) {
 #pragma mark - Tab bar
 
 static char kTabTitleKey;
+static char kWideKey;
 
 static BOOL PVTabLookMatches(UITabBarAppearance *a, UITabBarAppearance *ref) {
     if (!a) return YES;
@@ -966,6 +967,39 @@ static void PVTabBarGlass(UITabBar *bar) {
     }
 }
 
+// iOS 26 makes the floating bar as wide as its tabs: with two of Zalo's five hidden it
+// shrank to a stub in the middle. A tab is as wide as its name, so the names get blank
+// room at both ends and the bar comes out at its usual width; iOS still does the layout,
+// the sliding lens and the touches itself.
+static NSString *const kRoom = @"\u00a0";
+NSString *PVPlainTitle(NSString *title) {
+    return [title stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:kRoom]];
+}
+static void PVWidenTabs(UITabBar *bar) {
+    if (!NSClassFromString(@"UIGlassEffect")) return;
+    NSUInteger count = bar.items.count;
+    CGFloat width = bar.bounds.size.width;
+    BOOL few = count >= 2 && count <= 4 && width >= 300 && width <= 480;
+    if (!few && !objc_getAssociatedObject(bar, &kWideKey)) return;
+    objc_setAssociatedObject(bar, &kWideKey, few ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSDictionary *look = bar.standardAppearance.stackedLayoutAppearance.normal.titleTextAttributes;
+    UIFont *font = look[NSFontAttributeName] ?: [UIFont systemFontOfSize:10 weight:UIFontWeightMedium];
+    NSDictionary *as = @{ NSFontAttributeName: font };
+    CGFloat blank = MAX(1.5, [kRoom sizeWithAttributes:as].width);
+    CGFloat each = (width - 42 - 8) / MAX(1, count);
+    for (UITabBarItem *item in bar.items) {
+        NSString *plain = PVPlainTitle(item.title);
+        if (!plain.length) continue;
+        CGFloat spare = few ? each * .96 - 31 - [plain sizeWithAttributes:as].width : 0;
+        NSInteger side = MAX(0, MIN(40, (NSInteger)(spare / 2 / blank)));
+        NSString *room = [@"" stringByPaddingToLength:(NSUInteger)side withString:kRoom startingAtIndex:0];
+        NSString *want = [NSString stringWithFormat:@"%@%@%@", room, plain, room];
+        if ([want isEqualToString:item.title]) continue;
+        item.title = want;
+        item.accessibilityLabel = plain;
+    }
+}
+
 void PVGlassTabBar(UITabBar *bar) {
     PVTabBarGlass(bar);
     PVInkTabs(bar);
@@ -980,6 +1014,7 @@ void PVGlassTabBar(UITabBar *bar) {
             item.title = saved;
         }
     }
+    if (!bare) PVWidenTabs(bar);
 }
 
 #pragma mark - Scroll edge blur

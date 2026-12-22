@@ -1347,6 +1347,39 @@ static BOOL underPane(UIView *view) {
     return NO;
 }
 // Nhật Ký / Zalo Video, Của tôi / Khám phá: one capsule behind the whole strip.
+// One tab of such a strip ("Ưu tiên", "Khác"): Zalo paints each a solid block.
+UIColor *PVXTabPaint(UIView *tab, UIColor *color) {
+    if (!color || !liquidOn() || !appWallOn() || PVXPlainLook(tab,NO)) return color;
+    return neutralFor(color,tab.traitCollection) ? UIColor.clearColor : color;
+}
+static void clearTab(UIView *v, CGSize full, int depth) {
+    if ([v isKindOfClass:PVPane.class] || [v isKindOfClass:UIVisualEffectView.class]) return;
+    BOOL big = v.bounds.size.width >= full.width*.7 && v.bounds.size.height >= full.height*.6;
+    if (big && flatFill(v)) { v.backgroundColor = UIColor.clearColor; v.layer.backgroundColor = nil; v.opaque = NO; }
+    if (big) for (CALayer *layer in v.layer.sublayers) {
+        if ([layer.delegate isKindOfClass:UIView.class] || layer.bounds.size.width < full.width*.7 || layer.bounds.size.height < full.height*.6) continue;
+        BOOL shape = [layer isKindOfClass:CAShapeLayer.class];
+        CGColorRef raw = shape ? ((CAShapeLayer *)layer).fillColor : layer.backgroundColor;
+        if (!raw || CGColorGetAlpha(raw) < .3 || !greyOrEmpty(raw)) continue;
+        if (shape) ((CAShapeLayer *)layer).fillColor = UIColor.clearColor.CGColor; else layer.backgroundColor = nil;
+    }
+    if (depth > 0) for (UIView *sub in v.subviews) clearTab(sub,full,depth-1);
+}
+void PVXGlassTab(UIView *tab) {
+    CGSize size = tab.bounds.size;
+    PVPane *pane = objc_getAssociatedObject(tab,&backingKey);
+    if (!tab.window || !liquidOn() || !appWallOn() || PVXPlainLook(tab,NO) || size.height < 28 || size.height > 60 || size.width < 36) { pane.hidden = YES; return; }
+    unanimated(^{
+        clearTab(tab,size,4);
+        PVInkWords(tab);
+        // The strip has one long pill for all of its tabs when it is as wide as the screen.
+        UIView *strip = tab.superview;
+        for (int i = 0; strip && i < 5 && ![NSStringFromClass(strip.class) hasSuffix:@"ZDSTabs"]; i++) strip = strip.superview;
+        PVPane *whole = strip ? objc_getAssociatedObject(strip,&backingKey) : nil;
+        if ((whole.superview && !whole.hidden) || underPane(tab)) { pane.hidden = YES; return; }
+        backing(tab,CGRectInset(tab.bounds,3,5),(size.height-10)/2,YES);
+    });
+}
 void PVXGlassStrip(UIView *strip) {
     UIWindow *w = strip.window;
     CGSize size = strip.bounds.size;

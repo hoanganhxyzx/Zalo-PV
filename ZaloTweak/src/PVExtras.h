@@ -107,6 +107,8 @@ FOUNDATION_EXPORT void PVXRowLight(UIView *cell);
 FOUNDATION_EXPORT UIViewController *PVXChatLeaving(UINavigationController *nav);
 FOUNDATION_EXPORT void PVXGlassLike(UIView *button);
 FOUNDATION_EXPORT void PVXGlassStrip(UIView *strip);
+FOUNDATION_EXPORT void PVXGlassTab(UIView *tab);
+FOUNDATION_EXPORT UIColor *PVXTabPaint(UIView *tab, UIColor *color);
 FOUNDATION_EXPORT void PVXGlassPull(UIView *control);
 FOUNDATION_EXPORT void PVXGlassLikers(UIView *view);
 FOUNDATION_EXPORT void PVXGlassField(UIView *field);

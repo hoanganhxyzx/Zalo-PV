@@ -12,6 +12,12 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.35
+
+- **Gửi giọng nói từ video, nhạc:** mỗi tin giữ dưới 290 KB. Nhật ký cho thấy các file trên khoảng 320 KB đều bị từ chối khi tải lên. Clip dài hơn một phút rưỡi được chia thành nhiều tin nối nhau, bảng hỏi trước khi gửi ghi rõ số tin.
+- **Thanh tab** khi ẩn bớt tab vẫn rộng như mặc định, các tab chia đều (iOS 26).
+- Hai tab **"Ưu tiên / Khác"** trên danh sách chat là kính, không còn hai khối đen.
+
 ## Bản 3.35.34
 
 - **Đổi tài khoản Zalo một chạm:** giữ lâu tab **Cá nhân**, hoặc dòng "Đổi tài khoản Zalo" trên cùng của Zalỏ Business. Bảng này dùng chức năng chuyển tài khoản có sẵn của Zalo, nên mỗi tài khoản đăng nhập một lần. Tin và cuộc gọi chỉ báo cho tài khoản đang dùng.
