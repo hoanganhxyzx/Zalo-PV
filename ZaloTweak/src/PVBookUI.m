@@ -7,6 +7,7 @@
 // Foundation, either version 3 of the License, or (at your option) any later
 // version. See the LICENSE file at the root of this repository.
 
+#import "PVTile.h"
 #import "PVComposer.h"
 #import "PVStyle.h"
 #import "PVLogo.h"
@@ -95,7 +96,7 @@ static UITableViewCell *PVCell(void) {
 }
 
 static void PVSetIcon(UITableViewCell *c, NSString *symbol) {
-    c.imageView.image = [UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightSemibold]];
+    c.imageView.image = [symbol hasPrefix:@"trash"] ? PVTileRed(symbol) : PVTile(symbol);
 }
 
 static void PVAction(UITableViewCell *c, NSString *text, NSString *symbol) {
@@ -459,7 +460,7 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
         if ([self isCurrentChat] && ip.row == 0) { PVAction(c, @"Gửi mẫu trả lời cho khách này", @"text.bubble.fill"); return c; }
         c.textLabel.text = @"Xoá khách khỏi sổ";
         c.textLabel.textColor = UIColor.systemRedColor;
-        c.imageView.image = [UIImage systemImageNamed:@"trash.fill"];
+        c.imageView.image = PVTileRed(@"trash.fill");
         c.imageView.tintColor = UIColor.systemRedColor;
     }
     return c;

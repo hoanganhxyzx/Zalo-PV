@@ -7,6 +7,7 @@
 // Foundation, either version 3 of the License, or (at your option) any later
 // version. See the LICENSE file at the root of this repository.
 
+#import "PVTile.h"
 #import "PVMedia.h"
 #import "PVUtility.h"
 #include <malloc/malloc.h>
@@ -864,7 +865,7 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
     if (ip.section == 0 && ip.row == 3) {
         c.textLabel.text = @"Mở link bằng Safari";
         c.detailTextLabel.text = @"Link web ngoài mở ra Safari, trang của Zalo vẫn mở trong app";
-        c.imageView.image = [UIImage systemImageNamed:@"safari.fill"];
+        c.imageView.image = PVTile(@"safari.fill");
         UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
         sw.on = PVMedia.shared.linksInSafari;
         [sw addTarget:self action:@selector(safariToggled:) forControlEvents:UIControlEventValueChanged];
@@ -874,7 +875,7 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
     if (ip.section == 0 && ip.row == 2) {
         c.textLabel.text = @"Gửi ảnh, video nguyên độ phân giải";
         c.detailTextLabel.text = @"Không để Zalo nén khi gửi";
-        c.imageView.image = [UIImage systemImageNamed:@"photo.badge.checkmark"];
+        c.imageView.image = PVTile(@"photo.badge.checkmark");
         UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
         sw.on = PVMedia.shared.sendOriginal;
         [sw addTarget:self action:@selector(originalToggled:) forControlEvents:UIControlEventValueChanged];
@@ -883,7 +884,7 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
     }
     if (ip.section == 0 && ip.row == 1) {
         c.textLabel.text = @"Xem Story ẩn danh";
-        c.imageView.image = [UIImage systemImageNamed:@"eye.slash.fill"];
+        c.imageView.image = PVTile(@"eye.slash.fill");
         UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
         sw.on = PVMedia.shared.anonStory;
         [sw addTarget:self action:@selector(anonToggled:) forControlEvents:UIControlEventValueChanged];
@@ -892,7 +893,7 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
     }
     if (ip.section == 0) {
         c.textLabel.text = @"Cho phép lưu Story, ảnh, video";
-        c.imageView.image = [UIImage systemImageNamed:@"square.and.arrow.down.fill"];
+        c.imageView.image = PVTile(@"square.and.arrow.down.fill");
         UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
         sw.on = PVMedia.shared.allowSave;
         [sw addTarget:self action:@selector(saveToggled:) forControlEvents:UIControlEventValueChanged];
@@ -910,7 +911,7 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
     c.textLabel.text = [NSString stringWithFormat:@"%@Video lúc %@", ip.row == 0 ? @"Mới nhất · " : @"", [f stringFromDate:v[@"at"]]];
     NSURL *u = v[@"url"];
     c.detailTextLabel.text = u.isFileURL ? @"Đã có trên máy" : u.host;
-    c.imageView.image = [UIImage systemImageNamed:@"arrow.down.circle.fill"];
+    c.imageView.image = PVTile(@"arrow.down.circle.fill");
     return c;
 }
 - (void)tableView:(UITableView *)t didSelectRowAtIndexPath:(NSIndexPath *)ip {

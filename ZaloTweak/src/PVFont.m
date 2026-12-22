@@ -12,6 +12,7 @@
 // person you write to sees their own font. Only families that hold every
 // Vietnamese letter are offered.
 
+#import "PVTile.h"
 #import "PVFont.h"
 #import "PVBookUI.h"
 #import "PVLog.h"
@@ -374,7 +375,7 @@ static BOOL PVHasFamily(NSString *fam) { return [UIFont fontNamesForFamilyName:f
         c.textLabel.textColor = PVBizOrange();
         c.textLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
         c.detailTextLabel.text = typed ? @"Ví dụ: Be Vietnam Pro, Signika, Comfortaa" : @"Chọn từ ứng dụng Tệp";
-        c.imageView.image = [UIImage systemImageNamed:typed ? @"character.cursor.ibeam" : @"doc.badge.plus"];
+        c.imageView.image = PVTile(typed ? @"character.cursor.ibeam" : @"doc.badge.plus");
         if (typed && _busy && ![PVGoogleCurated() containsObject:_busy] && ![mine containsObject:_busy]) {
             UIActivityIndicatorView *spin = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
             [spin startAnimating]; c.accessoryView = spin;

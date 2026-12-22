@@ -9,6 +9,9 @@ FOUNDATION_EXPORT NSString *const PVUKeyHideList;
 FOUNDATION_EXPORT NSString *const PVUKeyAwake;
 
 FOUNDATION_EXPORT void PVUStart(void);
+/// Whether this signed build may use CloudKit. Without the entitlement
+/// +[CKContainer defaultContainer] ends the app, and no @try can stop it.
+FOUNDATION_EXPORT BOOL PVUHasCloudKit(void);
 /// Hands the current switches to the notification extension.
 FOUNDATION_EXPORT void PVUWriteOptions(void);
 

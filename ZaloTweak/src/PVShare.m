@@ -31,6 +31,18 @@ static BOOL PVIsShareLeftover(UIViewController *vc) {
 // return (log: windows=2), and it took every touch. A window that appeared
 // while our sheet was up and is still showing over the screen is hidden; UIKit
 // shows its own windows again whenever it needs them.
+// A call that rings right after a share brings its own window, and typing brings
+// the keyboard's: neither is a leftover.
+static BOOL PVIsLiveWindow(UIWindow *w) {
+    NSString *name = NSStringFromClass(w.class);
+    if ([name containsString:@"Keyboard"] || [name containsString:@"TextEffects"] || [name containsString:@"Call"]) return YES;
+    for (UIViewController *vc = w.rootViewController; vc; vc = vc.presentedViewController) {
+        if ([NSStringFromClass(vc.class) containsString:@"Call"]) return YES;
+        for (UIViewController *child in vc.childViewControllers)
+            if ([NSStringFromClass(child.class) containsString:@"Call"]) return YES;
+    }
+    return NO;
+}
 - (void)hideExtraWindows {
     UIWindowScene *scene = self.scene;
     NSHashTable *before = self.windowsBefore;
@@ -39,7 +51,7 @@ static BOOL PVIsShareLeftover(UIViewController *vc) {
     BOOL tookKey = NO;
     for (UIWindow *w in scene.windows) {
         if (w == mine || w.hidden || [before containsObject:w] || w.alpha < 0.01) continue;
-        if ([NSStringFromClass(w.class) isEqualToString:@"PVPillWindow"]) continue;
+        if ([NSStringFromClass(w.class) isEqualToString:@"PVPillWindow"] || PVIsLiveWindow(w)) continue;
         if (!CGRectContainsRect(w.frame, scene.coordinateSpace.bounds)) continue;
         // Even one that became the key window: then nothing in Zalỏ was key.
         if (w.isKeyWindow) tookKey = YES;

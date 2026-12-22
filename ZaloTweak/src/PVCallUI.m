@@ -7,6 +7,7 @@
 // Foundation, either version 3 of the License, or (at your option) any later
 // version. See the LICENSE file at the root of this repository.
 
+#import "PVTile.h"
 #import "PVStyle.h"
 #import "PVCallUI.h"
 #import "PVShare.h"
@@ -25,7 +26,7 @@
 #import "PVExtras.h"
 #import "PVUtility.h"
 
-NSString *PVVersion(void) { return @"3.35.23"; }
+NSString *PVVersion(void) { return @"3.35.24"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -220,13 +221,13 @@ static UIViewController *PVTopController(void) {
             NSInteger days = [d integerForKey:PVRecKeyDays];
             v.textLabel.text = @"Tự xoá";
             v.detailTextLabel.text = days > 0 ? [NSString stringWithFormat:@"Sau %ld ngày", (long)days] : @"Không tự xoá";
-            v.imageView.image = [UIImage systemImageNamed:@"clock.arrow.circlepath"];
+            v.imageView.image = PVTile(@"clock.arrow.circlepath");
         } else {
             v.textLabel.text = @"Dung lượng tối đa";
             v.detailTextLabel.text = [NSString stringWithFormat:@"%@ / %ld MB",
                 [NSByteCountFormatter stringFromByteCount:(long long)PVRecorder.shared.usedBytes countStyle:NSByteCountFormatterCountStyleFile],
                 (long)[d integerForKey:PVRecKeyMaxMB]];
-            v.imageView.image = [UIImage systemImageNamed:@"internaldrive.fill"];
+            v.imageView.image = PVTile(@"internaldrive.fill");
         }
         v.imageView.tintColor = PVOrange();
         v.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
@@ -243,7 +244,7 @@ static UIViewController *PVTopController(void) {
         c.selectionStyle = UITableViewCellSelectionStyleNone;
         c.textLabel.text = ip.row == 0 ? @"Tự ghi âm cuộc gọi" : @"Ghi cả cuộc gọi đi";
         c.detailTextLabel.text = ip.row == 0 ? @"Bắt đầu khi bấm nghe, dừng khi cúp máy" : @"Tắt để chỉ ghi cuộc gọi đến";
-        c.imageView.image = [UIImage systemImageNamed:ip.row == 0 ? @"record.circle.fill" : @"phone.arrow.up.right.fill"];
+        c.imageView.image = ip.row == 0 ? PVTileRed(@"record.circle.fill") : PVTile(@"phone.arrow.up.right.fill");
         c.imageView.tintColor = PVOrange();
         return c;
     }
@@ -260,7 +261,7 @@ static UIViewController *PVTopController(void) {
     c.detailTextLabel.text = [NSString stringWithFormat:@"%@ · %@ · %d:%02d",
                               [r.direction isEqualToString:@"out"] ? @"Gọi đi" : @"Gọi đến",
                               r.date ? [f stringFromDate:r.date] : @"", secs / 60, secs % 60];
-    c.imageView.image = [UIImage systemImageNamed:[r.direction isEqualToString:@"out"] ? @"phone.arrow.up.right.fill" : @"phone.arrow.down.left.fill"];
+    c.imageView.image = PVTile([r.direction isEqualToString:@"out"] ? @"phone.arrow.up.right.fill" : @"phone.arrow.down.left.fill");
     c.imageView.tintColor = PVOrange();
     c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     return c;
@@ -363,15 +364,15 @@ static UIViewController *PVTopController(void) {
         c.accessoryView = sw;
         c.selectionStyle = UITableViewCellSelectionStyleNone;
         c.textLabel.text = @"Tự trả lời khi vắng";
-        c.imageView.image = [UIImage systemImageNamed:@"arrowshape.turn.up.left.fill"];
+        c.imageView.image = PVTile(@"arrowshape.turn.up.left.fill");
     } else if (ip.section == 0 && ip.row == 1) {
         c.textLabel.text = @"Tin vắng mặt";
         c.detailTextLabel.text = [self.d stringForKey:PVReplyKeyAway];
-        c.imageView.image = [UIImage systemImageNamed:@"text.bubble.fill"];
+        c.imageView.image = PVTile(@"text.bubble.fill");
     } else if (ip.section == 0 && ip.row == 4) {
         c.textLabel.text = @"Giờ làm việc";
         c.detailTextLabel.text = PVBizHoursSummary();
-        c.imageView.image = [UIImage systemImageNamed:@"clock.fill"];
+        c.imageView.image = PVTile(@"clock.fill");
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (ip.section == 0 && ip.row == 3) {
         UISwitch *sw = [UISwitch new];
@@ -382,31 +383,31 @@ static UIViewController *PVTopController(void) {
         c.selectionStyle = UITableViewCellSelectionStyleNone;
         c.textLabel.text = @"Trả lời cả khi đang mở Zalo";
         c.detailTextLabel.text = @"Bật để thử ngay hoặc để máy tự trả lời mọi lúc";
-        c.imageView.image = [UIImage systemImageNamed:@"bolt.fill"];
+        c.imageView.image = PVTile(@"bolt.fill");
     } else if (ip.section == 0) {
         NSInteger m = [self.d integerForKey:PVReplyKeyCooldown];
         c.textLabel.text = @"Mỗi người chỉ trả lời 1 lần trong";
         c.detailTextLabel.text = m >= 60 ? [NSString stringWithFormat:@"%ld giờ", (long)m / 60] : [NSString stringWithFormat:@"%ld phút", (long)m];
-        c.imageView.image = [UIImage systemImageNamed:@"timer"];
+        c.imageView.image = PVTile(@"timer");
     } else if (ip.section == 1) {
         if (ip.row == (NSInteger)self.rules.count) {
             c.textLabel.text = @"Thêm câu trả lời";
             c.textLabel.textColor = PVOrange();
-            c.imageView.image = [UIImage systemImageNamed:@"plus.circle.fill"];
+            c.imageView.image = PVTile(@"plus.circle.fill");
         } else {
             NSDictionary *r = self.rules[ip.row];
             c.textLabel.text = r[@"keywords"];
             c.detailTextLabel.text = r[@"text"];
-            c.imageView.image = [UIImage systemImageNamed:@"key.fill"];
+            c.imageView.image = PVTile(@"key.fill");
         }
     } else if (ip.section == 2 && ip.row == 1) {
         c.textLabel.text = @"Gửi thử tin vắng mặt vào chat đang mở";
         c.detailTextLabel.text = PVChat.threadId.length ? [@"Gửi cho: " stringByAppendingString:PVChat.displayName ?: @"chat này"] : @"Mở một cuộc trò chuyện trước rồi vào lại đây";
-        c.imageView.image = [UIImage systemImageNamed:@"paperplane.fill"];
+        c.imageView.image = PVTile(@"paperplane.fill");
     } else if (ip.section == 2) {
         c.textLabel.text = @"Thử với một tin nhắn";
         c.detailTextLabel.text = @"Gõ thử tin của khách để xem câu sẽ được gửi";
-        c.imageView.image = [UIImage systemImageNamed:@"play.circle.fill"];
+        c.imageView.image = PVTile(@"play.circle.fill");
     } else {
         NSArray *log = PVAutoReply.shared.recentLog;
         c.textLabel.font = [UIFont systemFontOfSize:15];
@@ -517,11 +518,11 @@ static UIViewController *PVTopController(void) {
     [super viewDidLoad];
     self.title = @"Zalỏ Business";
     self.navigationItem.prompt = nil;
-    UILabel *h = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
-    h.text = [NSString stringWithFormat:@"Zalỏ Business %@ · Bản quyền © 2026 iOSVN", PVVersion()];
+    UILabel *h = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 320, 36)];
+    h.text = [NSString stringWithFormat:@"Phiên bản %@ · iOSVN", PVVersion()];
     h.textAlignment = NSTextAlignmentCenter;
-    h.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
-    h.textColor = PVOrange();
+    h.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    h.textColor = UIColor.secondaryLabelColor;
     h.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     self.tableView.tableHeaderView = _brand = h;
     self.view.tintColor = PVOrange();
@@ -555,8 +556,10 @@ static UIViewController *PVTopController(void) {
 }
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-    c.textLabel.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
+    c.textLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+    c.textLabel.numberOfLines = 0;
     c.detailTextLabel.font = [UIFont systemFontOfSize:15];
+    c.detailTextLabel.numberOfLines = 0;
     c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
@@ -575,8 +578,8 @@ static UIViewController *PVTopController(void) {
         else if (ip.row == 4) { c.textLabel.text = @"Gửi tin theo nhãn"; c.detailTextLabel.text = PVBizPlus.broadcastSummary; icon = @"megaphone.fill"; }
         else if (ip.row == 5) { c.textLabel.text = @"Thống kê bán hàng"; c.detailTextLabel.text = @"Doanh thu, đơn, khách mua nhiều"; icon = @"chart.bar.fill"; }
         else if (ip.row == 7) {
-            c.textLabel.text = @"Nút Zalỏ Business ở tab Cá nhân";
-            c.detailTextLabel.text = @"Cả thẻ cam trong Cài đặt. Tắt thì mở bằng giữ lâu thanh tab";
+            c.textLabel.text = @"Nút mở nhanh ở tab Cá nhân";
+            c.detailTextLabel.text = @"Gồm cả thẻ trong Cài đặt của Zalo";
             icon = @"gearshape.fill";
             UISwitch *sw = [UISwitch new]; sw.onTintColor = PVOrange();
             sw.on = [d boolForKey:PVBizKeyQuickButton];
@@ -593,13 +596,13 @@ static UIViewController *PVTopController(void) {
             c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
         }
     } else if (k == 3) {
-        NSArray *titles = @[ @"Zalỏ Business · Bản quyền iOSVN", @"Nhóm Telegram iOSVN", @"Mã nguồn (GPL v3)" ];
-        NSArray *subs = @[ [NSString stringWithFormat:@"Phiên bản %@ · © 2026 iOSVN · iosvn.com.vn", PVVersion()], @"t.me/ioscrackvn · hỏi đáp, báo lỗi, bản mới", @"github.com/iOSVNNews/Zalo-PV" ];
-        NSArray *icons = @[ @"checkmark.seal.fill", @"paperplane.fill", @"chevron.left.forwardslash.chevron.right" ];
+        NSArray *titles = @[ @"Trang iOSVN", @"Kênh Telegram iOSVN", @"Mã nguồn (GPL v3)" ];
+        NSArray *subs = @[ @"iosvn.com.vn", @"Hỏi đáp, báo lỗi, bản mới", @"github.com/iOSVNNews/Zalo-PV" ];
+        NSArray *icons = @[ @"globe", @"paperplane.fill", @"chevron.left.forwardslash.chevron.right" ];
         c.textLabel.text = titles[ip.row]; c.detailTextLabel.text = subs[ip.row]; icon = icons[ip.row];
     } else if (ip.row == 3) {
         c.textLabel.text = @"Chặn quảng cáo";
-        c.detailTextLabel.text = @"Banner, Nhật ký, Khám phá, Video và thông báo đẩy của zStyle, zSticker, zBusiness, zCloud";
+        c.detailTextLabel.text = @"Danh sách chat, Nhật ký, Khám phá, Video và thông báo khuyến mãi";
         c.detailTextLabel.numberOfLines = 0;
         icon = @"nosign";
         UISwitch *sw = [UISwitch new]; sw.onTintColor = PVOrange();
@@ -628,7 +631,7 @@ static UIViewController *PVTopController(void) {
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (ip.row == 6) {
         c.textLabel.text = @"Thông báo khi chạy nền";
-        c.detailTextLabel.text = [@"Báo tin khi app đang chạy nền. Chạm dòng này để gửi thông báo thử (3 giây). " stringByAppendingString:PVAutoReply.pushSummary];
+        c.detailTextLabel.text = @"Báo tin mới khi Zalỏ ở nền · chạm để gửi thử";
         c.detailTextLabel.numberOfLines = 0;
         icon = @"bell.badge.fill";
         UISwitch *sw = [UISwitch new]; sw.onTintColor = PVOrange();
@@ -640,7 +643,7 @@ static UIViewController *PVTopController(void) {
         c.detailTextLabel.text = @"Chia sẻ, chép hoặc lưu nhật ký đã lọc";
         icon = @"doc.text.magnifyingglass";
     } else if (ip.row == 4) {
-        c.textLabel.text = @"Ảnh, video, Story, link Safari";
+        c.textLabel.text = @"Tải ảnh, video, Story";
         NSUInteger n = PVMedia.shared.recentVideos.count;
         c.detailTextLabel.text = n ? [NSString stringWithFormat:@"%lu video vừa xem", (unsigned long)n] : @"Mở video trong Zalo trước";
         icon = @"arrow.down.circle.fill";
@@ -658,8 +661,7 @@ static UIViewController *PVTopController(void) {
         c.detailTextLabel.text = [d boolForKey:PVReplyKeyEnabled] ? @"Đang bật" : @"Đang tắt";
         icon = @"arrowshape.turn.up.left.fill";
     }
-    c.imageView.image = [UIImage systemImageNamed:icon];
-    c.imageView.tintColor = PVOrange();
+    c.imageView.image = [icon hasPrefix:@"record"] ? PVTileRed(icon) : PVTile(icon);
     return c;
 }
 - (void)notifyToggled:(UISwitch *)sw {
@@ -754,9 +756,66 @@ static UIViewController *PVTopController(void) {
 }
 @end
 
+/// A small dark capsule: a red dot that breathes and the time. It says what it
+/// is for three seconds, then keeps out of the way of the call screen.
+@interface PVRecPill : UIControl
+- (void)showSeconds:(int)seconds;
+@end
+@implementation PVRecPill { UIView *_dot; UILabel *_text; }
+- (instancetype)init {
+    if (!(self = [super initWithFrame:CGRectZero])) return nil;
+    self.backgroundColor = [UIColor colorWithWhite:0.07 alpha:0.82];
+    self.layer.cornerRadius = 15;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+    self.layer.borderWidth = 0.5;
+    self.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.18].CGColor;
+    _dot = [UIView new];
+    _dot.backgroundColor = [UIColor colorWithRed:1 green:0.27 blue:0.23 alpha:1];
+    _dot.layer.cornerRadius = 4.5;
+    _text = [UILabel new];
+    _text.font = [UIFont monospacedDigitSystemFontOfSize:15 weight:UIFontWeightSemibold];
+    _text.textColor = UIColor.whiteColor;
+    for (UIView *v in @[ _dot, _text ]) {
+        v.userInteractionEnabled = NO;
+        v.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:v];
+    }
+    [NSLayoutConstraint activateConstraints:@[
+        [self.heightAnchor constraintEqualToConstant:30],
+        [_dot.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:11],
+        [_dot.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        [_dot.widthAnchor constraintEqualToConstant:9], [_dot.heightAnchor constraintEqualToConstant:9],
+        [_text.leadingAnchor constraintEqualToAnchor:_dot.trailingAnchor constant:7],
+        [_text.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
+        [_text.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+    ]];
+    self.isAccessibilityElement = YES;
+    self.accessibilityTraits = UIAccessibilityTraitButton;
+    return self;
+}
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    [_dot.layer removeAllAnimations];
+    if (!self.window || UIAccessibilityIsReduceMotionEnabled()) return;
+    CABasicAnimation *breathe = [CABasicAnimation animationWithKeyPath:@"opacity"];
+    breathe.fromValue = @1; breathe.toValue = @0.35; breathe.duration = 0.9;
+    breathe.autoreverses = YES; breathe.repeatCount = HUGE_VALF; breathe.removedOnCompletion = NO;
+    [_dot.layer addAnimation:breathe forKey:@"breathe"];
+}
+// Small to look at, still easy to hit.
+- (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e { return CGRectContainsPoint(CGRectInset(self.bounds, -12, -9), p); }
+- (void)setHighlighted:(BOOL)on { [super setHighlighted:on]; self.alpha = on ? 0.6 : 1; }
+- (void)showSeconds:(int)s {
+    NSString *time = s >= 3600 ? [NSString stringWithFormat:@"%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60]
+                               : [NSString stringWithFormat:@"%d:%02d", s / 60, s % 60];
+    _text.text = s < 3 ? @"Đang ghi âm" : time;
+    self.accessibilityLabel = [@"Đang ghi âm cuộc gọi, " stringByAppendingString:time];
+}
+@end
+
 @implementation PVCallUI {
     PVPillWindow *_pill;
-    UIButton *_label;
+    PVRecPill *_label;
     NSTimer *_tick;
 }
 
@@ -795,17 +854,13 @@ static UIViewController *PVTopController(void) {
     root.view.backgroundColor = UIColor.clearColor;
     _pill.rootViewController = root;
 
-    _label = [UIButton buttonWithType:UIButtonTypeCustom];
-    _label.backgroundColor = [UIColor colorWithRed:0.86 green:0.1 blue:0.1 alpha:0.95];
-    _label.layer.cornerRadius = 18;
-    _label.titleLabel.font = [UIFont monospacedDigitSystemFontOfSize:16 weight:UIFontWeightBold];
-    _label.contentEdgeInsets = UIEdgeInsetsMake(8, 16, 8, 16);
+    _label = [PVRecPill new];
     _label.translatesAutoresizingMaskIntoConstraints = NO;
     [_label addTarget:self action:@selector(pillTapped) forControlEvents:UIControlEventTouchUpInside];
     [root.view addSubview:_label];
     [NSLayoutConstraint activateConstraints:@[
         [_label.centerXAnchor constraintEqualToAnchor:root.view.centerXAnchor],
-        [_label.topAnchor constraintEqualToAnchor:root.view.safeAreaLayoutGuide.topAnchor constant:6],
+        [_label.topAnchor constraintEqualToAnchor:root.view.safeAreaLayoutGuide.topAnchor constant:2],
     ]];
     _pill.hidden = NO;
     [self tick];
@@ -815,7 +870,7 @@ static UIViewController *PVTopController(void) {
 - (void)tick {
     NSDate *since = PVRecorder.shared.recordingSince;
     int s = since ? (int)-since.timeIntervalSinceNow : 0;
-    [_label setTitle:[NSString stringWithFormat:@"●  Đang ghi âm  %d:%02d", s / 60, s % 60] forState:UIControlStateNormal];
+    [_label showSeconds:s];
 }
 
 - (void)hidePill {

@@ -7,6 +7,7 @@
 // Foundation, either version 3 of the License, or (at your option) any later
 // version. See the LICENSE file at the root of this repository.
 
+#import "PVTile.h"
 #import "PVAntiRecall.h"
 #import "PVUtility.h"
 #import <LocalAuthentication/LocalAuthentication.h>
@@ -147,6 +148,7 @@ static BOOL PVIsRecalled(id e) {
 /// Drops archived recalls older than the chosen number of days and trims the
 /// list to its size limit (oldest first), then saves if anything changed.
 - (void)tidyArchive {
+    [self prune];   // Zalỏ can stay alive for days: the message cache is trimmed here too, not only at launch
     NSInteger days = [NSUserDefaults.standardUserDefaults integerForKey:PVRecallKeyDays];
     NSUInteger before, after;
     @synchronized (self) {
@@ -172,12 +174,17 @@ static BOOL PVIsRecalled(id e) {
 }
 
 - (void)flush {
-    NSData *c, *a;
+    // Snapshots are never changed once stored, so only the lists are copied under
+    // the lock: writing thousands of messages as JSON inside it held up the chat.
+    NSDictionary *cache; NSArray *records;
     @synchronized (self) {
         _saveQueued = NO;
-        c = [NSJSONSerialization dataWithJSONObject:_cache options:0 error:nil];
-        a = [NSJSONSerialization dataWithJSONObject:_records options:0 error:nil];
+        cache = [_cache copy];
+        records = [_records copy];
     }
+    NSData *c = nil, *a = nil;
+    @try { c = [NSJSONSerialization dataWithJSONObject:cache options:0 error:nil]; } @catch (NSException *x) {}
+    @try { a = [NSJSONSerialization dataWithJSONObject:records options:0 error:nil]; } @catch (NSException *x) {}
     NSDataWritingOptions o = NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication;
     [c writeToURL:[self.dir URLByAppendingPathComponent:@"recall-cache.json"] options:o error:nil];
     [a writeToURL:[self.dir URLByAppendingPathComponent:@"recalled.json"] options:o error:nil];
@@ -591,11 +598,11 @@ static NSString *PVDaysText(NSInteger d) { return d <= 0 ? @"Không tự xoá" :
             [sw addTarget:self action:@selector(toggled:) forControlEvents:UIControlEventValueChanged];
             c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
             c.textLabel.text = ip.row == 0 ? @"Chống thu hồi tin nhắn" : @"Ẩn danh sách";
-            c.imageView.image = [UIImage systemImageNamed:ip.row == 0 ? @"arrow.uturn.backward.circle.fill" : @"eye.slash.fill"];
+            c.imageView.image = PVTile(ip.row == 0 ? @"arrow.uturn.backward.circle.fill" : @"eye.slash.fill");
         } else {
             c.textLabel.text = ip.row == 2 ? @"Tự dọn" : @"Giữ tối đa";
             c.detailTextLabel.text = ip.row == 2 ? PVDaysText([d integerForKey:PVRecallKeyDays]) : [NSString stringWithFormat:@"%ld tin", (long)PVArchiveMax()];
-            c.imageView.image = [UIImage systemImageNamed:ip.row == 2 ? @"clock.arrow.circlepath" : @"tray.full.fill"];
+            c.imageView.image = PVTile(ip.row == 2 ? @"clock.arrow.circlepath" : @"tray.full.fill");
             c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         }
         return c;
@@ -603,7 +610,7 @@ static NSString *PVDaysText(NSInteger d) { return d <= 0 ? @"Không tự xoá" :
     if (self.hidden) {
         c.textLabel.text = _shown.count ? @"Đã ẩn · chạm để xem" : @"Chưa có tin nào bị thu hồi";
         c.textLabel.textColor = PVBizOrange();
-        c.imageView.image = [UIImage systemImageNamed:@"lock.fill"];
+        c.imageView.image = PVTile(@"lock.fill");
         return c;
     }
     if (!_shown.count) {
@@ -617,7 +624,7 @@ static NSString *PVDaysText(NSInteger d) { return d <= 0 ? @"Không tự xoá" :
                         [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:[r[@"recalledAt"] doubleValue]]],
                         [r[@"group"] boolValue] ? @" · nhóm" : @""];
     c.detailTextLabel.text = [PVAntiRecall previewOf:r];
-    c.imageView.image = [UIImage systemImageNamed:@"arrow.uturn.backward"];
+    c.imageView.image = PVTile(@"arrow.uturn.backward");
     return c;
 }
 - (void)toggled:(UISwitch *)sw {

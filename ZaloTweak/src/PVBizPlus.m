@@ -7,6 +7,7 @@
 // Foundation, either version 3 of the License, or (at your option) any later
 // version. See the LICENSE file at the root of this repository.
 
+#import "PVTile.h"
 #import "PVBizPlus.h"
 #import "PVBook.h"
 #import "PVBookUI.h"
@@ -112,7 +113,7 @@ NSString *PVBizHoursSummary(void) {
     c.selectionStyle = UITableViewCellSelectionStyleNone;
     if (ip.section == 0) {
         c.textLabel.text = @"Chỉ tự trả lời ngoài giờ";
-        c.imageView.image = [UIImage systemImageNamed:@"clock.fill"];
+        c.imageView.image = PVTile(@"clock.fill");
         UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
         sw.on = [PVD() boolForKey:PVHoursKeyOn];
         [sw addTarget:self action:@selector(toggled:) forControlEvents:UIControlEventValueChanged];
@@ -602,29 +603,29 @@ static NSString *PVCampaign(NSString *tag, NSString *text) { return [NSString st
         NSUInteger n = tag.length ? [b recipientsForTag:tag].count : 0;
         c.textLabel.text = tag.length ? tag : @"Chọn nhãn";
         c.detailTextLabel.text = tag.length ? [NSString stringWithFormat:@"%lu khách nhận được", (unsigned long)n] : nil;
-        c.imageView.image = [UIImage systemImageNamed:@"tag.fill"];
+        c.imageView.image = PVTile(@"tag.fill");
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (ip.section == 1 && ip.row == 0) {
         c.textLabel.text = text.length ? text : @"Viết nội dung";
         c.textLabel.font = [UIFont systemFontOfSize:17];
         c.textLabel.textColor = text.length ? UIColor.labelColor : UIColor.secondaryLabelColor;
-        c.imageView.image = [UIImage systemImageNamed:@"square.and.pencil"];
+        c.imageView.image = PVTile(@"square.and.pencil");
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
     } else if (ip.section == 1) {
         c.textLabel.text = @"Lấy từ mẫu trả lời nhanh";
-        c.imageView.image = [UIImage systemImageNamed:@"text.bubble.fill"];
+        c.imageView.image = PVTile(@"text.bubble.fill");
     } else {
         NSUInteger all = tag.length ? [b recipientsForTag:tag].count : 0;
         NSUInteger sent = (tag.length && text.length) ? [b sentForTag:tag text:text].count : 0;
         if (b.running) {
             c.textLabel.text = [NSString stringWithFormat:@"Đang gửi %lu/%lu · chạm để dừng", (unsigned long)b.doneInBatch, (unsigned long)b.batchSize];
             c.textLabel.textColor = UIColor.systemRedColor;
-            c.imageView.image = [UIImage systemImageNamed:@"stop.circle.fill"];
+            c.imageView.image = PVTileRed(@"stop.circle.fill");
         } else {
             NSUInteger left = all > sent ? all - sent : 0;
             c.textLabel.text = left ? [NSString stringWithFormat:@"Gửi cho %lu người tiếp theo", (unsigned long)MIN(left, kBroadcastBatch)] : @"Không còn ai để gửi";
             c.textLabel.textColor = left && text.length ? PVBizOrange() : UIColor.secondaryLabelColor;
-            c.imageView.image = [UIImage systemImageNamed:@"paperplane.fill"];
+            c.imageView.image = PVTile(@"paperplane.fill");
         }
         c.detailTextLabel.text = all ? [NSString stringWithFormat:@"Đã nhận tin này: %lu/%lu khách", (unsigned long)MIN(sent, all), (unsigned long)all] : nil;
     }
