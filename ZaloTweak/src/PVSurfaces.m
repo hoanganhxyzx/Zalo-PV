@@ -1396,10 +1396,27 @@ void PVXGlassStrip(UIView *strip) {
         for (UIView *v in solid) { v.backgroundColor = UIColor.clearColor; v.layer.backgroundColor = nil; v.opaque = NO; }
         headerCover(strip,ownChatWall() ? 2 : 1);
         coverIn(strip).layer.zPosition = -3;
+        UIScrollView *list = nil;
+        for (UIView *sub in strip.subviews) if ([sub isKindOfClass:UIScrollView.class]) { list = (UIScrollView *)sub; break; }
+        CGFloat wide = list.contentSize.width, room = size.width-wide;
         // Longer than the screen: a band across it, or the words run past the pill's end.
-        for (UIView *sub in strip.subviews)
-            if ([sub isKindOfClass:UIScrollView.class] && ((UIScrollView *)sub).contentSize.width > size.width+4)
-                frame = CGRectInset(strip.bounds,-24,2);
+        if (room < 10) frame = CGRectInset(strip.bounds,-24,2);
+        // All of them fit: in the middle of the pill, clear of its round ends.
+        CGFloat side = wide > 0 && room >= 10 ? floor(room/2) : 0;
+        if (list && fabs(list.contentInset.left-side) > .5) {
+            list.contentInset = UIEdgeInsetsMake(0,side,0,side);
+            if (!list.dragging) list.contentOffset = CGPointMake(-side,list.contentOffset.y);
+        }
+        // The tabs arrive after the strip itself was laid out.
+        static char wideKey;
+        NSNumber *known = objc_getAssociatedObject(strip,&wideKey);
+        if (list && (!known || fabs(known.doubleValue-wide) > .5)) {
+            objc_setAssociatedObject(strip,&wideKey,@(wide),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            __weak UIView *weak = strip;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.05*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+                if (weak) unanimated(^{ PVXGlassStrip(weak); });
+            });
+        }
     }
     PVPane *pane = backing(strip,frame,frame.origin.x < 0 ? 0 : (size.height-6)/2,YES);
     if (coverIn(strip)) { pane.layer.zPosition = -2; [strip insertSubview:pane aboveSubview:coverIn(strip)]; }
@@ -3490,10 +3507,53 @@ void PVXGlassFaces(UIView *view) {
     unanimated(^{
         UIView *row = ivarView(view,@"_reactionView");
         glassPlate(row,MIN(26,row.bounds.size.height/2));
-        glassPlate(ivarView(view,@"_addReactButton"),40);
+        UIView *more = ivarView(view,@"_addReactButton");
+        if (more) more.backgroundColor = [UIColor colorWithWhite:1 alpha:.16];   // it lies on the row's glass
         glassPlate(ivarView(view,@"_removeReactButton"),40);
+        // The little tail painted in the old plate's colour.
+        UIView *up = view.superview;
+        for (int i = 0; up && i < 3; i++, up = up.superview) if ([NSStringFromClass(up.class) isEqualToString:@"ReactionView"]) {
+            ivarView(up,@"_pointImageView").alpha = 0;
+            break;
+        }
     });
 }
+// A row of Zalo's settings, after it has been filled in.
+void PVXSettingRow(UIView *cell) {
+    if (!cell.window || !appWallOn() || !liquidOn() || !PVInkOn()) return;
+    unanimated(^{
+        PVInkLead((UIImageView *)ivarView(cell,@"_iconImageView"));
+        UIView *value = [cell isKindOfClass:NSClassFromString(@"RightTitleSettingCell")] ? ivarView(cell,@"_rightTitleLabel") : nil;
+        PVInkValue((UILabel *)value);
+    });
+}
+// The account at the top of "Tài khoản và bảo mật". Its frame gets its size after the row
+// has been looked at, so it was taken for an empty one.
+void PVXAccountCard(UIView *cell) {
+    UIView *card = ivarView(cell,@"_zdsContentView");
+    if (!card || !cell.window || !appWallOn() || !liquidOn() || ![prefs() boolForKey:PVInboxGlassKey] || PVXPlainLook(cell,NO)) return;
+    unanimated(^{
+        UIView *content = [(id)cell contentView];
+        ((PVPane *)objc_getAssociatedObject(content,&backingKey)).hidden = YES;
+        PVInkWords(card);
+        NSMutableArray<UIView *> *solid = [NSMutableArray array];
+        solidParts(card,card.bounds.size.width,solid,3);
+        for (UIView *v in solid) { v.backgroundColor = UIColor.clearColor; v.layer.backgroundColor = nil; v.opaque = NO; }
+        glassPlate(card,16);
+    });
+}
+void PVXBubbleWords(UIView *cell) { if (chatGlass(cell)) PVInkBubble(cell); }
+BOOL PVXManyTabs(id configuration) {
+    if (!liquidOn() || ![configuration respondsToSelector:NSSelectorFromString(@"zds_layoutMode")]) return NO;
+    @try {
+        if ([[configuration valueForKey:@"zds_layoutMode"] integerValue] != 1) return NO;
+        id source = [configuration valueForKey:@"zds_dataSourceProvider"];
+        if (![source respondsToSelector:@selector(items)]) return NO;
+        NSArray *items = [source valueForKey:@"items"];
+        return [items isKindOfClass:NSArray.class] && items.count >= 6;
+    } @catch (NSException *e) { return NO; }
+}
+CGFloat PVXLineLift(void) { return liquidOn() && (appWallOn() || chatWallOn()) ? 5 : 0; }
 // A pressed or open conversation: Zalo painted the whole width blue, corner to corner.
 // Now the row's own glass lights up. Gives the colour to use in place of Zalo's.
 @interface PVRowLight : UIView

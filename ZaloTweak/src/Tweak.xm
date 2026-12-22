@@ -524,6 +524,26 @@ static BOOL gPVCallConfirmed;
     PVXGlassStrip((UIView *)self);
 }
 %end
+// Every tab is at least 72 points wide, so the sixth of My Documents fell off the screen
+// although its words had room.
+%hook ZDSTabsConfiguration
+- (double)zds_itemMinWidthAccordingToLayoutMode {
+    double least = %orig;
+    return least > 71 && least < 73 && PVXManyTabs(self) ? 52 : least;
+}
+%end
+// The line under the chosen tab lay on the edge of the glass, half outside it.
+%hook _ZDSTabsIndicatorShapeLayer
+- (void)setZds_pathGenerator:(UIBezierPath *(^)(CGSize))make {
+    if (!make) { %orig; return; }
+    %orig(^UIBezierPath *(CGSize size) {
+        UIBezierPath *line = make(size);
+        CGFloat lift = PVXLineLift();
+        if (lift > 0) [line applyTransform:CGAffineTransformMakeTranslation(0,-lift)];
+        return line;
+    });
+}
+%end
 %hook ZDSTabsItemView
 - (void)layoutSubviews { %orig; PVXGlassTab((UIView *)self); }
 - (void)setBackgroundColor:(UIColor *)color { %orig(PVXTabPaint((UIView *)self, color)); }
@@ -1219,6 +1239,14 @@ static id PVResolved(id value) {
 %end
 %hook EmoticonReactionView
 - (void)layoutSubviews { %orig; PVXGlassFaces((UIView *)self); }
+// Zalo lays the row out before it is on screen, and never again: look once it is there.
+- (void)didMoveToWindow {
+    %orig;
+    if (!((UIView *)self).window) return;
+    PVXGlassFaces((UIView *)self);
+    __weak UIView *weak = (UIView *)self;
+    dispatch_async(dispatch_get_main_queue(),^{ if (weak) PVXGlassFaces(weak); });
+}
 %end
 %hook ChatSeenView
 - (void)layoutSubviews { %orig; PVXGlassSeen((UIView *)self); }
@@ -1605,6 +1633,26 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 }
 %end
 
+// The rows of Zalo's settings.
+%hook BasicSettingCellV2
+- (void)layoutSubviews { %orig; PVXSettingRow((UIView *)self); }
+%end
+%hook PersonalInfoSettingCell
+- (void)layoutSubviews {
+    %orig;
+    PVXAccountCard((UIView *)self);
+    __weak UIView *weak = (UIView *)self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.32*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ if (weak) PVXAccountCard(weak); });
+}
+%end
+@interface ZDSSwitch : UIView
+- (CALayer *)zdsTrackLayer;
+@end
+%hook ZDSSwitch
+- (void)setZdsStateViewModel:(id)model { %orig; if (PVInkOn()) PVInkSwitch([self zdsTrackLayer]); }
+- (void)layoutSubviews { %orig; if (PVInkOn()) PVInkSwitch([self zdsTrackLayer]); }
+%end
+
 %hook ALChatTableItemCell
 - (void)displayTalkTableItem:(id)item shouldRetryDownload:(BOOL)retry {
     %orig;
@@ -1623,6 +1671,7 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
     [PVAntiRecall.shared decorateCell:(UIView *)self];
     PVGlassBubbleCell((UIView *)self);
     PVXGlassChatButtons((UIView *)self);
+    PVXBubbleWords((UIView *)self);
 }
 - (void)prepareForReuse {
     [PVAntiRecall.shared restoreCell:(UIView *)self];

@@ -12,7 +12,7 @@ static BOOL gDark;
 static __weak UIImage *gWall;
 static NSString *gState;
 static NSHashTable *gTouched;            // image views, layers and tab items to put back
-static char srcKey, outKey, inkKey, tintKey, wordKey, plateKey, lookKey;
+static char srcKey, outKey, inkKey, tintKey, wordKey, plateKey, lookKey, leadKey, leadOutKey, leadInkKey;
 
 BOOL PVInkOn(void) { return gInk != nil; }
 
@@ -105,6 +105,9 @@ void PVInkUse(UIImage *wallpaper, UITraitCollection *traits, BOOL dimmed) {
     gSoft = [UIColor colorWithWhite:dark ? .84 : .22 alpha:1];
     gFaint = [UIColor colorWithWhite:dark ? .70 : .36 alpha:1];
     gInk = [UIColor colorWithRed:ink.r green:ink.g blue:ink.b alpha:1];
+    // The small words lean towards the same colour, so a page reads as one piece.
+    CGFloat w = dark ? .84 : .22, k = .22;
+    gSoft = [UIColor colorWithRed:w*(1-k)+ink.r*k green:w*(1-k)+ink.g*k blue:w*(1-k)+ink.b*k alpha:1];
 }
 
 // 1 grey, 2 Zalo's blue, 0 anything else.
@@ -151,6 +154,24 @@ void PVInkWords(UIView *row) {
     int left = 40;
     inkRow(row,0,&left);
 }
+// On glass there is a picture behind the words of a message, and Zalo's mid grey sinks into it.
+static void brighten(UIView *v, int depth, int *left) {
+    if (--*left < 0) return;
+    if ([v isKindOfClass:UILabel.class]) {
+        UILabel *label = (UILabel *)v;
+        CGFloat level = 0;
+        if (!label.text.length || toneOf([label.textColor resolvedColorWithTraitCollection:label.traitCollection],&level) != 1) return;
+        BOOL dark = label.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+        if (dark ? level < .76 : level > .3) label.textColor = [UIColor colorWithWhite:dark ? .82 : .26 alpha:1];
+        return;
+    }
+    if ([v isKindOfClass:UIImageView.class] || [v isKindOfClass:UIVisualEffectView.class] || [NSStringFromClass(v.class) hasPrefix:@"PV"]) return;
+    if (depth < 6) for (UIView *sub in v.subviews) if (!sub.hidden) brighten(sub,depth+1,left);
+}
+void PVInkBubble(UIView *cell) {
+    int left = 60;
+    brighten(cell,0,&left);
+}
 // The one label of a heading, in the colour picked for this wallpaper instead of blue.
 static void countParts(UIView *v, int depth, UILabel *__strong *label, int *parts) {
     for (UIView *sub in v.subviews) {
@@ -175,7 +196,7 @@ BOOL PVInkHeading(UIView *content) {
 
 // A sign in Zalo's blue or in grey, in the colour that suits the picture. Photos,
 // logos and signs in other colours are left alone.
-static CGImageRef inked(CGImageRef src) CF_RETURNS_RETAINED {
+static CGImageRef inked(CGImageRef src, BOOL lead) CF_RETURNS_RETAINED {
     PVBits b = bitsOf(src,160);
     if (!b.px) return NULL;
     int n = b.w*b.h, clear = 0, solid = 0, coloured = 0, blue = 0, white = 0;
@@ -203,7 +224,7 @@ static CGImageRef inked(CGImageRef src) CF_RETURNS_RETAINED {
     BOOL plate = isBlue || (solid && blue > .4*solid && blue > .85*coloured && white > .08*solid);
     if (plate && clear > .012*n && solid > 12 && n < 80*80) isBlue = YES; else if (!(clear > .15*n)) isBlue = isGrey = NO;
     if (solid > 12 && (isBlue || isGrey)) {
-        PVRGB ink = rgbOf(isBlue ? gInk : gSoft);
+        PVRGB ink = rgbOf(isBlue || lead ? gInk : gSoft);
         float full = isBlue ? (float)(strength/coloured) : 1;
         // White on a blue plate would vanish on a light one.
         PVRGB on = isBlue && white > .06*solid && pvLum(ink) > .4f ? (PVRGB){.08f,.09f,.11f} : (PVRGB){1,1,1};
@@ -226,13 +247,14 @@ static CGImageRef inked(CGImageRef src) CF_RETURNS_RETAINED {
     return out;
 }
 // The verdict stays with the picture, so each one is looked at once per colour.
-static UIImage *inkedImage(UIImage *image) {
+static UIImage *inkedImage(UIImage *image, BOOL lead) {
     if (!image.CGImage || !gInk) return nil;
-    if (objc_getAssociatedObject(image,&inkKey) == gInk) {
-        id out = objc_getAssociatedObject(image,&outKey);
+    const void *byKey = lead ? &leadInkKey : &inkKey, *toKey = lead ? &leadOutKey : &outKey;
+    if (objc_getAssociatedObject(image,byKey) == gInk) {
+        id out = objc_getAssociatedObject(image,toKey);
         return [out isKindOfClass:UIImage.class] ? out : nil;
     }
-    CGImageRef made = inked(image.CGImage);
+    CGImageRef made = inked(image.CGImage,lead);
     UIImage *out = nil;
     if (made) {
         CGFloat scale = image.scale*CGImageGetWidth(made)/MAX(1,CGImageGetWidth(image.CGImage));
@@ -240,8 +262,8 @@ static UIImage *inkedImage(UIImage *image) {
                imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
         CGImageRelease(made);
     }
-    objc_setAssociatedObject(image,&inkKey,gInk,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(image,&outKey,out ?: (id)NSNull.null,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(image,byKey,gInk,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(image,toKey,out ?: (id)NSNull.null,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return out;
 }
 static void inkView(UIImageView *view) {
@@ -249,21 +271,53 @@ static void inkView(UIImageView *view) {
     if (!now) return;
     UIImage *out = objc_getAssociatedObject(view,&outKey);
     if (out && now == out && objc_getAssociatedObject(view,&inkKey) == gInk) return;
+    BOOL lead = objc_getAssociatedObject(view,&leadKey) != nil;
     if (now.renderingMode == UIImageRenderingModeAlwaysTemplate || now.isSymbolImage) {
+        if (lead && view.tintColor == gSoft) { view.tintColor = gInk; touched(view); return; }
         int tone = toneOf([view.tintColor resolvedColorWithTraitCollection:view.traitCollection],NULL);
         if (!tone || view.tintColor == gInk || view.tintColor == gSoft) return;
         if (!objc_getAssociatedObject(view,&tintKey)) objc_setAssociatedObject(view,&tintKey,view.tintColor,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        view.tintColor = tone == 2 ? gInk : gSoft;
+        view.tintColor = tone == 2 || lead ? gInk : gSoft;
         touched(view);
         return;
     }
-    out = inkedImage(now);
+    out = inkedImage(now,lead);
     if (!out) return;
     objc_setAssociatedObject(view,&srcKey,now,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(view,&outKey,out,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(view,&inkKey,gInk,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     view.image = out;
     touched(view);
+}
+// The sign a settings row starts with: Zalo draws some of them grey, and those stayed
+// white between headings that had taken the wallpaper's colour.
+void PVInkLead(UIImageView *view) {
+    if (!gInk || ![view isKindOfClass:UIImageView.class]) return;
+    if (!objc_getAssociatedObject(view,&leadKey)) {
+        objc_setAssociatedObject(view,&leadKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UIImage *src = objc_getAssociatedObject(view,&srcKey), *out = objc_getAssociatedObject(view,&outKey);
+        if (src && out && view.image == out) {
+            objc_setAssociatedObject(view,&inkKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // so the next line is not undone
+            objc_setAssociatedObject(view,&outKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            view.image = src;
+        }
+    }
+    inkView(view);
+}
+// What a row is set to ("Đang bật", "Mọi người").
+void PVInkValue(UILabel *label) {
+    if (!gInk || ![label isKindOfClass:UILabel.class] || !label.text.length || [label.textColor isEqual:gInk]) return;
+    UIColor *now = label.textColor;
+    if ([now isEqual:gSoft] || [now isEqual:gFaint] || toneOf([now resolvedColorWithTraitCollection:label.traitCollection],NULL) == 1) label.textColor = gInk;
+}
+// Zalo's blue switch, in the same hue but deep enough for its white knob.
+void PVInkSwitch(CALayer *track) {
+    if (!gInk || !track.backgroundColor || toneOf([UIColor colorWithCGColor:track.backgroundColor],NULL) != 2) return;
+    CGFloat h=0,s=0,b=0,a=0;
+    if (![gInk getHue:&h saturation:&s brightness:&b alpha:&a]) return;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    track.backgroundColor = [UIColor colorWithHue:h saturation:MAX(.62,s) brightness:.70 alpha:1].CGColor;
+    [CATransaction commit];
 }
 // Zalo puts its own picture back without laying the row out again (a new state, a theme
 // change): some rows of one page then stood in blue among the others. Met as it happens.
@@ -281,7 +335,7 @@ static void inkContents(CALayer *layer) {
         if (now == seen && out && out != (id)NSNull.null) layer.contents = out;
         return;
     }
-    CGImageRef made = inked((__bridge CGImageRef)now);
+    CGImageRef made = inked((__bridge CGImageRef)now,NO);
     objc_setAssociatedObject(layer,&srcKey,now,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(layer,&outKey,made ? (__bridge id)made : NSNull.null,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(layer,&inkKey,gInk,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -364,8 +418,8 @@ void PVInkTabs(UITabBar *bar) {
     for (UITabBarItem *item in bar.items) {
         if (objc_getAssociatedObject(item,&outKey) == item.image && objc_getAssociatedObject(item,&inkKey) == gInk) continue;
         UIImage *image = item.image, *selected = item.selectedImage;
-        UIImage *plain = image.renderingMode == UIImageRenderingModeAlwaysOriginal ? inkedImage(image) : nil;
-        UIImage *chosen = selected.renderingMode == UIImageRenderingModeAlwaysOriginal ? inkedImage(selected) : nil;
+        UIImage *plain = image.renderingMode == UIImageRenderingModeAlwaysOriginal ? inkedImage(image,NO) : nil;
+        UIImage *chosen = selected.renderingMode == UIImageRenderingModeAlwaysOriginal ? inkedImage(selected,NO) : nil;
         if (!plain && !chosen) continue;
         NSMutableDictionary *was = [NSMutableDictionary dictionary];
         if (plain) { was[@"image"] = image; }

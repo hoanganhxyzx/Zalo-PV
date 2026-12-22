@@ -23,3 +23,8 @@ FOUNDATION_EXPORT UIImage *PVInkWithoutPlate(UIImage *image);
 FOUNDATION_EXPORT void PVInkLabel(UIView *view);
 FOUNDATION_EXPORT void PVInkWords(UIView *row);
 FOUNDATION_EXPORT BOOL PVInkHeading(UIView *content);   // YES when the row is a heading; colours it
+/// The grey second lines inside a message ("PDF · 2,7 MB", the words being answered).
+FOUNDATION_EXPORT void PVInkBubble(UIView *cell);
+FOUNDATION_EXPORT void PVInkLead(UIImageView *view);      // the sign at the start of a settings row
+FOUNDATION_EXPORT void PVInkValue(UILabel *label);        // the words at its end
+FOUNDATION_EXPORT void PVInkSwitch(CALayer *track);       // the coloured part of a switch that is on

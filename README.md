@@ -12,6 +12,13 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.37
+
+- **Bảng thả cảm xúc** (hàng mặt cười, nút tim gạch) là kính. Trước đó Zalo xếp bảng này xong trước khi hiện lên nên phần kính bị bỏ qua.
+- **My Documents:** đủ cả tab "Bộ sưu tập" trong viên kính, gạch chân tab đang chọn nằm gọn trong kính. Máy màn hình hẹp vẫn vuốt ngang được, chữ không lòi ra mép kính.
+- **Trong tin nhắn:** dòng dung lượng file và câu được trả lời sáng lên cho dễ đọc.
+- **Cài đặt của Zalo:** biểu tượng đầu dòng, chữ bên phải ("Đang bật", "Mọi người") và công tắc cũng đổi màu theo hình nền. Thẻ tài khoản ở "Tài khoản và bảo mật" có kính.
+
 ## Bản 3.35.36
 
 - **Bấm nghe cuộc gọi đến bị đơ:** trong Zalo, nút nghe, nút tắt và cả lúc thoát ra màn hình chính đều đứng chờ một hàng đợi xử lý cuộc gọi, nên hàng đợi đó kẹt là không bấm được gì. Bản này gỡ những chỗ Zalỏ chen vào âm thanh đúng lúc nghe máy: nhạc chuông, nhạc chờ, chế độ giữ nền và ghi âm.
