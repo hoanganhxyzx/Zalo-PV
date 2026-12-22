@@ -12,6 +12,12 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.27
+
+- **Menu Zalỏ Business làm lại:** sáu ô bật tắt lớn ở trên cùng, mục Bán hàng thành lưới biểu tượng, phần còn lại chia nhóm ngắn với chữ to và màu riêng cho từng loại.
+- Trang "Riêng tư & giao diện" tách làm hai: **Hình nền và kính**, **Riêng tư**. Chỉ hiện mục đang dùng được.
+- Các trang của Zalỏ dùng một tấm kính cho mỗi nhóm trên nền làm mờ, dễ đọc hơn trên ảnh nền rối.
+
 ## Bản 3.35.26
 
 - **Nút cam bán hàng trong chat** tự dịch lên trên ô nhập khi mở bàn phím, bảng "•••" hoặc thanh trả lời tin, rồi về chỗ cũ khi đóng.
@@ -20,7 +26,7 @@ Trên màn hình chính ứng dụng tên **Zalỏ**.
 
 ## Bản 3.35.25
 
-- **Tự phối màu theo ảnh nền:** biểu tượng xanh, biểu tượng xám và chữ nhỏ tự đổi sang màu nổi trên nền đang dùng, kể cả thanh tab. Bật/tắt ở Riêng tư & giao diện → Liquid Glass.
+- **Tự phối màu theo ảnh nền:** biểu tượng xanh, biểu tượng xám và chữ nhỏ tự đổi sang màu nổi trên nền đang dùng, kể cả thanh tab. Bật/tắt ở Hình nền và kính.
 - **Thêm kính:** nút tim, nút chia sẻ và cảm xúc cạnh tin nhắn, nút lọc và các hàng ở Danh bạ, bảng trượt từ dưới lên, nút "Chỉnh sửa" ở trang thông tin. Bỏ đường kẻ giữa các hàng kính và kính ở dòng tiêu đề nhóm.
 - **Sửa kính:** cụm tìm kiếm khi cuộn và khi tìm trong Cài đặt, hàng đen lẫn giữa các hàng kính, chữ tin nhắn lọt qua thanh ghim. Nền sáng không đặt ảnh thì giữ giao diện gốc của Zalo.
 - **Tự trả lời khi vắng** giữ kết nối khi Zalỏ ở nền. Lúc bật chọn được "Chỉ khi tôi không mở Zalo" hoặc "Mọi lúc". Không vuốt tắt ứng dụng; tốn pin hơn và bạn bè có thể thấy bạn đang hoạt động.

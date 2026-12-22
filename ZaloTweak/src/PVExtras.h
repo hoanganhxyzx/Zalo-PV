@@ -88,4 +88,5 @@ FOUNDATION_EXPORT void PVXWatchScreens(void);
 /// Light theme without a wallpaper: glass has nothing behind it (chat: counts the chat's own).
 FOUNDATION_EXPORT BOOL PVXPlainLook(UIView *view, BOOL chat);
 FOUNDATION_EXPORT UIViewController *PVXPrivacyController(void);
+FOUNDATION_EXPORT UIViewController *PVXLookController(void);   // wallpaper, colours, glass
 FOUNDATION_EXPORT UIViewController *PVXBackupController(void);

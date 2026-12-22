@@ -2355,34 +2355,57 @@ static void resumeWalls(void) {
 
 // The mod's own settings screens: the same wallpaper, with see-through cells.
 // Runs on every layout of the table, so it must change nothing the second time.
+// Zalỏ's own pages: one piece of glass per group, as in iOS Settings. A pane for every
+// row made a column of loose pills that was hard to read over a busy picture.
+static char ownPanesKey;
 static void tintOwn(UITableView *table) {
     static UIColor *fill; static dispatch_once_t once;
     dispatch_once(&once,^{
         fill = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
-            return [[UIColor.secondarySystemGroupedBackgroundColor resolvedColorWithTraitCollection:t] colorWithAlphaComponent:.55];
+            return [[UIColor.secondarySystemGroupedBackgroundColor resolvedColorWithTraitCollection:t] colorWithAlphaComponent:.72];
         }];
     });
-    BOOL glass = [prefs() boolForKey:PVInboxGlassKey] && NSClassFromString(@"UIGlassEffect");
-    for (UITableViewCell *cell in table.visibleCells) {
-        if (!glass) {
-            if (cell.backgroundColor != fill) cell.backgroundColor = fill;
-            continue;
-        }
-        if (!objc_getAssociatedObject(cell.backgroundView,&ownKey)) {
-            UIView *holder = [UIView new];
-            objc_setAssociatedObject(holder,&ownKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            PVPane *pane = [PVPane new];
-            [pane useGlass];
-            pane.layer.cornerRadius = 16;
-            pane.frame = CGRectInset(holder.bounds,0,2);
-            pane.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-            holder.frame = cell.bounds;
-            pane.frame = CGRectInset(holder.bounds,0,2);
-            [holder addSubview:pane];
-            cell.backgroundView = holder;
-        }
-        if (cell.backgroundColor != UIColor.clearColor) cell.backgroundColor = UIColor.clearColor;
+    BOOL glass = liquidOn();
+    NSMutableDictionary<NSNumber *, PVPane *> *panes = objc_getAssociatedObject(table,&ownPanesKey);
+    if (!panes) {
+        panes = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(table,&ownPanesKey,panes,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    NSMutableSet *seen = [NSMutableSet set];
+    for (UITableViewCell *cell in table.visibleCells) {
+        UIColor *want = glass ? UIColor.clearColor : fill;
+        if (cell.backgroundColor != want) cell.backgroundColor = want;
+        if (!glass) continue;
+        NSIndexPath *ip = [table indexPathForCell:cell];
+        if (!ip || [seen containsObject:@(ip.section)]) continue;
+        [seen addObject:@(ip.section)];
+        NSInteger rows = [table numberOfRowsInSection:ip.section];
+        if (rows < 1) continue;
+        CGRect first = [table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:ip.section]];
+        CGRect last = [table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:rows-1 inSection:ip.section]];
+        CGFloat top = CGRectGetMinY(first), bottom = CGRectGetMaxY(last);
+        // A long list only needs glass where it can be seen.
+        if (bottom-top > 2200) {
+            top = MAX(top,CGRectGetMinY(table.bounds)-400);
+            bottom = MIN(bottom,CGRectGetMaxY(table.bounds)+400);
+        }
+        CGFloat x = table.editing ? 20 : cell.frame.origin.x, w = table.bounds.size.width-2*x;
+        PVPane *pane = panes[@(ip.section)];
+        if (!pane) {
+            pane = [PVPane new];
+            [pane useGlass];
+            pane.layer.cornerRadius = 22;
+            pane.layer.zPosition = -1;
+            panes[@(ip.section)] = pane;
+        }
+        if (pane.superview != table) [table insertSubview:pane atIndex:0];
+        CGRect frame = CGRectMake(x,top,w,bottom-top);
+        if (!CGRectEqualToRect(pane.frame,frame)) pane.frame = frame;
+        pane.hidden = NO;
+        [pane dense];
+    }
+    table.backgroundView.layer.zPosition = -2;
+    for (NSNumber *section in panes) if (![seen containsObject:section]) panes[section].hidden = YES;
 }
 static void coverOwn(UITableViewController *vc) {
     if (![prefs() boolForKey:@"pvx.appwall"] || !vc.navigationController) return;
@@ -2394,6 +2417,7 @@ static void coverOwn(UITableViewController *vc) {
     if ((!appImage && !video) || !ensureSharedWall(hostFor(vc),appImage,video)) return;
     if (!current) {
         PVWallSlice *slice = [[PVWallSlice alloc] initWithPicture:appImage soften:[prefs() boolForKey:@"pvx.appwalldim"]];
+        slice.hushed = YES;   // a settings page is for reading
         table.backgroundView = slice;
         current = slice;
     }
@@ -3981,6 +4005,8 @@ void PVXRefreshSurfaces(void) {
         for (UITableView *table in ownTables.allObjects) {
             objc_setAssociatedObject(table,&ownKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             table.backgroundColor = UIColor.systemGroupedBackgroundColor;
+            for (PVPane *pane in [objc_getAssociatedObject(table,&ownPanesKey) allValues]) [pane removeFromSuperview];
+            objc_setAssociatedObject(table,&ownPanesKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             for (UITableViewCell *cell in table.visibleCells) { cell.backgroundView = nil; cell.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor; }
             [table setNeedsLayout];
         }
