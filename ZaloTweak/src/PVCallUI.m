@@ -31,7 +31,7 @@
 #import "PVExtras.h"
 #import "PVUtility.h"
 
-NSString *PVVersion(void) { return @"3.35.49"; }
+NSString *PVVersion(void) { return @"3.35.50"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 

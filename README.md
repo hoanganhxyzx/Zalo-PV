@@ -12,6 +12,11 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.50
+
+- **Nút dịch ở ô nhập gọn lại:** còn một viên nhỏ ghi tên thứ tiếng. Chạm vào chữ để dịch, chạm mũi tên để đổi tiếng.
+- Danh sách chỉ hiện năm thứ tiếng hay dùng, các tiếng còn lại nằm trong **Tiếng khác**. Bỏ dòng tiêu đề bị đè lên chữ.
+
 ## Bản 3.35.49
 
 Bản này gộp hai nhánh đang làm song song. Cần thay cả hai tệp `ZaloPV.dylib` và `ZaloPVCompat.dylib`.
