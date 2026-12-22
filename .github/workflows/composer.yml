@@ -7,7 +7,7 @@ permissions:
 jobs:
   iphone:
     if: "!startsWith(github.event.head_commit.message, 'Tests only')"
-    runs-on: macos-15
+    runs-on: ${{ github.ref_name == 'feature/original-photos' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -50,7 +50,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   simulator:
-    runs-on: macos-15
+    runs-on: ${{ github.ref_name == 'feature/original-photos' && 'macos-15-intel' || 'macos-15' }}
     strategy:
       fail-fast: false
       matrix:

@@ -89,6 +89,10 @@ FOUNDATION_EXPORT void PVXGlassFloat(UIView *button);       // "Đăng bài"
 FOUNDATION_EXPORT void PVXGlassNew(UIView *badge);          // "Mới"
 FOUNDATION_EXPORT void PVXGlassPostAction(UIView *button);  // "Với bạn bè"
 FOUNDATION_EXPORT UIColor *PVXPostActionPaint(UIView *button, UIColor *color);
+FOUNDATION_EXPORT void PVXGlassAsk(UIView *cell, BOOL fresh);   // a row of "Lời mời kết bạn"
+FOUNDATION_EXPORT void PVXGlassMenuBar(UIView *bar);            // "Đã nhận | Đã gửi"
+FOUNDATION_EXPORT void PVXProfileFace(UIView *face);
+FOUNDATION_EXPORT void PVXGlassSong(UIView *badge);
 FOUNDATION_EXPORT void PVXPickerCover(UIView *picker);
 FOUNDATION_EXPORT void PVXCoverBar(UIView *bar);
 FOUNDATION_EXPORT void PVXProfileBar(UIView *bar);
