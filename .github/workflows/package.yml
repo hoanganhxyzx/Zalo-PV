@@ -53,6 +53,9 @@ jobs:
           out="Zalo-$version.ipa"
           zip -qry -X "../$out" Payload
           cd .. && unzip -tq "$out" && sha256sum "$out" > "$out.sha256" && cat "$out.sha256"
+          # One draft at a time: the one before this is replaced.
+          old="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[]|select(.draft and (.tag_name|test("^draft-[0-9]+[.][0-9.]+$")))|.id')"
           gh release create "draft-$version" -R "$GITHUB_REPOSITORY" --draft --target "$sha" --title "Zalỏ $version (nháp, chưa thử trên iPhone)" \
             --notes "Bản dựng từ $sha. Chưa thử trên iPhone thật. Cần ký lại trước khi cài." \
             "$out" "$out.sha256" build/ZaloPV.dylib build/ZaloPVCompat.dylib
+          for id in $old; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$id"; done
