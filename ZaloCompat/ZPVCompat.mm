@@ -44,6 +44,7 @@ void ZCLog(NSString *format, ...) {
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{
 		df = [NSDateFormatter new];
+		df.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];   // 24 hours, whatever the phone shows
 		df.dateFormat = @"yyyy-MM-dd HH:mm:ss";
 		df.timeZone = [NSTimeZone timeZoneWithAbbreviation:@"UTC"];
 	});

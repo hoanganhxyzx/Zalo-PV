@@ -109,7 +109,7 @@ NSString *PVUNoticeReport(void) {
         [s appendFormat:@"%@: %lu\n", k, (unsigned long)[d[k] unsignedLongValue]];
     if (d[@"nseCanFilter"]) [s appendFormat:@"quyền lọc thông báo: %@\n", [d[@"nseCanFilter"] boolValue] ? @"còn" : @"không"];
     double at = [d[@"nseReceivedAt"] doubleValue];
-    if (at > 0) [s appendFormat:@"lần nhận cuối: %@\n", [NSDate dateWithTimeIntervalSince1970:at]];
+    if (at > 0) [s appendFormat:@"lần nhận cuối: %@\n", PVLogStamp([NSDate dateWithTimeIntervalSince1970:at])];
     NSArray *keys = d[@"infoKeys"];
     if ([keys isKindOfClass:NSArray.class]) [s appendFormat:@"tên trường trong gói đẩy: %@\n", [keys componentsJoinedByString:@", "]];
     return s;

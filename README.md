@@ -12,6 +12,10 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.40
+
+- **Xuất nhật ký lỗi** không còn trống trên máy để giờ 12 tiếng. Trên các máy đó giờ trong nhật ký có chữ "SA/CH", bộ lọc lúc xuất không nhận ra nên bỏ hết. Các dòng cũ đã ghi trên máy cũng đọc lại được, chỉ cần cài đè, không gỡ ứng dụng.
+
 ## Bản 3.35.39
 
 - **Hết hai thông báo cho một tin:** khi Zalỏ đang chạy nền và đã hiện tin có tên, có chữ, thì dòng "Bạn có thông báo mới" (thông báo Zalo gửi qua Apple, bản ký lại không mở khoá được chữ) bị gộp đi. Khi ứng dụng đã tắt hẳn, dòng đó vẫn hiện như cũ để không lỡ tin.

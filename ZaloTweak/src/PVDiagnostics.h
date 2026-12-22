@@ -26,14 +26,32 @@ static NSString *const PVVoiceLine =
     @"|asking on=[A-Za-z0-9_.()]{1,90}|lighter copy sec=[0-9]{1,4} bytes=[0-9]{1,10} placed=[01]|failed step=(item|send|again|closed)"
     @"|upload failed error=[A-Za-z0-9_.:/< -]{1,160}|message sent=[01] error=[A-Za-z0-9_.:/< -]{1,160})$";
 
+// The words after the time stamp, with the stamp in one form: older logs also hold
+// "2026-12-22 8:44:49 SA +0000" from phones set to twelve hours.
+static NSString *PVLogBody(NSString *line, NSString **when) {
+    static NSRegularExpression *stamp;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ stamp = [NSRegularExpression regularExpressionWithPattern:
+        @"^([0-9]{4}-[0-9]{2}-[0-9]{2})[\\s\\u00a0\\u202f]+([0-9]{1,2}):([0-9]{2}:[0-9]{2})(?:[\\s\\u00a0\\u202f]+([^0-9\\s+-]{1,12}))?[\\s\\u00a0\\u202f]+([-+][0-9]{4}) " options:0 error:nil]; });
+    NSTextCheckingResult *m = [stamp firstMatchInString:line options:0 range:NSMakeRange(0, MIN(line.length, 60))];
+    if (!m) return nil;
+    NSInteger hour = [line substringWithRange:[m rangeAtIndex:2]].integerValue;
+    if ([m rangeAtIndex:4].location != NSNotFound) {
+        NSString *half = [line substringWithRange:[m rangeAtIndex:4]].uppercaseString;
+        BOOL evening = [half isEqualToString:@"CH"] || [half hasPrefix:@"P"];
+        hour = hour % 12 + (evening ? 12 : 0);
+    }
+    if (when) *when = [NSString stringWithFormat:@"%@ %02ld:%@ %@", [line substringWithRange:[m rangeAtIndex:1]], (long)hour,
+                       [line substringWithRange:[m rangeAtIndex:3]], [line substringWithRange:[m rangeAtIndex:5]]];
+    return [line substringFromIndex:NSMaxRange(m.range)];
+}
+
 // The exported snapshot is an allowlist, never an excerpt of the live log.
 static NSString *PVPublicDiagnostics(NSString *raw) {
     NSMutableString *safe = [NSMutableString string];
-    NSRegularExpression *stamp = [NSRegularExpression regularExpressionWithPattern:
-        @"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} [-+][0-9]{4} " options:0 error:nil];
     [raw enumerateLinesUsingBlock:^(NSString *line, BOOL *stop) {
-        if (line.length < 27 || ![stamp firstMatchInString:line options:0 range:NSMakeRange(0,26)]) return;
-        NSString *body = [line substringFromIndex:26];
+        NSString *when = nil, *body = PVLogBody(line, &when);
+        if (!body) return;
         NSString *event = nil;
         if ([body hasPrefix:@"ZaloPV "] && [body containsString:@" loaded"]) {
             NSString *version = [body componentsSeparatedByString:@" "].count >= 2 ? [body componentsSeparatedByString:@" "][1] : nil;
@@ -117,10 +135,10 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
         // Compat layer (Zalo's extensions): only these exact shapes, counts and flags.
         else if (PVCompatLineOK(body)) event = body;
         else if ([body hasPrefix:@"zch: "]) event = [body containsString:@"(none)"] ? @"video: no source" : @"video: event";
-        if (event.length) [safe appendFormat:@"%@ %@\n",[line substringToIndex:25],event];
+        if (event.length) [safe appendFormat:@"%@ %@\n",when,event];
     }];
-    if (safe.length > 39000) {
-        NSRange cut = [safe rangeOfString:@"\n" options:0 range:NSMakeRange(safe.length-39000,39000)];
+    if (safe.length > 150000) {
+        NSRange cut = [safe rangeOfString:@"\n" options:0 range:NSMakeRange(safe.length-150000,150000)];
         if (cut.location != NSNotFound) [safe deleteCharactersInRange:NSMakeRange(0,NSMaxRange(cut))];
     }
     return safe.copy;
