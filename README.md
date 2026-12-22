@@ -12,6 +12,15 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.48
+
+Bản này có **hai tệp** cần thay cùng lúc: `ZaloPV.dylib` và `ZaloPVCompat.dylib` (tệp thứ hai chạy trong tiện ích thông báo).
+
+- **Bớt thông báo trống chữ:** khi bạn đọc tin trên máy tính, máy chủ gửi thêm một gói để xoá thông báo cũ trên điện thoại. Gói này không có nội dung, nhưng bản ký lại vẫn hiện nó thành "Bạn có thông báo mới". Nay Zalỏ cho nó đến im lặng rồi gỡ đi.
+- **Chống thu hồi khi đã tắt hẳn Zalo:** ảnh, video, tin thoại được tải ngay trong lúc thông báo hiện, nếu gói thông báo có kèm địa chỉ tệp. Tin mã hoá đầu cuối thì không tải được theo cách này. Video có thể chỉ còn ảnh bìa.
+- Nếu Zalỏ bị văng, lần mở sau nhật ký ghi lại vị trí trong mã (không có tên hay nội dung). iOS có thể đưa báo cáo này trễ một chút.
+- Trang tìm kiếm không còn đen khi không có kết quả; nút "+" ở Chuyển tài khoản có kính.
+
 ## Bản 3.35.47
 
 - **Xuất nhật ký lỗi** ghi thêm chuyện gì xảy ra với âm thanh và camera khi rời Zalỏ lúc đang gọi (để tìm nguyên nhân lỗi "Loa của bạn bị lỗi" và biểu tượng cuộc gọi còn lại sau khi tắt). Không có tên, số hay nội dung; chưa thay đổi cách cuộc gọi hoạt động.

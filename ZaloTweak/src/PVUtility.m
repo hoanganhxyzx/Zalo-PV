@@ -5,6 +5,7 @@
 #import "PVBookUI.h"
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
+#import "PVKeep.h"
 #import "PVLog.h"
 #import "../../ZaloCompat/PVPromo.h"
 #import <UserNotifications/UserNotifications.h>
@@ -40,7 +41,7 @@ void PVUWriteOptions(void) {
     if (!root) return;
     // Text of pushed messages is kept only for Chống thu hồi; promotions follow
     // "Chặn quảng cáo"; the counts for the error log hold no names or text.
-    NSDictionary *o = @{ @"keepText": @(PVAntiRecall.shared.enabled), @"quietPromo": @(PVMedia.shared.blockAds), @"quietHidden": @(PVXQuietHidden()),
+    NSDictionary *o = @{ @"keepText": @(PVAntiRecall.shared.enabled), @"mediaMode": @([prefs() integerForKey:PVKeepKeyMode]), @"quietPromo": @(PVMedia.shared.blockAds), @"quietHidden": @(PVXQuietHidden()),
                          @"diag": @YES, @"msgSound": @(on(kSound)) };
     [o writeToURL:[root URLByAppendingPathComponent:@"zalopv-opts.plist"] error:nil];
     NSFileManager *fm = NSFileManager.defaultManager;
@@ -94,6 +95,16 @@ static void importPushed(void) {
     for (NSDictionary *e in recent.allValues) {
         if (![e isKindOfClass:NSDictionary.class] || ![e[@"gid"] respondsToSelector:@selector(longLongValue)] ||
             ![e[@"text"] isKindOfClass:NSString.class]) continue;
+        NSString *file = e[@"file"], *kind = e[@"kind"];
+        if ([file isKindOfClass:NSString.class] && [kind isKindOfClass:NSString.class] && ![file containsString:@"/"]) {
+            NSURL *at = [[sharedRoot() URLByAppendingPathComponent:@"zalopv-media"] URLByAppendingPathComponent:file];
+            NSDictionary *media = @{ @"id": [NSString stringWithFormat:@"%lld-0", [e[@"gid"] longLongValue]], @"kind": kind, @"type": @0, @"ext": file.pathExtension,
+                                     @"url": [e[@"url"] isKindOfClass:NSString.class] ? e[@"url"] : @"", @"path": @"", @"bytes": @0 };
+            if ([NSFileManager.defaultManager fileExistsAtPath:at.path]) [PVKeep adopt:at media:media];
+            [PVAntiRecall.shared notePushedMedia:media text:[e[@"cover"] boolValue] ? @"chỉ còn ảnh bìa của video" : @""
+                from:[e[@"name"] isKindOfClass:NSString.class] ? e[@"name"] : @"" globalId:[e[@"gid"] longLongValue] at:[e[@"ts"] doubleValue]];
+            continue;
+        }
         [PVAntiRecall.shared notePushedText:e[@"text"] from:[e[@"name"] isKindOfClass:NSString.class] ? e[@"name"] : @""
                                    globalId:[e[@"gid"] longLongValue] at:[e[@"ts"] doubleValue]];
         n++;
@@ -105,7 +116,7 @@ NSString *PVUNoticeReport(void) {
     NSMutableString *s = [NSMutableString stringWithString:@"\n=== Thông báo (không có tên hay nội dung) ===\n"];
     [s appendFormat:@"app group: %@\n", sharedRoot() ? @"có" : @"KHÔNG (tiện ích thông báo không đọc được dữ liệu của app)"];
     for (NSString *k in @[ @"nseLoaded", @"nseReceived", @"nseCallbacks", @"nseWithId", @"nseWithText", @"nseRewritten",
-                           @"nseGid", @"nseGeneric", @"nseEmptyFallback", @"nseWords", @"nseTimeouts", @"nseQuieted", @"nseDropped", @"nseMerged", @"savedWithText" ])
+                           @"nseGid", @"nseGeneric", @"nseEmptyFallback", @"nseWords", @"nseTimeouts", @"nseQuieted", @"nseDropped", @"nseMerged", @"savedWithText", @"nseMediaSeen", @"nseMedia" ])
         [s appendFormat:@"%@: %lu\n", k, (unsigned long)[d[k] unsignedLongValue]];
     NSDictionary *held = d[@"nseHeld"];
     if ([held isKindOfClass:NSDictionary.class] && held.count) {   // Zalo's own reasons for showing nothing, by number
@@ -114,6 +125,9 @@ NSString *PVUNoticeReport(void) {
             [parts addObject:[NSString stringWithFormat:@"%ld=%lu", (long)k.integerValue, (unsigned long)[held[k] unsignedLongValue]]];
         [s appendFormat:@"nseHeld: %@\n", [parts componentsJoinedByString:@" "]];
     }
+    if ([d[@"stubText"] isKindOfClass:NSString.class] && [d[@"stubCount"] unsignedLongValue] >= 3)   // always the same words: nobody's message
+        [s appendFormat:@"câu chung của Apple: \"%@\" ×%lu\n", d[@"stubText"], (unsigned long)[d[@"stubCount"] unsignedLongValue]];
+    if ([d[@"mediaKeys"] isKindOfClass:NSArray.class]) [s appendFormat:@"trường ảnh/video/voice trong gói đẩy: %@\n", [d[@"mediaKeys"] componentsJoinedByString:@", "]];
     if ([d[@"nseBuild"] isKindOfClass:NSString.class] && [d[@"nseBuild"] length] < 12) [s appendFormat:@"nseBuild: %@\n", d[@"nseBuild"]];
     __block NSUInteger real = 0, stub = 0, own = 0;
     dispatch_semaphore_t got = dispatch_semaphore_create(0);

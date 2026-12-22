@@ -3,6 +3,8 @@
 // voice or video is kept even when Zalo's own downloader never answers.
 #import "PVKeep.h"
 #import "PVMedia.h"
+#import "../ZaloCompat/PVPushMedia.h"
+#import "../ZaloCompat/PVPromo.h"
 
 @implementation PVMedia
 + (instancetype)shared { return nil; }
@@ -38,6 +40,13 @@ static TestChat *chat(unsigned long long type, long long number, NSString *file)
 
 // done: nil when all is well, else what went wrong.
 void keepCheck(void (^done)(NSString *wrong)) {
+    // A push as the extension opens it: the picture's own address comes before its cover, and faces are left out.
+    NSArray *found = PVPushMedia(@[ @{ @"message": @{ @"msgId": @"77", @"fromAvatar": @"https://a/face.jpg", @"thumbs": @[ @{ @"url": @"https://a/cover.jpg" } ],
+        @"params": @"{\"href\":\"https://a/full.jpg\",\"w\":3}" } } ]);
+    if (found.count != 2 || ![found[0][@"url"] isEqual:@"https://a/full.jpg"] || ![found[1][@"url"] isEqual:@"https://a/cover.jpg"]) { done([@"push addresses: " stringByAppendingString:found.description]); return; }
+    if (PVPushNumber(@{ @"message": @{ @"msgId": @"77" } }, @[ @"msgId" ], 0) != 77) { done(@"push number"); return; }
+    if (![PVPushKind(@"Lan: [Hình ảnh] đẹp") isEqual:@"photo"] || PVPushKind(@"xem video nhé")) { done(@"push kind"); return; }
+    if (!PVIsGenericNotice(@"Bạn có tin nhắn mới\u200b") || !PVIsGenericNotice(@"Bạn có thông báo mới") || PVIsGenericNotice(@"Bạn có rảnh không?")) { done(@"wordless notice"); return; }
     [PVKeep start];
     TestChat *film = chat(41, 9, @"film.mp4");
     film.isVideoFileType = YES;

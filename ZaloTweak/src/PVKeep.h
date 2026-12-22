@@ -24,6 +24,8 @@ typedef NS_ENUM(NSInteger, PVKeepMode) {
 + (void)start;
 /// A message has just arrived or come into view: set its file aside, once.
 + (void)arrived:(id)chatEntity media:(NSDictionary *)media;
+/// A file the notification extension saved while Zalo was closed; it moves in with the others.
++ (void)adopt:(NSURL *)file media:(NSDictionary *)media;
 /// The message was recalled. done gets the file's name in the archive, or nil. Any queue.
 + (void)recalled:(NSDictionary *)media done:(void (^)(NSString *file))done;
 /// Where a file of the archive is, nil when it is gone.

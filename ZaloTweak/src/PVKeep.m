@@ -5,6 +5,7 @@
 #import "PVMedia.h"
 #import "PVBookUI.h"
 #import "PVCallGuard.h"
+#import "../../ZaloCompat/PVFileKind.h"
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <ImageIO/ImageIO.h>
@@ -69,33 +70,6 @@ static void watchNetwork(void) {
     });
 }
 
-// What a file really is, by its first bytes. Zalo may hand over a locked file it could not
-// open, or a web page in place of a photo; neither is worth keeping.
-static NSString *kindOfFile(NSString *path) {
-    NSFileHandle *h = [NSFileHandle fileHandleForReadingAtPath:path];
-    NSData *d = [h readDataOfLength:16];
-    [h closeFile];
-    if (d.length < 12) return nil;
-    const uint8_t *b = d.bytes;
-    if (b[0] == 0xFF && b[1] == 0xD8) return @"jpg";
-    if (!memcmp(b, "\x89PNG", 4)) return @"png";
-    if (!memcmp(b, "GIF8", 4)) return @"gif";
-    if (!memcmp(b, "RIFF", 4) && !memcmp(b + 8, "WEBP", 4)) return @"webp";
-    if ((b[0] == 0xFF && b[1] == 0x0A) || !memcmp(b, "\0\0\0\x0cJXL ", 8)) return @"jxl";
-    if (!memcmp(b, "#!AMR", 5)) return @"amr";
-    if (!memcmp(b, "ID3", 3)) return @"mp3";
-    if (b[0] == 0xFF && (b[1] & 0xF6) == 0xF0) return @"aac";
-    if (b[0] == 0xFF && (b[1] & 0xE0) == 0xE0) return @"mp3";
-    if (!memcmp(b, "caff", 4)) return @"caf";
-    if (!memcmp(b, "RIFF", 4) && !memcmp(b + 8, "WAVE", 4)) return @"wav";
-    if (!memcmp(b + 4, "ftyp", 4)) {
-        if (!memcmp(b + 8, "M4A", 3)) return @"m4a";
-        if (!memcmp(b + 8, "hei", 3) || !memcmp(b + 8, "mif1", 4) || !memcmp(b + 8, "hev", 3)) return @"heic";
-        if (!memcmp(b + 8, "qt  ", 4)) return @"mov";
-        return @"mp4";
-    }
-    return nil;
-}
 static BOOL fits(NSString *kind, NSString *is) {
     static NSDictionary *ok; static dispatch_once_t once;
     dispatch_once(&once, ^{ ok = @{ @"photo": @[ @"jpg", @"png", @"gif", @"webp", @"jxl", @"heic" ], @"gif": @[ @"gif", @"webp", @"mp4", @"png", @"jpg" ],
@@ -115,7 +89,7 @@ static BOOL second(NSString *from, NSString *to) {
 }
 static BOOL setAside(NSDictionary *media, NSString *from) {
     if (!from.length || ![NSFileManager.defaultManager fileExistsAtPath:from]) return NO;
-    NSString *is = kindOfFile(from), *ident = media[@"id"];
+    NSString *is = PVKindOfFile(from), *ident = media[@"id"];
     if (!fits(media[@"kind"], is)) return NO;
     if (waiting(ident)) return YES;
     return second(from, [aside().path stringByAppendingPathComponent:[ident stringByAppendingPathExtension:is]]);
@@ -299,6 +273,12 @@ static BOOL allowed(NSDictionary *m) {
             });
         }];
         next();
+    });
+}
++ (void)adopt:(NSURL *)file media:(NSDictionary *)m {
+    if (![m[@"id"] length] || !file) return;
+    dispatch_async(files(), ^{
+        if (setAside(m, file.path)) { PVLog(@"recall: aside %@ ok=1 by=push", m[@"kind"]); [NSFileManager.defaultManager removeItemAtURL:file error:nil]; }
     });
 }
 static NSString *moveIn(NSString *name) {

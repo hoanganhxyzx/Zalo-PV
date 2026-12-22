@@ -53,10 +53,9 @@ int main(int argc,char **argv) {
   for (int i=1; i<argc; ++i) {
    NSURL *file = [NSURL fileURLWithPath:@(argv[i])];
    NSURL *out = [file URLByAppendingPathExtension:@"aac"];
-   BOOL cut = NO;
-   double duration = makeVoice(file,out,&cut);
+   double duration = makeVoice(file,out,16000,24000,0,600);
    printf("Voice fixture %d: %.3f seconds\n",i,duration);
-   if (i==3 ? duration!=0 : (fabs(duration-4)>.15 || cut)) return 1;
+   if (i==3 ? duration!=0 : fabs(duration-4)>.15) return 1;
   }
  }
  return 0;

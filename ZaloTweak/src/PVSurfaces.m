@@ -1735,7 +1735,8 @@ void PVXLetterBars(UITableView *table) {
 static void wallList(UIScrollView *sv) {
     coverList(sv);
     // An outer scroll view moved a cover: keep its picture still.
-    for (PVWallSlice *cover in covers)
+    // A copy: lists of results come and go while one types, and with them their pictures.
+    for (PVWallSlice *cover in covers.allObjects)
         if (cover.superview != sv && cover.window == sv.window && [cover isDescendantOfView:sv]) [cover align];
     PVSurfaceState *state = objc_getAssociatedObject(sv,&listKey);
     if (!state || state.updating || state.list != sv || ![sv isDescendantOfView:state.root]) return;
@@ -4381,7 +4382,8 @@ static void glassRow(UIView *cell, UIViewController *vc) {
     int left = 60;
     // The first block of "Thông tin" (picture, name, three buttons) is taller than a row.
     CGFloat discs = [NSStringFromClass(vc.class) containsString:@"RightMenu"] ? 340 : 170;
-    signPlates = discs > 170;
+    // "Thêm tài khoản": the plus and its dark disc are one picture. A face is refused there.
+    signPlates = discs > 170 || [NSStringFromClass(cell.class) hasPrefix:@"SwitchAccount"];
     if (size.height >= 50 && size.height <= discs) pageDiscs(content,6,&left);
     signPlates = NO;
     UIControl *wide = size.height <= 135 ? wideButton(content,size.width,3) : nil;
@@ -4897,6 +4899,13 @@ static BOOL liesOverList(UIView *v) {
     }
     return NO;
 }
+// A list of results lying over another one covers nothing while it has no rows. Its own
+// black came out then: the whole search page went black when nothing was found.
+static void seeThrough(UIScrollView *sv) {
+    if (neutralFor(sv.backgroundColor,sv.traitCollection)) sv.backgroundColor = UIColor.clearColor;
+    if (sv.layer.backgroundColor && neutralFor([UIColor colorWithCGColor:sv.layer.backgroundColor],sv.traitCollection)) sv.layer.backgroundColor = nil;
+    sv.opaque = NO;
+}
 static void coverList(UIScrollView *sv) {
     if (!isList(sv) || !sv.window) return;
     CGSize screen = sv.window.bounds.size;
@@ -4911,7 +4920,7 @@ static void coverList(UIScrollView *sv) {
         PVXFollowCovers();
     }
     if ([current isKindOfClass:PVWallSlice.class]) {
-        if (liesOverList(sv)) current.hidden = [[(id)sv visibleCells] count] == 0;
+        if (liesOverList(sv)) { current.hidden = [[(id)sv visibleCells] count] == 0; if (current.hidden) seeThrough(sv); }
         [(PVWallSlice *)current align]; return;
     }
     PVWallSlice *cover = coverIn(sv.superview);
@@ -4919,6 +4928,7 @@ static void coverList(UIScrollView *sv) {
         // Cleared like any list, both showed at once. Its own picture hides the
         // one below; with no rows it covers nothing.
         BOOL rows = [[(id)sv visibleCells] count] > 0;
+        if (!rows) seeThrough(sv);
         if (!rows || (current && !plainEmptyView(current))) return;
         if (!appImage) appImage = wallImage(PVXAppWallURL());
         PVWallSlice *quiet = [[PVWallSlice alloc] initWithPicture:appImage soften:1];

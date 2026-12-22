@@ -16,6 +16,7 @@
 #import "PVComposer.h"
 #import <UIKit/UIKit.h>
 #import <CallKit/CallKit.h>
+#import "PVCrash.h"
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -2026,6 +2027,7 @@ static int PVIgnoringTouches(void) { return UIApplication.sharedApplication.isIg
     PVXStart();
     PVStyleStart();
     PVUStart();
+    PVCrashStart();
     PVFontLoad();
     PVLog(@"ZaloPV %@ loaded", PVVersion()); PVLog(@"ZaloPV loaded in %@ %@", NSBundle.mainBundle.bundleIdentifier, [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]);
     [PVRecorder.shared start];

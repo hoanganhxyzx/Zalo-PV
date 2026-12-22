@@ -249,6 +249,7 @@ static NSArray<NSString *> *PVKeysForMessageId(id mid, NSString *thread) {
     long long gid = PVLL(mid, @"globalId"), cid = PVLL(mid, @"clientId");
     if (gid > 0) [k addObject:[NSString stringWithFormat:@"g%@|%lld", t, gid]];
     if (cid > 0) [k addObject:[NSString stringWithFormat:@"c%@|%lld", t, cid]];
+    if (gid > 0) [k addObject:[NSString stringWithFormat:@"p%lld", gid]];   // known from a push only
     return k;
 }
 
@@ -303,6 +304,14 @@ static BOOL PVNothingIn(NSDictionary *snap) { return !snap[@"media"] && PVIsPlac
     NSString *key = [NSString stringWithFormat:@"p%lld", gid];
     if ([self cachedForKeys:@[ key ]]) return;
     [self keep:@{ @"gid": @(gid), @"keys": @[ key ], @"thread": @"", @"fuid": @"", @"name": name ?: @"", @"text": text,
+                  @"type": @0, @"group": @NO, @"ts": @(ts * 1000.0), @"seen": @(NSDate.date.timeIntervalSince1970) }];
+}
+
+- (void)notePushedMedia:(NSDictionary *)media text:(NSString *)text from:(NSString *)name globalId:(long long)gid at:(double)ts {
+    if (!self.enabled || gid <= 0) return;
+    NSString *key = [NSString stringWithFormat:@"p%lld", gid];
+    if ([self cachedForKeys:@[ key ]][@"media"]) return;   // Zalo has shown it since, with more to go by
+    [self keep:@{ @"gid": @(gid), @"keys": @[ key ], @"thread": @"", @"fuid": @"", @"name": name ?: @"", @"text": text ?: @"", @"media": media,
                   @"type": @0, @"group": @NO, @"ts": @(ts * 1000.0), @"seen": @(NSDate.date.timeIntervalSince1970) }];
 }
 
@@ -426,7 +435,7 @@ static BOOL PVNothingIn(NSDictionary *snap) { return !snap[@"media"] && PVIsPlac
 - (void)noteRecallOfGlobalId:(long long)gid byEntity:(id)u {
     if (!self.enabled || gid <= 0) return;
     NSString *thread = PVStr(u, @"threadId") ?: @"";
-    NSDictionary *cached = [self cachedForKeys:@[ [NSString stringWithFormat:@"g%@|%lld", thread, gid] ]];
+    NSDictionary *cached = [self cachedForKeys:@[ [NSString stringWithFormat:@"g%@|%lld", thread, gid], [NSString stringWithFormat:@"p%lld", gid] ]];
     PVLog(@"recall: updateDBUndo g%@|%lld cached=%d", thread, gid, cached != nil);
     if (!cached) return;
     NSString *by = PVStr(u, @"fuid");
@@ -706,7 +715,7 @@ static NSString *PVModeText(NSInteger m) { return m == PVKeepNone ? @"Không" : 
         message:@"Tải sẵn tin mới nhận để còn xem được khi bị thu hồi. Bản giữ sẵn tự xoá sau 48 giờ, tối đa 500 MB." preferredStyle:UIAlertControllerStyleActionSheet];
     NSArray *all = @[ @[ @(PVKeepSmart), @"Tự động (video chỉ tải khi có Wi-Fi)" ], @[ @(PVKeepWifi), @"Chỉ khi có Wi-Fi" ], @[ @(PVKeepNone), @"Không tải sẵn" ] ];
     for (NSArray *one in all) [s addAction:[UIAlertAction actionWithTitle:one[1] style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-        [NSUserDefaults.standardUserDefaults setInteger:[one[0] integerValue] forKey:PVKeepKeyMode]; [self reload];
+        [NSUserDefaults.standardUserDefaults setInteger:[one[0] integerValue] forKey:PVKeepKeyMode]; PVUWriteOptions(); [self reload];
     }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
     s.popoverPresentationController.sourceView = src;
