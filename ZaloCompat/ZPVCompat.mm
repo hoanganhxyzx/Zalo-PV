@@ -272,6 +272,13 @@ static char kZCHeld;   // on the service object: @(why), 0 without a reason
 static BOOL ZCHeldOnPurpose(long why) {
 	return why == ZCAlbumSame || why == ZCReadAlready || why == ZCMuted || why == ZCLessNoise || why == ZCTakenBack;
 }
+// "Trò chuyện ẩn": Zalo marks such a notice with a category of its own.
+static BOOL ZCHiddenChat(id service) {
+	@try {
+		UNNotificationContent *c = [service valueForKey:@"bestAttemptContent"];
+		return [c isKindOfClass:UNNotificationContent.class] && [c.categoryIdentifier isEqualToString:@"cate.no.action"];
+	} @catch (NSException *e) { return NO; }
+}
 // The opened content, nil when it says no more than Apple's text or belongs to a hidden chat.
 static UNNotificationContent *ZCReadyWords(id service, UNNotificationContent *incoming) {
 	@try {
@@ -360,11 +367,12 @@ static UNNotificationContent *ZCReadyWords(id service, UNNotificationContent *in
 		ZCRecordPush(gid, finalOut.title, finalOut.body, generic || (held && why == ZCTakenBack), [opts[@"keepText"] boolValue]);
 		void (^deliver)(BOOL) = ^(BOOL merged) {
 		// One that goes away again carries no words: the app must not take it for the notice to keep.
-		UNNotificationContent *give = (merged || onPurpose) && hadText ? incoming : finalOut;
+		UNNotificationContent *give = (merged || onPurpose || ([opts[@"quietHidden"] boolValue] && ZCHiddenChat(service))) && hadText ? incoming : finalOut;
 		// Promotions: dropped when iOS lets this build do that, otherwise
 		// delivered silently and removed right after.
 		// The same goes for a notice without words about a message the app has shown.
-		BOOL quiet = merged || onPurpose || ([opts[@"quietPromo"] boolValue] && PVIsPromoTitle(give.title));
+		BOOL hiddenChat = [opts[@"quietHidden"] boolValue] && ZCHiddenChat(service);
+		BOOL quiet = merged || onPurpose || hiddenChat || ([opts[@"quietPromo"] boolValue] && PVIsPromoTitle(give.title));
 		BOOL drop = quiet && ZCCanFilter();
 		NSURL *group = getAppGroupPathIfExists();
 		if ((generic || words) && gid > 0 && !quiet) {   // so the app can still pair the two later
@@ -484,6 +492,7 @@ __attribute__((constructor)) static void ZPVCompatInit(void) {
 			if (isNSE) {
 				d[@"nseLoaded"] = @([d[@"nseLoaded"] unsignedLongValue] + 1);
 				d[@"nseLoadedAt"] = @(now);
+				d[@"nseBuild"] = @"3.35.43";
 			} else if (!fbpIsAppExtensionProcess()) {
 				d[@"appLaunchedAt"] = @(now);
 			}

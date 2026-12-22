@@ -30,7 +30,7 @@
 #import "PVExtras.h"
 #import "PVUtility.h"
 
-NSString *PVVersion(void) { return @"3.35.42"; }
+NSString *PVVersion(void) { return @"3.35.43"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -608,7 +608,7 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
             if (!on) [d setBool:NO forKey:PVRecKeyEnabled];
             else if (weak) PVAskRecord(weak, ^(BOOL yes) { [weak refreshSoon]; });
         }],
-        [PVMenuItem toggle:@"Báo tin khi ở nền" symbol:@"bell.badge.fill" tone:PVToneTeal detail:nil isOn:^BOOL{ return [d boolForKey:PVNotifyKeyBackground]; } flip:^(BOOL on) {
+        [PVMenuItem toggle:@"Giữ chạy nền (tốn pin)" symbol:@"moon.zzz.fill" tone:PVToneTeal detail:nil isOn:^BOOL{ return [d boolForKey:PVNotifyKeyBackground]; } flip:^(BOOL on) {
             [d setBool:on forKey:PVNotifyKeyBackground];
             if (on) [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound | UNAuthorizationOptionBadge completionHandler:^(BOOL g, NSError *e) {
                 [PVAutoReply checkPermission];

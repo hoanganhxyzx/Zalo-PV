@@ -129,6 +129,11 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
                   [body hasPrefix:@"nothing captured"] || [body hasPrefix:@"ready, auto-record "]) && body.length < 3000 &&
                  [body rangeOfString:PVCallLine options:NSRegularExpressionSearch].location != NSNotFound) event = body;
         // Voice from a file: steps, seconds, sizes and Zalo's error codes only.
+        else if (body.length < 90 && [body rangeOfString:
+                 @"^(net: background told, (call coming|was frozen|not kept awake)|sticker: tapped"
+                 @"|send: type=-?[0-9]{1,6} ok=[01] code=-?[0-9]{1,12}|recall: voice play failed -?[0-9]{1,12}"
+                 @"|recall: (aside|media) (photo|video|voice|gif) (ok|kept|fetched)=[01])$"
+                 options:NSRegularExpressionSearch].location != NSNotFound) event = body;
         else if ([body hasPrefix:@"voice: "] && body.length < 200 &&
                  [body rangeOfString:PVVoiceLine
                              options:NSRegularExpressionSearch].location != NSNotFound) event = body;

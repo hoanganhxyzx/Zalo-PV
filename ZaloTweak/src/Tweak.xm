@@ -159,6 +159,7 @@ static BOOL PVHiddenCall(long long thread, BOOL group, BOOL pushed) {
         return;
     }
     PVCallComing();
+    [PVAutoReply.shared tellNetworkTheTruth:@"call coming"];
     PVCallStep(@"coming");
     [PVRecorder.shared noteCall:uuid name:PVNameFromUpdate(update)];
     %orig;
@@ -1496,15 +1497,17 @@ static id PVEmptyLike(id r) {
 + (id)getStoryAdsMemory { id r = %orig; return PVMedia.shared.blockAds ? PVEmptyLike(r) : r; }
 %end
 
-// Gửi ảnh/video nguyên độ phân giải. Zalo's picker quality: 0 = thường
+// Gửi ảnh/video ở chất lượng cao nhất tài khoản được dùng. Zalo's picker quality: 0 = thường
 // (nén), 1 = HD, 2 = gốc (see +[ZAPhotoExporter isHighQualityMainResourceForQuality:encodeType:]).
+// "Gốc" belongs to a paid zCloud plan and the server decides: asked for without one, the
+// photo came out worse than HD. Zalo's own answer (canSendOriginal) is followed.
 #define PV_ORIG (PVMedia.shared.sendOriginal)
-static const long long kPVQualityOriginal = 2;
-
-%hook ZCFPickerConfig
-+ (BOOL)enableOriginalPicker { return PV_ORIG ? YES : %orig; }
-+ (BOOL)canUploadOriginalQuality { return PV_ORIG ? YES : %orig; }
-%end
+static long long PVBestQuality(void) {
+    Class c = NSClassFromString(@"ZCFPickerConfig");
+    SEL may = NSSelectorFromString(@"canSendOriginal");
+    return [c respondsToSelector:may] && ((BOOL (*)(id, SEL))objc_msgSend)(c, may) ? 2 : 1;
+}
+#define kPVQualityOriginal PVBestQuality()
 
 %hook UXMediaPickerUnities
 + (long long)getSavedPickerQuality { return PV_ORIG ? kPVQualityOriginal : %orig; }
@@ -1709,10 +1712,28 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
     if ([path isKindOfClass:NSString.class]) PVXVoiceRefused(path, info);
 }
 %end
+static _Atomic double gStickerAt = -1000;
+%hook BaseChatTVC
+- (void)stickerPanelView:(id)panel didSelectItemESEntity:(id)item sourceLog:(id)log {
+    gStickerAt = CACurrentMediaTime();
+    PVLog(@"sticker: tapped");
+    %orig;
+}
+- (void)stickerPanelView:(id)panel didSelectRecentEntity:(id)item sourceLog:(id)log {
+    gStickerAt = CACurrentMediaTime();
+    PVLog(@"sticker: tapped");
+    %orig;
+}
+%end
 %hook ZAChatSendingManager
 - (void)__updateSendingStatusWithChat:(id)chat destList:(id)list success:(BOOL)success error:(id)error {
     %orig;
     PVXVoiceAnswered(chat, success, error);
+    // Stickers that do not go out: the kind of message and Zalo's error number, nothing else.
+    SEL kind = NSSelectorFromString(@"mediatype");
+    long long type = [chat respondsToSelector:kind] ? ((long long (*)(id, SEL))objc_msgSend)(chat, kind) : -1;
+    if (!success || gStickerAt > CACurrentMediaTime() - 20)
+        PVLog(@"send: type=%lld ok=%d code=%ld", type, success, [error isKindOfClass:NSError.class] ? (long)[(NSError *)error code] : 0L);
 }
 %end
 

@@ -40,7 +40,7 @@ void PVUWriteOptions(void) {
     if (!root) return;
     // Text of pushed messages is kept only for Chống thu hồi; promotions follow
     // "Chặn quảng cáo"; the counts for the error log hold no names or text.
-    NSDictionary *o = @{ @"keepText": @(PVAntiRecall.shared.enabled), @"quietPromo": @(PVMedia.shared.blockAds),
+    NSDictionary *o = @{ @"keepText": @(PVAntiRecall.shared.enabled), @"quietPromo": @(PVMedia.shared.blockAds), @"quietHidden": @(PVXQuietHidden()),
                          @"diag": @YES, @"msgSound": @(on(kSound)) };
     [o writeToURL:[root URLByAppendingPathComponent:@"zalopv-opts.plist"] error:nil];
     NSFileManager *fm = NSFileManager.defaultManager;
@@ -114,6 +114,18 @@ NSString *PVUNoticeReport(void) {
             [parts addObject:[NSString stringWithFormat:@"%ld=%lu", (long)k.integerValue, (unsigned long)[held[k] unsignedLongValue]]];
         [s appendFormat:@"nseHeld: %@\n", [parts componentsJoinedByString:@" "]];
     }
+    if ([d[@"nseBuild"] isKindOfClass:NSString.class] && [d[@"nseBuild"] length] < 12) [s appendFormat:@"nseBuild: %@\n", d[@"nseBuild"]];
+    __block NSUInteger real = 0, stub = 0, own = 0;
+    dispatch_semaphore_t got = dispatch_semaphore_create(0);
+    [UNUserNotificationCenter.currentNotificationCenter getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *list) {
+        for (UNNotification *n in list) {
+            if ([n.request.identifier hasPrefix:@"pv"]) own++;
+            else if (PVIsGenericNotice(n.request.content.body)) stub++; else real++;
+        }
+        dispatch_semaphore_signal(got);
+    }];
+    if (dispatch_semaphore_wait(got, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) == 0)
+        [s appendFormat:@"đang có trên máy: %lu có chữ, %lu không chữ, %lu do Zalỏ\n", (unsigned long)real, (unsigned long)stub, (unsigned long)own];
     if (d[@"nseCanFilter"]) [s appendFormat:@"quyền lọc thông báo: %@\n", [d[@"nseCanFilter"] boolValue] ? @"còn" : @"không"];
     double at = [d[@"nseReceivedAt"] doubleValue];
     if (at > 0) [s appendFormat:@"lần nhận cuối: %@\n", PVLogStamp([NSDate dateWithTimeIntervalSince1970:at])];

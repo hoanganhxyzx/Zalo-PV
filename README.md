@@ -12,6 +12,14 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.43
+
+- **Chống thu hồi ảnh, video, tin thoại và danh thiếp:** tin mới nhận được giữ sẵn tối đa 48 giờ (500 MB). Khi bị thu hồi, chạm vào dòng màu cam trong chat hoặc mở **Tin đã bị thu hồi** để xem, nghe, lưu vào Ảnh hoặc chia sẻ. Danh thiếp giữ tên và số điện thoại. Chọn tải sẵn **Tự động / Chỉ Wi-Fi / Không** trong trang Chống thu hồi.
+- **Sửa cuộc gọi bấm nghe mà bên kia vẫn đổ chuông, và tin đến mà không báo:** khi Zalỏ xuống nền, kết nối nay được báo đúng trạng thái cho máy chủ. Trước đây tính năng giữ chạy nền che trạng thái này, nên khi iPhone tạm dừng ứng dụng thì tin và cuộc gọi đi vào một kết nối đã chết.
+- **Giữ chạy nền** nay tắt sẵn cho đỡ tốn pin, vì thông báo qua Apple đã có tên và nội dung. Tự trả lời khi vắng vẫn tự giữ chạy nền khi bật.
+- **Gửi ảnh, video nét nhất:** dùng mức cao nhất tài khoản được phép. Bản gốc là quyền của gói zCloud trả phí; ép gửi gốc khi không có gói làm ảnh kém hơn HD.
+- **Xuất nhật ký lỗi** ghi thêm các bước gửi sticker và số thông báo đang có trên máy.
+
 ## Bản 3.35.42
 
 - **Thông báo có tên và nội dung thật:** nhiều thông báo trước đây chỉ hiện "Bạn có thông báo mới" dù Zalo đã mở khoá được chữ, vì Zalo quyết định không hiện (thường do ứng dụng đang chạy nền đã nhận tin đó rồi). Nay Zalỏ dùng lại phần chữ đã mở khoá.
