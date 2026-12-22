@@ -126,6 +126,16 @@ NSString *PVUNoticeReport(void) {
     }];
     if (dispatch_semaphore_wait(got, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) == 0)
         [s appendFormat:@"đang có trên máy: %lu có chữ, %lu không chữ, %lu do Zalỏ\n", (unsigned long)real, (unsigned long)stub, (unsigned long)own];
+    // Whether iOS itself hides the words on the lock screen ("Hiển thị bản xem trước").
+    __block NSInteger preview = -1;
+    dispatch_semaphore_t asked = dispatch_semaphore_create(0);
+    [UNUserNotificationCenter.currentNotificationCenter getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings *n) {
+        preview = n.showPreviewsSetting;
+        dispatch_semaphore_signal(asked);
+    }];
+    dispatch_semaphore_wait(asked, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
+    [s appendFormat:@"iPhone hiện bản xem trước: %@\n", preview == UNShowPreviewsSettingAlways ? @"luôn" : preview == UNShowPreviewsSettingWhenAuthenticated ? @"khi đã mở khoá"
+        : preview == UNShowPreviewsSettingNever ? @"KHÔNG BAO GIỜ" : @"chưa rõ"];
     if (d[@"nseCanFilter"]) [s appendFormat:@"quyền lọc thông báo: %@\n", [d[@"nseCanFilter"] boolValue] ? @"còn" : @"không"];
     double at = [d[@"nseReceivedAt"] doubleValue];
     if (at > 0) [s appendFormat:@"lần nhận cuối: %@\n", PVLogStamp([NSDate dateWithTimeIntervalSince1970:at])];

@@ -145,7 +145,8 @@ static void video(UIWindow *w, UIViewController *chat) {
     [chat.view insertSubview:wall atIndex:0];
     objc_setAssociatedObject(wall,&screenWallKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     PVWallSlice *list = [[PVWallSlice alloc] initWithPicture:image soften:NO];
-    list.frame = CGRectMake(8,112,chat.view.bounds.size.width-16,265);
+    // Narrower than 95% of the page: a wider one starts at the page's own edge on purpose.
+    list.frame = CGRectMake(16,112,chat.view.bounds.size.width-32,265);
     [chat.view addSubview:list]; [list align];
     UIImageView *listPicture = (id)list.subviews.firstObject;
     AVPlayerLayer *listLayer = (id)listPicture.layer.sublayers.firstObject;
@@ -262,6 +263,7 @@ static void exercise(UIWindow *w) {
         });
     });
 }
+extern void keepCheck(void (^done)(NSString *wrong));
 @interface CheckApp : UIResponder <UIApplicationDelegate>
 @property(nonatomic,strong) UIWindow *window;
 @end
@@ -271,7 +273,9 @@ static void exercise(UIWindow *w) {
     testWindow = self.window;
     self.window.rootViewController = [UIViewController new];
     [self.window makeKeyAndVisible];
-    later(.5,^{ exercise(self.window); });
+    later(.5,^{ keepCheck(^(NSString *wrong) {
+        if (wrong) result([@"FAIL recalled media: " stringByAppendingString:wrong]); else exercise(self.window);
+    }); });
     return YES;
 }
 @end

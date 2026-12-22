@@ -53,7 +53,8 @@ static void exercise(Receiver *chat) {
     NSURL *two = PVStoreOriginal(a,@"A.png",job.folder,NO);
     NSURL *three = PVStoreOriginal(b,@"../ảnh.jpg",job.folder,YES);
     CHECK(one && two && three && ![one isEqual:two]);
-    CHECK([three.URLByDeletingLastPathComponent.path isEqual:job.folder.path]);
+    CHECK([three.path.stringByDeletingLastPathComponent isEqual:job.folder.path]);
+    NSLog(@"Filename %@, JPEG type %@", three.lastPathComponent, [UTType typeWithFilenameExtension:three.pathExtension]);
     CHECK([three.lastPathComponent.stringByDeletingPathExtension.precomposedStringWithCanonicalMapping isEqual:@"ảnh"]);
     CHECK([[UTType typeWithFilenameExtension:three.pathExtension] isEqual:UTTypeJPEG]);
     CHECK([[NSData dataWithContentsOfURL:one] isEqual:png]);

@@ -12,12 +12,19 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
-## Bản 3.35.45
+## Bản 3.35.47
 
 - Trong **Tải video & Story → Ưu tiên Gốc · zCloud**, kiểm tra mức chất lượng tài khoản được dùng. Bật công tắc rồi gửi từ album của Zalo để ảnh hiện trong chat. Nếu Zalo chưa cấp quyền Gốc, album dùng HD.
 - Trong chat cá nhân hoặc nhóm, chạm nút cặp → **Gửi ảnh gốc**. Chọn tối đa 10 ảnh, xem lại tên người nhận và dung lượng rồi xác nhận **Gửi tệp**. Người nhận tải tệp để có ảnh không bị PV nén lại.
 - Khi có quyền đọc ảnh đã chọn, PV lấy bản gốc trước chỉnh sửa. Nếu iOS chỉ cấp bản hiện tại, PV dừng cả lượt gửi tệp. Tệp có thể chứa vị trí chụp. Live Photo chỉ lấy ảnh tĩnh.
 - Nếu màn hình chat không nhận tệp trực tiếp, chọn **Lưu vào Tệp** rồi dùng chức năng gửi tệp của Zalo. Quyền zCloud do Zalo quyết định.
+
+## Bản 3.35.46
+
+- **Chống thu hồi giữ được tin thoại và video:** Zalỏ lấy tệp ngay khi tin tới (trước đây có lúc bỏ sót), và khi bộ tải của Zalo không trả lời thì tải thẳng từ địa chỉ trong tin. Tin thoại được lấy gần như tức thì. Nhận thêm video gửi dạng tệp.
+- Tệp đang tải dở lúc đóng Zalo được tải tiếp ở lần mở sau; chạm vào tin đã thu hồi cũng thử tải lại.
+- Video chỉ được giữ sẵn khi có Wi-Fi và không quá 40 MB (đổi trong **Chống thu hồi**). Không có Wi-Fi thì chỉ thử tải sau khi tin bị thu hồi, có thể không còn.
+- **Xuất nhật ký lỗi** ghi lại từng thông báo tới (có chữ hay không) và cài đặt xem trước của iPhone. Không có tên hay nội dung.
 
 ## Bản 3.35.44
 
