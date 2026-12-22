@@ -91,6 +91,8 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
                  [body rangeOfString:@"^ui: cover (search|pushed|chat|screen|pinned|header|chatbar|extra)=[A-Za-z0-9_.]{1,90}( [a-z]+=[0-9]{1,4}){0,4}$"
                              options:NSRegularExpressionSearch].location != NSNotFound) event = body;
         else if ([body isEqualToString:@"ui: mirror ready"]) event = body;
+        // Call sounds: whether iOS rings with the chosen song, and how late one started.
+        else if ([body hasPrefix:@"style: system ring="] || [body hasPrefix:@"style: ready "] || [body hasPrefix:@"style: sound started after "]) event = body;
         // Voice from a file: steps, seconds and sizes only.
         else if ([body hasPrefix:@"voice: "] && body.length < 80 &&
                  [body rangeOfString:@"^voice: (converted sec=[0-9]{1,4} bytes=[0-9]{1,10}|queued|upload path used|failed step=(item|send))$"

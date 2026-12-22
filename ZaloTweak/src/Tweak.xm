@@ -42,6 +42,16 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 }
 
 %hook CXProvider
+- (instancetype)initWithConfiguration:(CXProviderConfiguration *)config {
+    PVStyleDressProvider(config);
+    CXProvider *provider = %orig;
+    PVStyleKnowProvider(provider);
+    return provider;
+}
+- (void)setConfiguration:(CXProviderConfiguration *)config {
+    PVStyleDressProvider(config);
+    %orig;
+}
 - (void)reportNewIncomingCallWithUUID:(NSUUID *)uuid update:(CXCallUpdate *)update completion:(id)completion {
     [PVRecorder.shared noteCall:uuid name:PVNameFromUpdate(update)];
     %orig;
@@ -823,8 +833,7 @@ static char kPVStyleReplacedKey;
 }
 - (BOOL)play {
     if (objc_getAssociatedObject(self, &kPVStyleReplacedKey)) {
-        PVStylePrepareAudioSessionForRingback();
-        self.volume = 1.0f;
+        self.volume = PVStyleTakeOver(self);
     }
     return %orig;
 }

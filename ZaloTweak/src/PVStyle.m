@@ -109,6 +109,74 @@ static AVAudioPlayer *PVLoadPlayer(NSURL *url) {
     AVAudioPlayer *player = data ? [[AVAudioPlayer alloc] initWithData:data error:nil] : nil;
     return isfinite(player.duration) && player.duration > 0 ? player : nil;
 }
+// ---- Sounds ready to play ------------------------------------------------
+// A chosen song usually starts with silence and has to be decoded first, which
+// is heard as a late start. Keep a plain copy without the silence. The name holds
+// the date of the song it came from, so a new song never plays the old copy.
+static NSString *PVReadyBase(PVAsset asset) { return asset == PVRingtone ? @"ring-ready-" : @"wait-ready-"; }
+static NSURL *PVReadyURL(PVAsset asset) {
+    if (asset != PVRingtone && asset != PVWaiting) return nil;
+    NSURL *raw = PVLocalAsset(asset);
+    NSDate *made = nil;
+    if (![raw getResourceValue:&made forKey:NSURLContentModificationDateKey error:nil] || !made) return nil;
+    return [raw.URLByDeletingLastPathComponent URLByAppendingPathComponent:
+            [NSString stringWithFormat:@"%@%.0f.caf", PVReadyBase(asset), made.timeIntervalSince1970 * 1000]];
+}
+static NSURL *PVReadySound(PVAsset asset) {
+    NSURL *url = PVAssetName(asset).length ? PVReadyURL(asset) : nil;
+    return url && [NSFileManager.defaultManager fileExistsAtPath:url.path] ? url : nil;
+}
+static BOOL PVWriteReady(NSURL *from, NSURL *to, double most) {
+    AVAudioFile *in = [[AVAudioFile alloc] initForReading:from error:nil];
+    AVAudioFormat *format = in.processingFormat;
+    if (!in || in.length <= 0 || format.sampleRate < 8000 || format.isInterleaved) return NO;
+    NSDictionary *plain = @{ AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @(format.sampleRate),
+                             AVNumberOfChannelsKey: @(format.channelCount), AVLinearPCMBitDepthKey: @16,
+                             AVLinearPCMIsFloatKey: @NO, AVLinearPCMIsBigEndianKey: @NO };
+    AVAudioFile *out = [[AVAudioFile alloc] initForWriting:to settings:plain commonFormat:format.commonFormat
+                                              interleaved:NO error:nil];
+    AVAudioPCMBuffer *part = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:32768];
+    if (!out || !part) return NO;
+    // The first sound that can be heard, looked for in the first five seconds.
+    AVAudioFramePosition start = 0, limit = MIN(in.length, (AVAudioFramePosition)(5 * format.sampleRate));
+    BOOL heard = NO;
+    while (!heard && in.framePosition < limit) {
+        AVAudioFramePosition at = in.framePosition;
+        if (![in readIntoBuffer:part error:nil] || !part.frameLength) break;
+        for (AVAudioFrameCount i = 0; i < part.frameLength && !heard; i++)
+            for (AVAudioChannelCount c = 0; c < format.channelCount; c++)
+                if (fabsf(part.floatChannelData[c][i]) > 0.006f) { heard = YES; start = at + i; break; }
+    }
+    in.framePosition = heard ? MAX(0, start - (AVAudioFramePosition)(0.01 * format.sampleRate)) : 0;
+    AVAudioFramePosition left = (AVAudioFramePosition)(most * format.sampleRate);
+    while (left > 0 && in.framePosition < in.length) {
+        if (![in readIntoBuffer:part frameCount:(AVAudioFrameCount)MIN(left, 32768) error:nil] || !part.frameLength) break;
+        if (![out writeFromBuffer:part error:nil]) return NO;
+        left -= part.frameLength;
+    }
+    return out.length > format.sampleRate / 4;
+}
+static void PVMakeReady(PVAsset asset) {
+    NSURL *to = PVAssetName(asset).length ? PVReadyURL(asset) : nil;
+    NSURL *dir = PVLocalAsset(asset).URLByDeletingLastPathComponent;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if (to && ![fm fileExistsAtPath:to.path]) {
+        NSURL *from = PVPlayableAudioURL(asset) ?: PVLocalAsset(asset);
+        NSURL *temp = [dir URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"caf"]];
+        BOOL made = NO;
+        @autoreleasepool { made = PVWriteReady(from, temp, asset == PVRingtone ? 30 : 75); }   // closes the file
+        // Readable while the phone is locked, or iOS could not ring with it.
+        if (made) [fm setAttributes:@{ NSFileProtectionKey: NSFileProtectionCompleteUntilFirstUserAuthentication } ofItemAtPath:temp.path error:nil];
+        if (!made || ![fm moveItemAtURL:temp toURL:to error:nil]) [fm removeItemAtURL:temp error:nil];
+#if !TARGET_OS_SIMULATOR && !defined(PV_STYLE_DEMO)
+        PVLog(@"style: ready %@ made=%d", asset == PVRingtone ? @"ring" : @"wait", made);
+#endif
+    }
+    for (NSURL *old in [fm contentsOfDirectoryAtURL:dir includingPropertiesForKeys:nil options:0 error:nil])
+        if ([old.lastPathComponent hasPrefix:PVReadyBase(asset)] && ![old.lastPathComponent isEqualToString:to.lastPathComponent])
+            [fm removeItemAtURL:old error:nil];
+}
+
 // Import only the item explicitly selected in a system picker. Do not persist
 // a security-scoped URL, original image metadata or a music library identifier.
 static NSString *PVStoreAsset(PVAsset asset, NSURL *url) {
@@ -169,7 +237,63 @@ static NSString *PVStoreVideo(PVAsset asset, NSURL *url) {
     return nil;
 }
 
-static CFTimeInterval gLastReplacedWaitTime;
+static CFTimeInterval gCallSeen;
+static __weak AVAudioPlayer *gZaloWaiting;   // Zalo's own player, playing our waiting music
+
+// ---- The ringtone iOS itself plays ---------------------------------------
+// With Zalo in the background or the phone locked it is iOS that rings, with the
+// file Zalo registered, and nothing the app plays is allowed to start. So the
+// chosen song has to be registered in its place. The public property only takes
+// the name of a file inside the app; behind it is a file URL plus permission for
+// the system to read it, which also works for a file the app stores.
+static id gZaloRing;
+static BOOL gSystemRings;
+static NSHashTable<CXProvider *> *gProviders;
+static NSURL *PVRingURL(id value) {
+    if ([value isKindOfClass:NSURL.class]) return value;
+    return [value respondsToSelector:@selector(URL)] ? [value valueForKey:@"URL"] : nil;
+}
+static NSString *PVRingPass(id value) {
+    return [value respondsToSelector:NSSelectorFromString(@"sandboxExtensionToken")] ? [value valueForKey:@"sandboxExtensionToken"] : nil;
+}
+void PVStyleDressProvider(CXProviderConfiguration *config) {
+    if (![config respondsToSelector:NSSelectorFromString(@"setRingtoneSoundURL:")]) return;
+    @try {
+        id now = [config valueForKey:@"ringtoneSoundURL"];
+        NSURL *file = PVRingURL(now);
+        BOOL ours = [file.path containsString:@"/PVAppearance/"];
+        if (!ours && now) gZaloRing = now;
+        NSURL *want = [NSUserDefaults.standardUserDefaults boolForKey:PVStyleActive] ? PVReadySound(PVRingtone) : nil;
+        if (!want) {
+            if (ours) [config setValue:gZaloRing forKey:@"ringtoneSoundURL"];
+            gSystemRings = NO;
+            return;
+        }
+        if (ours && [file.path isEqualToString:want.path]) { gSystemRings = YES; return; }
+        Class box = NSClassFromString(@"CXSandboxExtendedURL");
+        id value = [box instancesRespondToSelector:@selector(initWithURL:)] ? [[box alloc] initWithURL:want] : want;
+        // Zalo's own tone carries a permission slip and ours got none: iOS could not
+        // read the song. Leave Zalo's tone, and the app plays the song when open.
+        if (!value || (PVRingPass(gZaloRing).length && !PVRingPass(value).length)) { gSystemRings = NO; return; }
+        [config setValue:value forKey:@"ringtoneSoundURL"];
+        gSystemRings = [PVRingURL([config valueForKey:@"ringtoneSoundURL"]).path isEqualToString:want.path];
+    } @catch (NSException *e) { gSystemRings = NO; }
+}
+void PVStyleKnowProvider(CXProvider *provider) {
+    if (!provider) return;
+    if (!gProviders) gProviders = NSHashTable.weakObjectsHashTable;
+    [gProviders addObject:provider];
+}
+// The song, or the switch, changed after Zalo had registered.
+static void PVRegisterRing(void) {
+    for (CXProvider *provider in gProviders.allObjects) {
+        CXProviderConfiguration *config = provider.configuration;
+        if (config) provider.configuration = config;   // the hook dresses it
+    }
+#if !TARGET_OS_SIMULATOR && !defined(PV_STYLE_DEMO)
+    PVLog(@"style: system ring=%d providers=%lu", gSystemRings, (unsigned long)gProviders.count);
+#endif
+}
 static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
 @interface PVStyleEngine : NSObject <AVAudioPlayerDelegate>
 + (instancetype)shared;
@@ -274,8 +398,11 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
 - (void)stopPreview { if (_phase == PVIdle) [self silence]; }
 - (void)preloadAudio {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        AVAudioPlayer *w = PVAssetName(PVWaiting).length ? PVLoadPlayer(PVPlayableAudioURL(PVWaiting) ?: PVLocalAsset(PVWaiting)) : nil;
-        AVAudioPlayer *r = PVAssetName(PVRingtone).length ? PVLoadPlayer(PVPlayableAudioURL(PVRingtone) ?: PVLocalAsset(PVRingtone)) : nil;
+        PVMakeReady(PVRingtone);
+        PVMakeReady(PVWaiting);
+        dispatch_async(dispatch_get_main_queue(), ^{ PVRegisterRing(); });
+        AVAudioPlayer *w = PVAssetName(PVWaiting).length ? PVLoadPlayer(PVReadySound(PVWaiting) ?: PVPlayableAudioURL(PVWaiting) ?: PVLocalAsset(PVWaiting)) : nil;
+        AVAudioPlayer *r = PVAssetName(PVRingtone).length ? PVLoadPlayer(PVReadySound(PVRingtone) ?: PVPlayableAudioURL(PVRingtone) ?: PVLocalAsset(PVRingtone)) : nil;
         [w prepareToPlay];
         [r prepareToPlay];
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -343,6 +470,9 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
             return;
         }
         self.player = player;
+#if !TARGET_OS_SIMULATOR && !defined(PV_STYLE_DEMO)
+        if (!preview && gCallSeen > 0) PVLog(@"style: sound started after %d ms", (int)((CACurrentMediaTime() - gCallSeen) * 1000));
+#endif
         if (preview) [NSNotificationCenter.defaultCenter postNotificationName:PVPreviewChanged object:self];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(preview ? 30 : 90)*NSEC_PER_SEC),dispatch_get_main_queue(),^{
             if (token == self.audition) [self silence];
@@ -350,7 +480,7 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
     };
     if (pre) { startWith(pre); return; }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
-        AVAudioPlayer *player = PVLoadPlayer(PVPlayableAudioURL(asset) ?: PVLocalAsset(asset));
+        AVAudioPlayer *player = PVLoadPlayer((preview ? nil : PVReadySound(asset)) ?: PVPlayableAudioURL(asset) ?: PVLocalAsset(asset));
         [player prepareToPlay];
         dispatch_async(dispatch_get_main_queue(),^{ startWith(player); });
     });
@@ -521,7 +651,8 @@ static void mountCallArt(UIImageView *wall, UIView *host) {
         });
     }
     if (phase != PVConnected) {
-        BOOL skipDup = (phase == PVOutgoing && gLastReplacedWaitTime > 0 && CACurrentMediaTime() - gLastReplacedWaitTime < 4.0);
+        // iOS is already ringing with the same song; a second one would echo.
+        BOOL skipDup = (phase == PVIncoming && gSystemRings) || (phase == PVOutgoing && gZaloWaiting.isPlaying);
         if (!skipDup) [self play:(phase == PVIncoming ? PVRingtone : PVWaiting) preview:NO];
     }
 }
@@ -552,6 +683,7 @@ void PVStyleKnownCall(NSUUID *identifier, CXCallObserver *calls) {
     if (!identifier || !calls) return;
     PVStyleEngine *e = PVStyleEngine.shared;
     e.calls = calls;
+    if (![e.known containsObject:identifier]) gCallSeen = CACurrentMediaTime();
     [e.known addObject:identifier];
     [e refresh];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,120*NSEC_PER_SEC),dispatch_get_main_queue(),^{
@@ -562,6 +694,11 @@ void PVStyleKnownCall(NSUUID *identifier, CXCallObserver *calls) {
 void PVStyleCallsChanged(CXCallObserver *calls, CXCall *changed) {
     PVStyleEngine *engine = PVStyleEngine.shared;
     engine.calls = calls;
+    // stop drops what was prepared: get it ready again for the next call.
+    if (changed.hasEnded && [engine.known containsObject:changed.UUID])
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+            if (engine.phase == PVIdle) [engine preloadAudio];
+        });
     if (changed.hasEnded) [engine.known removeObject:changed.UUID];
     if (changed.hasEnded || changed.hasConnected || changed.isOnHold) [engine silence];
     [engine refresh];
@@ -595,7 +732,20 @@ void PVStyleScreenAppeared(UIViewController *vc) {
 
 void PVStyleStopPreview(void) { [PVStyleEngine.shared stopPreview]; }
 void PVStyleStart(void) { (void)PVStyleEngine.shared; }
-void PVStylePrepareAudioSessionForRingback(void) { [PVStyleEngine.shared applyHiFiRingbackSession]; }
+// Zalo's own player is about to play our waiting music. If it already plays, the
+// new one goes on from the same spot instead of playing over it.
+float PVStyleTakeOver(AVAudioPlayer *next) {
+    PVStyleEngine *e = PVStyleEngine.shared;
+    [e applyHiFiRingbackSession];
+    if (e.phase == PVOutgoing) {
+        // Dial tone, then ringback: the song goes on, it does not start over.
+        AVAudioPlayer *playing = e.player.isPlaying ? e.player : gZaloWaiting;
+        if (playing && playing != next && next.duration > 1) next.currentTime = fmod(playing.currentTime, next.duration);
+        if (e.player.isPlaying) [e silence];
+    }
+    gZaloWaiting = next;
+    return PVStyleSetting(PVStyleVolume,0.8f,1.0f);
+}
 
 static NSURL *PVStyleReplacementForName(NSString *low, BOOL *isWait) {
     if (!low.length || ![NSUserDefaults.standardUserDefaults boolForKey:PVStyleActive]) return nil;
@@ -605,10 +755,9 @@ static NSURL *PVStyleReplacementForName(NSString *low, BOOL *isWait) {
     if (!outgoing && !incoming) return nil;
     PVAsset asset = outgoing ? PVWaiting : PVRingtone;
     if (!PVAssetName(asset).length) return nil;
-    NSURL *u = PVPlayableAudioURL(asset);
+    NSURL *u = PVReadySound(asset) ?: PVPlayableAudioURL(asset);
     if (!u) return nil;
     if (outgoing) {
-        gLastReplacedWaitTime = CACurrentMediaTime();
         if (isWait) *isWait = YES;
     }
 #if !TARGET_OS_SIMULATOR && !defined(PV_STYLE_DEMO)
@@ -783,9 +932,9 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
     if (s == 1) return @"Một ảnh dùng khi đổ chuông và một ảnh dùng sau khi bắt máy.";
     if (s == 3) return @"Thẻ của bạn chỉ hiện trong bản xem thử này.";
 #endif
-    return @[@"Chỉ áp dụng khi mở ứng dụng. Màn hình khóa giữ nguyên.",
+    return @[@"Ảnh nền hiện khi Zalỏ đang mở. Nhạc chuông đến dùng cả khi Zalỏ ở nền và khi khóa máy.",
         @"Ảnh nằm sau các nút trên màn hình gọi. Nếu video hoặc giao diện gốc che kín nền, ảnh sẽ không hiện.",
-        @"Nhạc dừng khi bắt máy. Chế độ im lặng và đường âm thanh của cuộc gọi có thể làm nhạc nhỏ hoặc không phát.",
+        @"Nhạc chuông đến lấy 30 giây đầu của bài, to nhỏ theo âm lượng chuông của iPhone. Nhạc dừng khi bắt máy.",
         @"Thẻ này hiện trong menu Zalỏ. Ảnh và nhạc không đăng lên trang cá nhân Zalo."][s];
 }
 - (PVAsset)asset:(NSIndexPath *)ip {
@@ -856,6 +1005,7 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
 - (void)toggle:(UISwitch *)s {
     [NSUserDefaults.standardUserDefaults setBool:s.on forKey:PVStyleActive];
     [PVStyleEngine.shared refresh];
+    PVRegisterRing();
 }
 - (void)slide:(UISlider *)s {
     if (s.tag == 2) {
@@ -969,6 +1119,7 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
         if (vid) [NSFileManager.defaultManager removeItemAtURL:vid error:nil];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:PVAssetKey(asset)];
         [PVStyleEngine.shared clear];
+        if (asset >= PVRingtone) [PVStyleEngine.shared preloadAudio];
         [self updateHeader]; [t reloadData];
     }]];
     }
