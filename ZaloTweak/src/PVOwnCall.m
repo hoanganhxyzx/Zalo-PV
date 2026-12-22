@@ -22,7 +22,7 @@ NSString *const PVOwnCallsKey = @"pvcall.own";
 @implementation PVOwnCall
 @end
 
-static _Atomic double gPushedAt = -1000, gPlacedAt = -1000;
+static _Atomic double gPushedAt = -1000, gPlacedAt = -1000, gBeganAt = -1000;
 static PVOwnCall *gCall;                         // under gLock
 static NSObject *lock(void) { static NSObject *o; static dispatch_once_t once; dispatch_once(&once, ^{ o = [NSObject new]; }); return o; }
 static PVOwnCall *current(void) { @synchronized (lock()) { return gCall; } }
@@ -138,6 +138,7 @@ static void look(void) {
 }
 static void begin(BOOL group) {
     if (current()) return;
+    atomic_store(&gBeganAt, CACurrentMediaTime());
     PVOwnCall *call = [PVOwnCall new];
     call.UUID = NSUUID.UUID;
     call.outgoing = PVOwnCallPlacedNow();
@@ -156,6 +157,29 @@ static void begin(BOOL group) {
     [gLook invalidate];
     gLook = [NSTimer timerWithTimeInterval:.25 repeats:YES block:^(NSTimer *t) { look(); }];
     [NSRunLoop.mainRunLoop addTimer:gLook forMode:NSRunLoopCommonModes];
+}
+double PVOwnCallLastAt(void) { return atomic_load(&gBeganAt); }
+BOOL PVOwnCallOn(void) { return current() != nil; }
+// One call listed twice, here and by iOS: hanging up ended the one, and iOS kept the other.
+void PVOwnCallGivenAway(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        PVOwnCall *call = current();
+        if (!call || call.hasConnected) return;
+        PVCallNote(@"own call given to ios", 0);
+        [gLook invalidate]; gLook = nil;
+        gSound = NO;                             // iOS says from now on whose the sound is
+        call.hasEnded = YES;
+        setCurrent(nil);
+        tell(call);
+        // Zalo reports the end only of a call it takes for iOS's.
+        if (PVOwnCalls()) return;                // the switch would begin another own one
+        id me = asked(NSClassFromString(@"ZrtpVoipService"), @"sharedZrtpVoipService");
+        SEL use = NSSelectorFromString(@"setIsUseCallkit:");
+        for (NSString *name in @[ @"callEntity", @"groupCallEntity" ]) {
+            id entity = asked(me, name);
+            if ([entity respondsToSelector:use]) ((void (*)(id, SEL, BOOL))objc_msgSend)(entity, use, YES);
+        }
+    });
 }
 void PVOwnCallBegins(BOOL group) { dispatch_async(dispatch_get_main_queue(), ^{ begin(group); }); }
 void PVOwnCallFinished(void) {

@@ -86,6 +86,8 @@ FOUNDATION_EXPORT void PVXGlassStranger(UIView *bar);       // "Người này ch
 FOUNDATION_EXPORT void PVXGlassFunction(UIView *cell);      // a button of the "•••" board
 FOUNDATION_EXPORT void PVXGlassShareSearch(UIView *row);
 FOUNDATION_EXPORT void PVXGlassShareBar(UIView *bar);
+FOUNDATION_EXPORT void PVXGlassPopup(UIButton *button);      // "Tin chưa đọc", "Tin nhắn mới" in a chat
+FOUNDATION_EXPORT void PVXGlassLeft(UIView *pill);          // "Vị trí rời trò chuyện"
 FOUNDATION_EXPORT void PVXGlassFloat(UIView *button);       // "Đăng bài"
 FOUNDATION_EXPORT void PVXGlassNew(UIView *badge);          // "Mới"
 FOUNDATION_EXPORT void PVXGlassPostAction(UIView *button);  // "Với bạn bè"

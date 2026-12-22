@@ -3957,6 +3957,40 @@ void PVXGlassSong(UIView *badge) {
     });
 }
 // "Đăng bài", floating over a profile.
+// Leans on the right side of the screen: there the glass goes on past the edge, so that
+// only its left end is round.
+static CGRect leaning(UIView *pill) {
+    CGRect f = pill.bounds;
+    if (pill.superview && CGRectGetMaxX(pill.frame) >= pill.superview.bounds.size.width - 1) f.size.width += f.size.height;
+    return f;
+}
+// "Vị trí rời trò chuyện".
+void PVXGlassLeft(UIView *pill) {
+    CGSize size = pill.bounds.size;
+    static char had;
+    if (!chatGlass(pill) || size.height < 20 || size.height > 80 || size.width < 20) return;
+    unanimated(^{
+        if (greyFill(pill)) { dropFill(pill); objc_setAssociatedObject(pill,&had,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        if (!objc_getAssociatedObject(pill,&had)) return;
+        pill.layer.shadowOpacity = 0;            // would show through the glass
+        backing(pill,leaning(pill),size.height/2,YES);
+    });
+}
+// "Tin chưa đọc", "Tin nhắn mới" and "Bạn được nhắc tên": the white is a picture behind the words.
+void PVXGlassPopup(UIButton *button) {
+    CGSize size = button.bounds.size;
+    static char had;
+    if (![button isKindOfClass:UIButton.class] || !chatGlass(button) || size.height < 20 || size.height > 80 || size.width < 20) return;
+    unanimated(^{
+        if ([button backgroundImageForState:UIControlStateNormal]) {
+            for (NSNumber *state in @[ @(UIControlStateNormal), @(UIControlStateHighlighted), @(UIControlStateSelected) ]) [button setBackgroundImage:nil forState:state.unsignedIntegerValue];
+            objc_setAssociatedObject(button,&had,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (!objc_getAssociatedObject(button,&had)) return;
+        button.layer.shadowOpacity = 0;
+        backing(button,leaning(button),size.height/2,YES);
+    });
+}
 void PVXGlassFloat(UIView *button) {
     CGSize size = button.bounds.size;
     static char plateKey;

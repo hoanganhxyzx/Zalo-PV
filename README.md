@@ -12,6 +12,19 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.64
+
+- **App đơ khi chọn video để gửi giọng nói, và khi thoát ra một lúc rồi quay lại chat:** có từ bản 3.35.33. "Tự phối màu biểu tượng" đổi ảnh của nút trong khung chat đúng lúc nút đang xếp giao diện, nút xếp lại, cứ thế lặp không dừng. Giờ ảnh đã đổi màu được giao cho nút một lần, và có chốt chặn nếu hai bên giành nhau.
+- **Tắt cuộc gọi Zalo xong vẫn còn cuộc gọi trong iOS, nút ghi hình chạy tiếp:** khi Zalỏ đang mở, thông báo gọi của Apple biến một cuộc gọi thành hai, tắt chỉ mất một. Giờ đang mở app thì không báo thêm cho iOS (iOS không yêu cầu); cuộc gọi đến lúc app đóng vẫn báo như cũ. Bản ghi cũng tự dừng khi Zalo báo đã tắt.
+- **Khoá từng trò chuyện** bằng Face ID hoặc mã PIN riêng: nút cặp cam trong chat → Khoá chat này. Danh sách chat và thông báo không hiện nội dung của chat đã khoá.
+- **Sao lưu có mật khẩu** (AES-256, tệp `.zalobak`) và **nhắc sao lưu** mỗi tuần, hai tuần hoặc mỗi tháng.
+- **Lịch âm** Việt Nam: can chi, giờ hoàng đạo, ngày rằm, đổi ngày âm sang dương.
+- **Dọn bộ nhớ đệm:** chỉ xoá các thư mục Zalo tự coi là dữ liệu tạm.
+- **Chụp màn hình được ảnh đại diện và ảnh bìa** (Riêng tư, tắt sẵn).
+- **Lưu tin thoại ra tệp:** giữ tin thoại → Lưu tin thoại.
+- **Nền động nhẹ hơn:** video chọn làm nền được chuyển sang 720p, tối đa 30 hình/giây, bỏ tiếng. Video đã đặt từ trước tự chuyển một lần khi mở Zalỏ và dùng từ lần mở sau.
+- **Kính Liquid Glass** cho nút "Tin chưa đọc", "Tin nhắn mới", nhắc tên và "Vị trí rời trò chuyện" trong khung chat.
+
 ## Bản 3.35.63
 
 - **Gửi giọng nói từ video, tệp:** tin thoại mang mã do chính Zalo tạo và tệp nằm đúng chỗ Zalo để tin tự ghi âm, thay cho mã theo giờ và thư mục riêng.

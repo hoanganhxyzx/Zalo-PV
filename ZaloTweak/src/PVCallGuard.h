@@ -50,3 +50,5 @@ FOUNDATION_EXPORT BOOL PVCallsShareName(void);
 FOUNDATION_EXPORT BOOL PVCallTalking(void);
 /// Asked by Zalo's own set-up. NO: it leaves iOS's call service alone.
 FOUNDATION_EXPORT BOOL PVCallsMayRegister(void);
+/// Zalo is open in front of the user. Any thread.
+FOUNDATION_EXPORT BOOL PVAppInFront(void);

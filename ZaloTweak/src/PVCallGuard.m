@@ -2,6 +2,7 @@
 // PVCallGuard — see PVCallGuard.h. Written for Zalỏ Business by iOSVN.
 #import "PVCallGuard.h"
 #import "PVOwnCall.h"
+#import "PVRecorder.h"
 #import "PVLog.h"
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
@@ -266,6 +267,7 @@ static void closeTask(BOOL on) {                 // time to finish it when Zalo 
     else if (!on && gCloseTask) { UIBackgroundTaskIdentifier old = gCloseTask; gCloseTask = 0; [app endBackgroundTask:old]; }
 }
 static void makeProvider(id owner);
+static BOOL screenUp(void);
 static void closeForgotten(void) {
     if (talking()) { gTalked = YES; gQuietFor = gWay = 0; closeTask(NO); return; }
     if (!gTalked || !liveCall()) {
@@ -274,11 +276,7 @@ static void closeForgotten(void) {
         return;
     }
     if (gWay > 2) return;                        // both tried
-    BOOL screen = NO;                            // Zalo's call screen, also when made small
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
-        if ([scene isKindOfClass:UIWindowScene.class])
-            for (UIWindow *w in ((UIWindowScene *)scene).windows)
-                if (!w.hidden && [NSStringFromClass(w.class) isEqualToString:@"ZaloCallWindow"]) screen = YES;
+    BOOL screen = screenUp();                    // Zalo's call screen, also when made small
     closeTask(YES);
     if (++gQuietFor < (screen ? 8 : 2) + gWay * 3) return;
     id flow = asked(NSClassFromString(@"CallKitFlowManager"), @"sharedCallKitFlowManager");
@@ -432,6 +430,22 @@ static void lookAfterwards(void) {
         atomic_store(&gWatching, false);
     });
 }
+// Whatever iOS still lists, a recording ends with the call as Zalo knows it.
+static BOOL screenUp(void) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
+        if ([scene isKindOfClass:UIWindowScene.class])
+            for (UIWindow *w in ((UIWindowScene *)scene).windows)
+                if (!w.hidden && [NSStringFromClass(w.class) isEqualToString:@"ZaloCallWindow"]) return YES;
+    return NO;
+}
+static void stopRecordingAfter(void) {           // every second, main thread
+    static int quiet;
+    if (talking() || !PVRecorder.shared.recording) { quiet = 0; return; }
+    if (++quiet < (screenUp() ? 40 : 6)) return; // the screen stays while Zalo looks for the network
+    quiet = 0;
+    PVCallNote(@"recording stopped with the call", 0);
+    [PVRecorder.shared stopCurrent];
+}
 // iOS freezes an app whose sound has stopped. A clock that ticks every second shows it.
 static void beat(void) {
     static dispatch_source_t clock;              // main thread only
@@ -448,6 +462,7 @@ static void beat(void) {
         if (now - last > 4) PVCallNote(@"app stood still", (long)MIN(99999, now - last));
         last = now;
         closeForgotten();
+        stopRecordingAfter();
         static int idle;
         idle = atomic_load(&gLent) || ourCall() ? 0 : idle + 1;
         if (idle >= 2) lend();
@@ -571,7 +586,10 @@ void PVCallListed(void) {
     atomic_store(&gComing, -1000.0);
     int calls = 0;
     for (CXCall *c in gCalls.calls) if (!c.hasEnded) calls++;
-    if (calls == 1) {                            // a new call
+    // A new call is the first after none. "One is listed" also held when one of two was over:
+    // that wiped out that the call had been talked in, and the one left was never closed.
+    static _Atomic int before;
+    if (atomic_exchange(&before, calls) == 0 && calls) {
         atomic_store(&gHurt, false); atomic_store(&gMends, 0);
         if (NSThread.isMainThread && !talking() && !gWay) { gTalked = NO; gQuietFor = 0; }
     }
@@ -581,6 +599,7 @@ void PVCallListed(void) {
 // since whatever writes about a slow main thread waits for that thread. This one does not.
 // It asks every two seconds while Zalo is in front, and right after iOS let the app run again.
 static _Atomic bool gFront;
+BOOL PVAppInFront(void) { return atomic_load(&gFront); }
 static void watchApp(void) {
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { atomic_store(&gFront, true); }];

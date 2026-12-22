@@ -23,6 +23,9 @@
 #import "PVRecorder.h"
 #import "PVCallGuard.h"
 #import "PVOwnCall.h"
+#import "PVLock.h"
+#import "PVTools.h"
+#import "PVWallVideo.h"
 #import "PVCallUI.h"
 #import "PVAutoReply.h"
 #import "PVBook.h"
@@ -176,6 +179,7 @@ static BOOL PVHiddenCall(long long thread, BOOL group, BOOL pushed) {
     [PVRecorder.shared noteCall:uuid name:PVNameFromUpdate(update)];
     void (^answer)(NSError *) = ^(NSError *error) {   // 0 taken, 2 listed already
         PVCallNote(@"incoming call told to the system", error.code);
+        if (!error) PVOwnCallGivenAway();
         if (completion) completion(error);
     };
     %orig(uuid, update, answer);
@@ -334,7 +338,7 @@ static NSArray<NSURL *> *PVLocalCopies(NSArray<NSURL *> *urls) {
 }
 - (void)addNotificationRequest:(UNNotificationRequest *)request withCompletionHandler:(void (^)(NSError *error))completionHandler {
     [PVAutoReply noteNativeNotification:request];
-    %orig;
+    %orig(PVLockNotice(request), completionHandler);
 }
 %end
 
@@ -465,6 +469,8 @@ static NSString *const kPVParserEntity = @"pv.parserEntity";
 @property (nonatomic, readonly) void *moduleQueueTag;
 - (void)makeCallToUserId:(long long)uid withCallType:(long long)type fromSource:(long long)src withParams:(id)params;
 - (void)makeCallGroupToGroupID:(long long)gid partners:(id)partners withCallType:(long long)type groupName:(id)name groupAvatar:(id)avatar useCallKit:(BOOL)ck fromSource:(long long)src withParams:(id)params;
+- (void)reportNewIncommingCallToCallKitWithId:(long long)call partnerID:(long long)partner receiverId:(long long)receiver displayName:(id)name isVideoCall:(BOOL)video isOACall:(BOOL)oa;
+- (void)reportIncommingCallGroupToCallKitWithId:(long long)call inviterId:(long long)inviter groupId:(long long)group groupName:(id)name receiverId:(long long)receiver isVideoCall:(BOOL)video;
 @end
 static BOOL gPVCallConfirmed;
 %hook ZrtpVoipService
@@ -711,7 +717,7 @@ static BOOL gPVCallConfirmed;
 @end
 static BOOL gMenuOpening;
 %hook ContextMenuHelper
-+ (id)parseToContextViewModels:(id)actions chat:(id)chat { id items = %orig; return gMenuOpening ? PVTranslateMenu(items, chat) : items; }
++ (id)parseToContextViewModels:(id)actions chat:(id)chat { id items = %orig; return gMenuOpening ? PVVoiceMenu(PVTranslateMenu(items, chat), chat) : items; }
 %end
 %hook BaseChatTVC
 - (void)resetUIAfterSendMessage { %orig; PVTranslateSync(); }
@@ -733,12 +739,16 @@ static BOOL gMenuOpening;
 // Zalo works out single insertions from its own list of actions, which does not know ours.
 // Given the same action twice it gives up on that and reloads the lot, which is always right.
 - (void)_reloadMenuItemsWithViewModels:(id)items oldTypes:(id)old newTypes:(id)types animated:(BOOL)animated {
-    if (PVTranslateInMenu(items) || PVTranslateInMenu([self contextMenuArray])) old = types = @[ @0, @0 ];
+    if (PVTranslateInMenu(items) || PVTranslateInMenu([self contextMenuArray]) || PVVoiceInMenu(items) || PVVoiceInMenu([self contextMenuArray])) old = types = @[ @0, @0 ];
     %orig(items, old, types, animated);
 }
 - (void)contextMenuCollectionViewCell:(id)cell didTapItemType:(NSInteger)type {
-    if (type != PVTranslateMenuType) { %orig; return; }
+    if (type != PVTranslateMenuType && type != PVVoiceMenuType) { %orig; return; }
     id chat = [self chatEntity];
+    if (type == PVVoiceMenuType) {
+        [self hideWithCompletion:^{ dispatch_async(dispatch_get_main_queue(), ^{ PVVoiceExport(chat); }); } animation:YES];
+        return;
+    }
     [self hideWithCompletion:^{ dispatch_async(dispatch_get_main_queue(), ^{ PVTranslateMessage(chat); }); } animation:YES];
 }
 - (void)layoutSubviews {
@@ -1038,6 +1048,12 @@ static BOOL gMenuOpening;
 %hook FloatingActionView
 - (void)layoutSubviews { %orig; PVXGlassFloat((UIView *)self); }
 %end
+%hook MentionPopupButton
+- (void)layoutSubviews { %orig; PVXGlassPopup((UIButton *)self); }
+%end
+%hook ZDFloatingButton
+- (void)layoutSubviews { %orig; PVXGlassLeft((UIView *)self); }
+%end
 %hook MediaPickerView
 - (void)layoutSubviews {
     %orig;
@@ -1299,9 +1315,11 @@ static id PVResolved(id value) {
 %hook UXInboxMessageCell
 - (void)layoutSubviews {
     %orig;
+    PVLockRow((UIView *)self);
     PVUMaskInboxCell((UIView *)self);
     PVXRowLight((UIView *)self);
 }
+- (void)configSubtitleView:(id)view item:(id)item { %orig; if (PVLockCount()) [(UIView *)self setNeedsLayout]; }
 - (void)setSelected:(BOOL)on { %orig; PVXRowLight((UIView *)self); }
 - (void)setHighlighted:(BOOL)on { %orig; PVXRowLight((UIView *)self); }
 %end
@@ -2094,6 +2112,17 @@ static BOOL PVCallMustNotWait(ZrtpVoipService *service, BOOL always) {
 - (BOOL)zrtcAsync { return (NSThread.isMainThread && gCallNoWait) ? YES : %orig; }
 %end
 
+// Another person's profile photo or cover: black in a screenshot, by a mark set where the
+// two are opened. The same viewer shows other pictures, which keep what Zalo says of them.
+static BOOL gFaceOpening;                        // main thread
+%hook ProfilePhoto
+- (void)viewAvatarOfProfile:(id)profile fromView:(id)view thumb:(id)thumb { gFaceOpening = PVFaceShots(); %orig; gFaceOpening = NO; }
+- (void)viewCoverOfProfile:(id)profile fromView:(id)view thumb:(id)thumb { gFaceOpening = PVFaceShots(); %orig; gFaceOpening = NO; }
+%end
+%hook UXSocialMediaViewControllerContext
+- (void)setNeedBlockScreenShot:(BOOL)block { %orig(block && !gFaceOpening); }
+%end
+
 // Zalo's calls the own way: see PVOwnCall.h. The switch is Zalo's; its servers no longer turn
 // it off, but all the code behind it is there and is used whenever iOS refuses a call.
 %hook CallEntity
@@ -2114,8 +2143,40 @@ static BOOL PVCallMustNotWait(ZrtpVoipService *service, BOOL always) {
 %hook ChatFeatureSettings
 - (BOOL)enableSiri { return %orig && !(PVOwnCallPlacedNow() && PVOwnCalls()); }
 %end
+// Apple's call push also comes while Zalo is open. It then made one call into two: Zalo's own
+// and one of iOS's, which stayed when the first was over. iOS asks for its report only when
+// the app is not in front, so there the push just hands its message to Zalo.
+static __thread BOOL gPushInFront;
+static void PVPushWithoutReport(dispatch_block_t report) {
+    double at = CACurrentMediaTime();
+    PVCallNote(@"push while open, not told to ios", 0);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        // The message itself did not reach Zalo: better iOS's call screen than no call.
+        if (PVOwnCallOn() || PVOwnCallLastAt() > at - 10 || PVCallTalking()) return;
+        PVCallNote(@"push without a call, told to ios", 0);
+        PVOwnCallPushed();
+        report();
+    });
+}
 %hook PushKitFlowManager
-- (void)APNSHandler:(id)handler didReceiveIncomingPushWithPayloadDictionary:(id)payload forType:(id)type { PVOwnCallPushed(); %orig; }
+- (void)APNSHandler:(id)handler didReceiveIncomingPushWithPayloadDictionary:(id)payload forType:(id)type {
+    BOOL front = PVAppInFront() && PVOwnCalls();
+    if (!front) PVOwnCallPushed();
+    gPushInFront = front;
+    %orig;
+    gPushInFront = NO;
+}
+- (void)showDummyCallkitWithVideo:(BOOL)video { if (!gPushInFront) %orig; }
+%end
+%hook ZrtpVoipService
+- (void)reportNewIncommingCallToCallKitWithId:(long long)call partnerID:(long long)partner receiverId:(long long)receiver displayName:(id)name isVideoCall:(BOOL)video isOACall:(BOOL)oa {
+    if (!gPushInFront) { %orig; return; }
+    PVPushWithoutReport(^{ [self reportNewIncommingCallToCallKitWithId:call partnerID:partner receiverId:receiver displayName:name isVideoCall:video isOACall:oa]; });
+}
+- (void)reportIncommingCallGroupToCallKitWithId:(long long)call inviterId:(long long)inviter groupId:(long long)group groupName:(id)name receiverId:(long long)receiver isVideoCall:(BOOL)video {
+    if (!gPushInFront) { %orig; return; }
+    PVPushWithoutReport(^{ [self reportIncommingCallGroupToCallKitWithId:call inviterId:inviter groupId:group groupName:name receiverId:receiver isVideoCall:video]; });
+}
 %end
 static void PVRefuseStart(id completion) {
     void (^answer)(NSError *) = completion;
@@ -2180,7 +2241,7 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
 // Before the first frame, so the screen does not flash solid and then change.
 - (void)viewIsAppearing:(BOOL)animated {
     %orig;
-    if (PVIsChatScreen(self)) { PVXApplyChatWallpaper(self); PVComposerPrepare(self); }
+    if (PVIsChatScreen(self)) { PVXApplyChatWallpaper(self); PVComposerPrepare(self); PVLockChatAppears(self); }
     else PVXApplyAppWallpaper(self);
     PVGlassChatBar(self);
 }
@@ -2193,26 +2254,28 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
     if (!PVIsChatScreen(self)) return;
     [PVChat setCurrent:self];
     PVComposerShow(self);
-    [PVBookUI attachFloatButtonTo:self];
     PVXApplyChatWallpaper(self);
+    PVLockChatShown(self);
+    if (!PVLockCovers(self)) [PVBookUI attachFloatButtonTo:self];
 }
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
     PVStyleCallLayout(self, YES);
-    if (PVIsChatScreen(self)) { [PVBookUI detachFloatButtonFrom:self]; PVTranslateLeave(self); }
+    if (PVIsChatScreen(self)) { [PVBookUI detachFloatButtonFrom:self]; PVTranslateLeave(self); PVLockChatLeaves(self); }
 }
 // Not on viewWillDisappear: the bar is still on screen for the whole swipe back.
 - (void)viewDidDisappear:(BOOL)animated {
     %orig;
     dispatch_async(dispatch_get_main_queue(), ^{ PVGlassPrune(); });
-    if (PVIsChatScreen(self)) PVComposerHide(self);
+    if (PVIsChatScreen(self)) { PVComposerHide(self); PVLockChatGone(self); }
 }
 - (void)viewDidLayoutSubviews {
     %orig;
     PVStyleCallLayout(self, NO);
     if (PVIsChatScreen(self)) {
         PVComposerLayout(self);
-        if (PVChat.current == self) [PVBookUI attachFloatButtonTo:self];
+        if (PVLockCovers(self)) PVLockChatLayout(self);
+        else if (PVChat.current == self) [PVBookUI attachFloatButtonTo:self];
     }
     if (!PVIsChatScreen(self)) PVXApplyAppWallpaper(self);
     PVGlassHeader(self);
@@ -2273,6 +2336,9 @@ static int PVIgnoringTouches(void) { return UIApplication.sharedApplication.isIg
     PVGlassStartSystem();
     PVXApplyPendingRestore();   // a restored backup goes in place before Zalo opens its data
     PVXStart();
+    PVLockStart();
+    PVToolsStart();
+    PVWallVideoTidy();
     PVStyleStart();
     PVUStart();
     PVCrashStart();

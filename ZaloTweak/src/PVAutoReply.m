@@ -294,7 +294,7 @@ static void PVWrappedWillPresent(id self, SEL _cmd, UNUserNotificationCenter *ce
                                  UNNotification *notification,
                                  void (^completionHandler)(UNNotificationPresentationOptions)) {
     NSString *ident = notification.request.identifier ?: @"";
-    if ([ident hasPrefix:@"pvbook."] || [ident hasPrefix:@"pv.test."]) {
+    if ([ident hasPrefix:@"pvbook."] || [ident hasPrefix:@"pv.test."] || [ident hasPrefix:@"pv.backup."]) {
         PVLog(@"notify: present local %@", [ident hasPrefix:@"pvbook."] ? @"appt" : @"test");
         if (completionHandler) {
             completionHandler(UNNotificationPresentationOptionBanner |

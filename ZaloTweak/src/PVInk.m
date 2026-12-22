@@ -54,6 +54,10 @@ static void putBack(void) {
             if (src && view.image == out) view.image = src;
             UIColor *tint = objc_getAssociatedObject(view,&tintKey);
             if (tint) view.tintColor = tint;
+        } else if ([item isKindOfClass:UIButton.class]) {
+            [(NSDictionary *)src enumerateKeysAndObjectsUsingBlock:^(NSNumber *state, NSArray<UIImage *> *two, BOOL *stop) {
+                if ([item imageForState:state.unsignedIntegerValue] == two[1]) [item setImage:two[0] forState:state.unsignedIntegerValue];
+            }];
         } else if ([item isKindOfClass:CALayer.class]) {
             CALayer *layer = item;
             if (src && layer.contents == out) layer.contents = src;
@@ -261,14 +265,54 @@ static UIImage *inkedImage(UIImage *image, BOOL lead) {
         out = [[UIImage imageWithCGImage:made scale:MAX(.1,scale) orientation:image.imageOrientation]
                imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
         CGImageRelease(made);
+        // Our own work is never coloured again.
+        const void *by[] = { &inkKey, &leadInkKey }, *to[] = { &outKey, &leadOutKey };
+        for (int i = 0; i < 2; i++) {
+            objc_setAssociatedObject(out,by[i],gInk,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(out,to[i],NSNull.null,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
     }
     objc_setAssociatedObject(image,byKey,gInk,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(image,toKey,out ?: (id)NSNull.null,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return out;
 }
+// Whoever puts its own picture back as fast as we change it gets its way.
+static BOOL mayChange(id item) {
+    static char fightKey;
+    NSMutableArray<NSNumber *> *fight = objc_getAssociatedObject(item,&fightKey);
+    double at = CACurrentMediaTime();
+    if (!fight) objc_setAssociatedObject(item,&fightKey,fight = [@[ @(at), @0 ] mutableCopy],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (at-fight[0].doubleValue > 2) { fight[0] = @(at); fight[1] = @0; }
+    else if (fight[1].intValue >= 6) return NO;
+    fight[1] = @(fight[1].intValue+1);
+    return YES;
+}
+// A button puts its own picture into its image view each time it is laid out. Changing it
+// there made the button lay itself out again, for ever: the app stood still. So the button
+// is given the coloured picture itself. YES: the view belongs to a button, leave it alone.
+static BOOL inkButton(UIImageView *view, UIImage *now) {
+    UIButton *button = (UIButton *)view.superview;
+    if (![button isKindOfClass:UIButton.class]) return NO;
+    if (now.renderingMode == UIImageRenderingModeAlwaysTemplate || now.isSymbolImage) return NO;   // only a tint: no layout
+    if (button.configuration || button.currentImage != now) return button.currentImage == now || button.imageView == view;
+    static const UIControlState states[] = { UIControlStateNormal, UIControlStateHighlighted, UIControlStateSelected };
+    NSMutableDictionary *was = [objc_getAssociatedObject(button,&srcKey) mutableCopy] ?: [NSMutableDictionary dictionary];
+    UIImage *own[3];
+    for (int i = 0; i < 3; i++) own[i] = [button imageForState:states[i]];   // all read before the first is changed
+    BOOL any = NO;
+    for (int i = 0; i < 3; i++) {
+        UIImage *out = own[i] && (i == 0 || own[i] != own[0]) ? inkedImage(own[i],NO) : nil;
+        if (!out || (!any && !mayChange(button))) continue;
+        was[@(states[i])] = @[ own[i], out ];
+        [button setImage:out forState:states[i]];
+        any = YES;
+    }
+    if (any) { objc_setAssociatedObject(button,&srcKey,was,OBJC_ASSOCIATION_RETAIN_NONATOMIC); touched(button); }
+    return YES;
+}
 static void inkView(UIImageView *view) {
     UIImage *now = view.image;
-    if (!now) return;
+    if (!now || inkButton(view,now)) return;
     UIImage *out = objc_getAssociatedObject(view,&outKey);
     if (out && now == out && objc_getAssociatedObject(view,&inkKey) == gInk) return;
     BOOL lead = objc_getAssociatedObject(view,&leadKey) != nil;
@@ -323,6 +367,7 @@ void PVInkSwitch(CALayer *track) {
 // change): some rows of one page then stood in blue among the others. Met as it happens.
 void PVInkPicture(UIImageView *view) {
     if (!gInk || !NSThread.isMainThread || !objc_getAssociatedObject(view,&inkKey) || objc_getAssociatedObject(view,&outKey) == view.image) return;
+    if (!mayChange(view)) return;
     inkView(view);
 }
 // Zalo's server-driven rows put the picture straight into a layer.

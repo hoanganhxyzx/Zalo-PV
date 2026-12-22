@@ -15,6 +15,10 @@
 #import "PVInk.h"
 #import "PVMenu.h"
 #import "PVUtility.h"
+#import "PVLock.h"
+#import "PVTools.h"
+#import "PVWallVideo.h"
+#import "PVSeal.h"
 #import "PVMedia.h"
 #import "../../ZaloCompat/PVPromo.h"
 #import "PVBookUI.h"
@@ -752,6 +756,7 @@ static PVMenuItem *PVXShade(BOOL chat) {
     for (NSUInteger i = 0; i < 3; i++)
         [tabs addObject:PVXSwitch([@"Ẩn tab " stringByAppendingString:names[i]], signs[i], PVToneGray, nil, [NSString stringWithFormat:kHideTab, (unsigned long)i + 1])];
     __weak typeof(self) weak = self;
+    PVMenuItem *locks = [PVMenuItem row:@"Khoá trò chuyện" symbol:@"faceid" tone:PVTonePurple value:PVLockCount() ? [NSString stringWithFormat:@"%lu chat", (unsigned long)PVLockCount()] : nil tap:^(UIView *from) { PVLockOpenPage(weak); }];
     PVMenuItem *hidden = [PVMenuItem row:@"Trò chuyện ẩn" symbol:@"lock.fill" tone:PVTonePurple value:nil tap:^(UIView *from) { PVHiddenOpenPage(weak); }];
     return @[
         [PVMenuSection title:@"Với người khác" style:PVMenuRows items:@[
@@ -761,12 +766,14 @@ static PVMenuItem *PVXShade(BOOL chat) {
         [PVMenuSection title:@"Trên iPhone này" style:PVMenuRows items:@[
             PVXSwitch(@"Che màn hình khi đa nhiệm", @"rectangle.on.rectangle.slash", PVToneBlue, nil, kBlur),
             PVXSwitch(@"Che danh sách tin nhắn", @"text.redaction", PVToneBlue, @"Làm mờ ảnh, tên và nội dung", PVUKeyHideList),
+            PVXSwitch(@"Chụp được ảnh đại diện, ảnh bìa", @"camera.viewfinder", PVToneTeal, @"Zalo làm đen ảnh chụp màn hình hai loại này", PVFaceShotsKey),
             PVXSwitch(@"Hỏi lại trước khi gọi", @"phone.fill", PVToneGreen, nil, kCallConfirm),
             PVXSwitch(@"Ẩn hẳn mục Media Box", @"shippingbox.fill", PVToneGreen, @"Mất cả tin của trang ngân hàng, cửa hàng nằm trong đó", kNoMediaBox),
         ] footer:nil],
         [PVMenuSection title:@"Tìm kiếm" style:PVMenuRows items:@[
             PVXSwitch(@"Không lưu lịch sử tìm kiếm", @"clock.arrow.circlepath", PVToneOrange, @"Ẩn cả những mục đã tìm trước đó", kNoHistory),
         ] footer:nil],
+        [PVMenuSection title:@"Khoá trò chuyện" style:PVMenuRows items:@[ locks ] footer:@"Khoá riêng từng chat bằng Face ID hoặc mã PIN. Chat vẫn nằm trong danh sách."],
         [PVMenuSection title:@"Trò chuyện ẩn" style:PVMenuRows items:@[ hidden ] footer:@"Giấu hẳn khỏi tìm kiếm, tắt thông báo và cuộc gọi, mở hoặc bỏ ẩn. Cần Face ID hoặc mật mã iPhone."],
         [PVMenuSection title:@"Thanh tab dưới" style:PVMenuRows items:tabs footer:@"Thử nghiệm. Đổi xong thoát hẳn Zalỏ rồi mở lại."],
     ];
@@ -909,6 +916,8 @@ static PVMenuItem *PVXShade(BOOL chat) {
     NSError *err = nil;
     BOOL ok = [fm copyItemAtURL:url toURL:dst error:&err];
     if (ok) {
+        dispatch_async(dispatch_get_main_queue(),^{ [PVBookUI toast:@"Đang chuyển video cho nhẹ…"]; });
+        PVWallVideoLighten(dst);
         [fm setAttributes:@{NSFileProtectionKey: NSFileProtectionCompleteUntilFirstUserAuthentication} ofItemAtPath:dst.path error:nil];
         AVAssetImageGenerator *gen = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
         gen.appliesPreferredTrackTransform = YES;
@@ -979,21 +988,34 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
 
 #pragma mark - Settings: Sao lưu & khôi phục
 
+static bool PVXSealTell(void *who, uint64_t done, uint64_t total) { return ((__bridge BOOL (^)(double))who)(total ? (double)done / total : 1); }
+// Locks or opens the file where it lies. Letters with marks are typed in more than one way: one form for all.
+static PVSealAnswer PVXSeal(NSURL *file, NSString *password, BOOL lock, void (^progress)(double), BOOL (^stop)(void)) {
+    BOOL (^tell)(double) = ^BOOL(double f) { if (progress) progress(f); return !(stop && stop()); };
+    const char *path = file.path.fileSystemRepresentation, *word = password.precomposedStringWithCanonicalMapping.UTF8String;
+    return lock ? PVSealLock(path, word, PVXSealTell, (__bridge void *)tell) : PVSealOpen(path, word, PVXSealTell, (__bridge void *)tell);
+}
+
 @interface PVXBackupCtl : PVMenuController <UIDocumentPickerDelegate>
 @end
-@implementation PVXBackupCtl { BOOL _busy; NSString *_status; __weak UIDocumentPickerViewController *_exportPicker; NSURL *_exportFile; }
+@implementation PVXBackupCtl { BOOL _busy; NSString *_status, *_password; __weak UIDocumentPickerViewController *_exportPicker; NSURL *_exportFile; }
 - (void)viewDidLoad { [super viewDidLoad]; self.title = @"Sao lưu và khôi phục"; }
 - (NSArray<PVMenuSection *> *)sections {
     __weak typeof(self) weak = self;
     NSDate *last = [NSUserDefaults.standardUserDefaults objectForKey:@"pv.export.date"];
     PVMenuItem *save = [PVMenuItem row:@"Xuất bản sao lưu (.zip)" symbol:@"archivebox.fill" tone:PVToneGreen value:nil tap:^(UIView *from) { [weak choose:0]; }];
+    PVMenuItem *sealed = [PVMenuItem row:@"Xuất có mật khẩu" symbol:@"lock.doc.fill" tone:PVTonePurple value:nil tap:^(UIView *from) { [weak choosePassword]; }];
+    sealed.detail = _busy && _status ? _status : @"Mã hoá AES-256, chỉ mở được bằng Zalỏ";
+    NSInteger every = PVBackupEvery();
+    PVMenuItem *remind = [PVMenuItem row:@"Nhắc sao lưu" symbol:@"bell.badge.fill" tone:PVToneOrange value:every == 7 ? @"Mỗi tuần" : every == 14 ? @"2 tuần" : every == 30 ? @"Mỗi tháng" : @"Tắt" tap:^(UIView *from) { [weak chooseReminder]; }];
     save.detail = _busy && _status ? _status : [last isKindOfClass:NSDate.class] ?
         [@"Lần gần nhất: " stringByAppendingString:[NSDateFormatter localizedStringFromDate:last dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterShortStyle]] :
         @"Chọn nơi lưu trong Tệp hoặc iCloud Drive";
-    PVMenuItem *back = [PVMenuItem row:@"Khôi phục từ tệp .zip" symbol:@"arrow.down.doc.fill" tone:PVToneBlue value:nil tap:^(UIView *from) { [weak choose:1]; }];
+    PVMenuItem *back = [PVMenuItem row:@"Khôi phục từ tệp" symbol:@"arrow.down.doc.fill" tone:PVToneBlue value:nil tap:^(UIView *from) { [weak choose:1]; }];
     back.detail = _busy && _status ? _status : @"Thay dữ liệu Zalo đang có trên máy";
     return @[
-        [PVMenuSection title:@"Sao lưu" style:PVMenuRows items:@[ save ] footer:@"Gói tin nhắn, ảnh, video và cài đặt Zalo thành một tệp .zip. Giữ tệp riêng tư vì có dữ liệu cá nhân.\n\nMáy cần trống dung lượng bằng cỡ dữ liệu Zalo. Từ iOS 26, thoát Zalỏ trong lúc chờ thì sao lưu vẫn chạy tiếp."],
+        [PVMenuSection title:@"Sao lưu" style:PVMenuRows items:@[ save, sealed, remind ] footer:@"Gói tin nhắn, ảnh, video và cài đặt Zalo thành một tệp. Tệp .zip thường thì ai có tệp cũng mở được, nên để nơi khác ngoài iPhone thì dùng mật khẩu. Quên mật khẩu thì không có cách nào mở lại."
+            @"\n\nMáy cần trống dung lượng bằng cỡ dữ liệu Zalo. Từ iOS 26, thoát Zalỏ trong lúc chờ thì sao lưu vẫn chạy tiếp."],
         [PVMenuSection title:@"Khôi phục" style:PVMenuRows items:@[ back ] footer:@"Đăng nhập đúng tài khoản cũ trước khi khôi phục. Dữ liệu hiện có sẽ bị thay bằng bản sao lưu ở lần mở Zalỏ tiếp theo."],
     ];
 }
@@ -1008,6 +1030,8 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
 - (void)choose:(NSInteger)which {
     if (_busy) { [PVBookUI toast:@"Đang xử lý, chờ chút"]; return; }
     if (which == 0) {
+        NSString *password = _password;
+        _password = nil;
         [self setBusy:YES status:@"Đang gom tin nhắn, ảnh, video…"];
         __weak typeof(self) weakSelf = self;
         PVXLongJob *job = [PVXLongJob new];
@@ -1019,6 +1043,18 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
                 progress(f, sub);
                 dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf showStatus:[@"Đang sao lưu " stringByAppendingString:sub]]; });
             }, stop);
+            if (zip && password) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf showStatus:@"Đang khoá bằng mật khẩu…"]; });
+                PVSealAnswer answer = PVXSeal(zip, password, YES, ^(double f) { progress(f, @"Đang khoá bằng mật khẩu"); }, stop);
+                NSURL *named = [zip.URLByDeletingPathExtension URLByAppendingPathExtension:@"zalobak"];
+                if (answer == PVSealOK && [NSFileManager.defaultManager moveItemAtURL:zip toURL:named error:nil]) zip = named;
+                else {
+                    [NSFileManager.defaultManager removeItemAtURL:zip error:nil];   // half locked, or not locked at all
+                    zip = nil;
+                    problem = answer == PVSealStopped ? @"Đã dừng sao lưu" : @"Không khoá được tệp sao lưu";
+                }
+                PVLog(@"backup: locked=%d", zip != nil);
+            }
             finish(zip != nil);
             dispatch_async(dispatch_get_main_queue(), ^{
                 PVXBackupCtl *me = weakSelf;
@@ -1034,7 +1070,7 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
         };
         PVXStartLongJob(@"Sao lưu Zalo", job);
     } else {
-        UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeZIP ] asCopy:YES];
+        UIDocumentPickerViewController *p = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeZIP, UTTypeData ] asCopy:YES];
         p.delegate = self;
         [self presentViewController:p animated:YES completion:nil];
     }
@@ -1065,10 +1101,50 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
         [NSUserDefaults.standardUserDefaults setObject:NSDate.date forKey:@"pv.export.date"];
         [self.tableView reloadData];
         [PVBookUI toast:@"Đã xuất tệp sao lưu"];
+        PVBackupRemind();
     }
 }
+- (void)choosePassword {
+    if (_busy) { [PVBookUI toast:@"Đang xử lý, chờ chút"]; return; }
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Mật khẩu bản sao lưu" message:@"Ít nhất 6 ký tự. Ghi lại ở nơi an toàn: Zalỏ không lưu mật khẩu và không lấy lại được." preferredStyle:UIAlertControllerStyleAlert];
+    for (NSString *hint in @[ @"Mật khẩu", @"Nhập lại" ])
+        [a addTextFieldWithConfigurationHandler:^(UITextField *f) { f.placeholder = hint; f.secureTextEntry = YES; f.textContentType = UITextContentTypePassword; }];
+    __weak UIAlertController *weak = a;
+    [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Sao lưu" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        NSString *one = weak.textFields[0].text, *two = weak.textFields[1].text;
+        if (one.length < 6) { [PVBookUI toast:@"Mật khẩu cần ít nhất 6 ký tự"]; return; }
+        if (![one isEqualToString:two]) { [PVBookUI toast:@"Hai lần nhập không giống nhau"]; return; }
+        self->_password = one;
+        [self choose:0];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+- (void)chooseReminder {
+    __weak typeof(self) weak = self;
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSArray *one in @[ @[ @"Mỗi tuần", @7 ], @[ @"Hai tuần một lần", @14 ], @[ @"Mỗi tháng", @30 ], @[ @"Tắt", @0 ] ]) {
+        PVMenuItem *item = [PVMenuItem row:one[0] symbol:[one[1] intValue] ? @"bell.fill" : @"bell.slash.fill" tone:[one[1] intValue] ? PVToneOrange : PVToneGray value:PVBackupEvery() == [one[1] intValue] ? @"đang chọn" : nil
+            tap:^(UIView *from) { PVSetBackupEvery([one[1] intValue]); [weak refresh]; }];
+        item.leaves = NO;
+        [items addObject:item];
+    }
+    PVMenuPresent(self, @"Nhắc sao lưu", @[ [PVMenuSection title:nil style:PVMenuRows items:items footer:@"iPhone hiện thông báo lúc 20 giờ, tính từ lần sao lưu gần nhất."] ]);
+}
 - (void)restoreFrom:(NSURL *)u {
-    [self setBusy:YES status:@"Đang giải nén bản sao lưu…"];
+    BOOL scoped = [u startAccessingSecurityScopedResource];
+    BOOL sealed = PVSealedFile(u.path.fileSystemRepresentation);
+    if (scoped) [u stopAccessingSecurityScopedResource];
+    if (!sealed) { [self unpack:u password:nil]; return; }
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Bản sao lưu có mật khẩu" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f) { f.placeholder = @"Mật khẩu"; f.secureTextEntry = YES; }];
+    __weak UIAlertController *weak = a;
+    [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { [NSFileManager.defaultManager removeItemAtURL:u error:nil]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Tiếp tục" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [self unpack:u password:weak.textFields.firstObject.text ?: @""]; }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+- (void)unpack:(NSURL *)u password:(NSString *)password {
+    [self setBusy:YES status:password ? @"Đang kiểm tra mật khẩu…" : @"Đang giải nén bản sao lưu…"];
     __weak typeof(self) weakSelf = self;
     PVXLongJob *job = [PVXLongJob new];
     job.work = ^(void (^progress)(double, NSString *), BOOL (^stop)(void), void (^finish)(BOOL)) {
@@ -1076,7 +1152,21 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
         NSURL *stage = [[PVXHome() URLByAppendingPathComponent:@"Library"] URLByAppendingPathComponent:@"PVRestore" isDirectory:YES];
         [NSFileManager.defaultManager removeItemAtURL:stage error:nil];
         NSString *problem = nil; NSUInteger n = 0;
-        BOOL ok = PVXUnzip(u, stage, &n, &problem, ^(unsigned long long d, unsigned long long t) {
+        PVSealAnswer answer = password ? PVXSeal(u, password, NO, ^(double f) { progress(f / 2, @"Đang mở khoá"); }, stop) : PVSealOK;
+        if (answer == PVSealWrong) {             // the file is as it was: ask once more
+            if (scoped) [u stopAccessingSecurityScopedResource];
+            finish(NO);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                PVXBackupCtl *me = weakSelf;
+                if (!me) { [NSFileManager.defaultManager removeItemAtURL:u error:nil]; return; }
+                [me setBusy:NO status:nil];
+                [PVBookUI toast:@"Sai mật khẩu, hoặc tệp đã bị hỏng"];
+                [me restoreFrom:u];
+            });
+            return;
+        }
+        if (answer != PVSealOK) problem = answer == PVSealStopped ? @"Đã dừng khôi phục" : @"Không mở khoá được tệp";
+        BOOL ok = answer == PVSealOK && PVXUnzip(u, stage, &n, &problem, ^(unsigned long long d, unsigned long long t) {
             double f = t ? (double)d / t : 0;
             NSString *sub = [NSString stringWithFormat:@"%.0f%% · %.0f / %.0f MB", f * 100, d / 1048576.0, t / 1048576.0];
             progress(f, sub);

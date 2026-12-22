@@ -22,6 +22,8 @@
 #import "PVRecorder.h"
 #import "PVCallGuard.h"
 #import "PVOwnCall.h"
+#import "PVLock.h"
+#import "PVTools.h"
 #import "PVListen.h"
 #import "PVAutoReply.h"
 #import "PVBook.h"
@@ -34,7 +36,7 @@
 #import "PVExtras.h"
 #import "PVUtility.h"
 
-NSString *PVVersion(void) { return @"3.35.63"; }
+NSString *PVVersion(void) { return @"3.35.64"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -693,6 +695,12 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
                 [weak dismissViewControllerAnimated:YES completion:^{ if (open) [PVVoice offerFrom:open]; }];
             }] atIndex:0];
         }
+        PVMenuItem *lock = PVLockItem();
+        if (lock) {
+            void (^flip)(UIView *) = lock.tap;
+            lock.tap = ^(UIView *from) { [weak dismissViewControllerAnimated:YES completion:^{ flip(nil); }]; };
+            [now addObject:lock];
+        }
         if (!PVChat.isGroup) [now addObject:go(cust ? @"Hồ sơ khách" : @"Lưu khách", cust ? @"person.text.rectangle.fill" : @"person.badge.plus", PVToneOrange, nil, ^{ return [PVBookUI controllerForCurrentChat]; })];
         [all addObject:[PVMenuSection title:[@"Đang chat: " stringByAppendingString:PVChat.displayName ?: @""] style:PVMenuShortcuts items:now footer:nil]];
     }
@@ -731,8 +739,10 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
     [all addObject:[PVMenuSection title:@"Riêng tư và dữ liệu" style:PVMenuRows items:@[
         go(@"Riêng tư", @"lock.fill", PVTonePurple, nil, ^{ return PVXPrivacyController(); }),
         go(@"Sao lưu và khôi phục", @"archivebox.fill", PVToneGreen, nil, ^{ return PVXBackupController(); }),
+        go(@"Dọn bộ nhớ đệm", @"trash.fill", PVToneOrange, nil, ^{ return PVCleanController(); }),
     ] footer:nil]];
     [all addObject:[PVMenuSection title:@"Khác" style:PVMenuRows items:@[
+        go(@"Lịch âm", @"moon.stars.fill", PVToneRed, PVLunarToday(), ^{ return PVLunarController(); }),
         go(@"Nút mở nhanh", @"hand.tap.fill", PVToneOrange, nil, ^UIViewController *{ return [PVButtonsController new]; }),
         test, log,
         go(@"Giới thiệu", @"info", PVToneGray, PVVersion(), ^UIViewController *{ return [PVAboutController new]; }),

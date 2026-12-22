@@ -332,6 +332,29 @@ static NSString *moveIn(NSString *name) {
         });
     });
 }
++ (void)copyOf:(id)chat media:(NSDictionary *)m named:(NSString *)name done:(void (^)(NSURL *))done {
+    void (^give)(NSString *) = ^(NSString *from) {       // on the files queue
+        NSString *is = from ? PVKindOfFile(from) : nil;
+        NSURL *to = nil;
+        if (fits(m[@"kind"], is)) {
+            NSURL *dir = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:@"PVShare" isDirectory:YES];
+            [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+            to = [dir URLByAppendingPathComponent:[name stringByAppendingPathExtension:is]];
+            [NSFileManager.defaultManager removeItemAtURL:to error:nil];
+            if (![NSFileManager.defaultManager copyItemAtPath:from toPath:to.path error:nil]) to = nil;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ done(to); });
+    };
+    dispatch_async(files(), ^{
+        NSString *here = full(m[@"path"]), *had = nil;
+        if (here && [NSFileManager.defaultManager fileExistsAtPath:here] && fits(m[@"kind"], PVKindOfFile(here))) { give(here); return; }
+        if ((had = waiting(m[@"id"]))) { give([aside().path stringByAppendingPathComponent:had]); return; }
+        bring(chat, m, ^(BOOL ok, NSString *how) {
+            NSString *got = ok ? waiting(m[@"id"]) : nil;
+            give(got ? [aside().path stringByAppendingPathComponent:got] : nil);
+        });
+    });
+}
 + (NSURL *)fileNamed:(NSString *)name {
     if (![name isKindOfClass:NSString.class] || !name.length || [name containsString:@"/"]) return nil;
     NSURL *u = [archive() URLByAppendingPathComponent:name];

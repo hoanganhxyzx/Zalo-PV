@@ -27,7 +27,7 @@ static NSString *const PVCallLine =
     @"|recording shorter than 1 s, discarded|nothing captured, no file saved|saved recording \\([0-9]{1,6} s\\)|ready, auto-record (on|off)"
     @"|stream [01]: (part [0-9]{1,4} at [0-9]{1,6} Hz|cannot create AAC part \\(-?[0-9]{1,12}\\) at [0-9]{1,6} Hz|client format refused \\(-?[0-9]{1,12}\\)|write failed \\(-?[0-9]{1,12}\\)))$";
 static NSString *const PVVoiceLine =
-    @"^voice: (converted (part=[0-9]{1,2}/[0-9]{1,2} )?sec=[0-9]{1,4} bytes=[0-9]{1,10}|queued|cancelled|main silent|picked n=[0-9]{1,3}|sent again|upload path (used|found by zalo)|named by zalo=[01] placed=[01]"
+    @"^voice: (converted (part=[0-9]{1,2}/[0-9]{1,2} )?sec=[0-9]{1,4} bytes=[0-9]{1,10}|queued|cancelled|main silent|picked n=[0-9]{1,3}|sent again|upload path (used|found by zalo)|named by zalo=[01] placed=[01]|export ok=[01]"
     @"|asking (on=[A-Za-z0-9_.()]{1,90}|window=[01] left=[0-9]{1,3})|lighter copy sec=[0-9]{1,4} bytes=[0-9]{1,10} placed=[01]|failed step=(item|send|again|closed)"
     @"|upload failed error=[A-Za-z0-9_.:/< -]{1,160}|message sent=[01] error=[A-Za-z0-9_.:/< -]{1,160})$";
 
@@ -79,7 +79,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
         else if ([body hasPrefix:@"push: entitlements "] && body.length < 160) event = body;   // flags and counts only
         else if ([body hasPrefix:@"notify: collapsed "] && body.length < 80) event = body;
         else if ([body hasPrefix:@"record: tidied "] && body.length < 30) event = body;
-        else if (([body hasPrefix:@"tabs: hidden "] || [body hasPrefix:@"backup: restored "]) && body.length < 40) event = body;
+        else if (([body hasPrefix:@"tabs: hidden "] || [body hasPrefix:@"backup: restored "] || [body hasPrefix:@"clean: mb="]) && body.length < 40) event = body;
         else if ([body hasPrefix:@"record: route="]) {
             NSString *route = [body substringFromIndex:14];
             if ([@[@"speaker", @"receiver", @"headphones", @"bluetooth", @"other"] containsObject:route]) event = body;
@@ -103,6 +103,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
         // Video, hitch and tab lines: numbers, class names and Zalo's own tab names.
         else if (body.length < 200 && [body rangeOfString:
                  @"^(video: file [0-9]{1,5}x[0-9]{1,5} [a-z0-9=. ]{1,80}"
+                 @"|video: lighter ok=[01] [0-9]{1,5}x[0-9]{1,5} kb=[0-9]{1,9} to [0-9]{1,9} code=-?[0-9]{1,9}"
                  @"|video: paused, restarted reason=[A-Za-z0-9_.-]{1,60}"
                  @"|perf: main busy [0-9]{1,6} ms at [A-Za-z0-9_.]{1,90}"
                  @"|tabs: (name at [0-9] was|label was|bar) [^\\[\\]]{1,100}"
@@ -111,7 +112,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
         else if ([@[@"share: presented", @"share: left app", @"share: finished", @"share: back", @"share: closed by Zalỏ",
                      @"share: already gone", @"share: gave up", @"share: busy", @"share: cleared leftover", @"share: hid extra window",
                      @"catalog: photo sent", @"catalog: photo failed", @"broadcast: done", @"font: custom", @"font: downloaded",
-                     @"ghost: on", @"backup: made", @"backup: staged", @"ui: app wallpaper on"] containsObject:body]) event = body;
+                     @"ghost: on", @"backup: made", @"backup: staged", @"backup: locked=1", @"backup: locked=0", @"lock: opened", @"lock: added", @"ui: app wallpaper on"] containsObject:body]) event = body;
         // What held the touches after a share, and the zCloud account check: class
         // names and flags only. Without these an exported log could not explain either.
         else if (body.length < 420 && [body rangeOfString:

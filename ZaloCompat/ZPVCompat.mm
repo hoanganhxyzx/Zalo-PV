@@ -730,6 +730,19 @@ static std::atomic<bool> gGotPush(false);
 			}
 			give = copy;
 		}
+		// A chat locked in Zalỏ: that there is a message, not what it says. Only its name is known here.
+		if (!drop && !quiet && give.title.length && [opts[@"locked"] isKindOfClass:NSArray.class]) {
+			for (NSString *name in opts[@"locked"]) {
+				if (![name isKindOfClass:NSString.class] || !name.length) continue;
+				if (![give.title isEqualToString:name] && !(name.length > 3 && [give.title containsString:name])) continue;
+				UNMutableNotificationContent *plain = [give mutableCopy];
+				plain.body = @"🔒 Có tin nhắn mới";
+				plain.subtitle = @"";
+				plain.attachments = @[];
+				give = plain;
+				break;
+			}
+		}
 		ZCUpdateStatus(^(NSMutableDictionary *d) {
 			if (gid > 0) d[@"nseGid"] = @([d[@"nseGid"] unsignedLongValue] + 1);
 			if (merged) d[@"nseMerged"] = @([d[@"nseMerged"] unsignedLongValue] + 1);
@@ -863,7 +876,7 @@ __attribute__((constructor)) static void ZPVCompatInit(void) {
 			if (isNSE) {
 				d[@"nseLoaded"] = @([d[@"nseLoaded"] unsignedLongValue] + 1);
 				d[@"nseLoadedAt"] = @(now);
-				d[@"nseBuild"] = @"3.35.63";
+				d[@"nseBuild"] = @"3.35.64";
 			} else if (!fbpIsAppExtensionProcess()) {
 				d[@"appLaunchedAt"] = @(now);
 			}

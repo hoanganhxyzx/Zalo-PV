@@ -13,6 +13,7 @@
 #import "PVLogo.h"
 #import "PVExtras.h"
 #import "PVBookUI.h"
+#import "PVLock.h"
 #include <math.h>
 #import "PVBook.h"
 #import "PVAutoReply.h"
@@ -802,6 +803,8 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
         [items addObject:[PVMenuItem row:cust ? @"Hồ sơ khách" : @"Lưu khách" symbol:cust ? @"person.text.rectangle.fill" : @"person.badge.plus" tone:PVToneOrange value:nil tap:^(UIView *from) {
             [PVBizTop() presentViewController:[[UINavigationController alloc] initWithRootViewController:[PVBookUI controllerForCurrentChat]] animated:YES completion:nil];
         }]];
+    PVMenuItem *lock = PVLockItem();
+    if (lock) [items addObject:lock];
     [items addObject:[PVMenuItem row:@"Sổ khách" symbol:@"person.2.fill" tone:PVToneGreen value:nil tap:^(UIView *from) {
         UIViewController *list = [PVBookUI customersController];
         list.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Đóng" style:UIBarButtonItemStylePlain target:list action:@selector(pvClose)];

@@ -6,6 +6,7 @@
 #import "PVAntiRecall.h"
 #import "PVMedia.h"
 #import "PVKeep.h"
+#import "PVLock.h"
 #import "PVLog.h"
 #import "PVCallUI.h"
 #import "../../ZaloCompat/PVPromo.h"
@@ -52,7 +53,7 @@ void PVUWriteOptions(void) {
     // Text of pushed messages is kept only for Chống thu hồi; promotions follow
     // "Chặn quảng cáo"; the counts for the error log hold no names or text.
     NSDictionary *o = @{ @"keepText": @(PVAntiRecall.shared.enabled), @"mediaMode": @([prefs() integerForKey:PVKeepKeyMode]), @"quietPromo": @(PVMedia.shared.blockAds), @"quietHidden": @(PVXQuietHidden()), @"stickerHost": [PVKeep stickerHost],
-                         @"diag": @YES, @"msgSound": @(on(kSound)) };
+                         @"diag": @YES, @"msgSound": @(on(kSound)), @"locked": PVLockNames() };
     [o writeToURL:[root URLByAppendingPathComponent:@"zalopv-opts.plist"] error:nil];
     NSFileManager *fm = NSFileManager.defaultManager;
     NSURL *sounds = [root URLByAppendingPathComponent:@"Library/Sounds" isDirectory:YES];
