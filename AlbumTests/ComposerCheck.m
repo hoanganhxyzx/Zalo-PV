@@ -5,6 +5,12 @@
 static __weak UIWindow *testWindow;
 UIViewController *PVBizTop(void) { return testWindow.rootViewController; }
 void PVLog(NSString *fmt, ...) {}
+// No call service or menu controller in the standalone test app.
+BOOL PVCallNear(void) { return NO; }
+dispatch_queue_t PVAudioQueue(void) { return dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0); }
+CGFloat PVPageInset(UITableView *table) {
+    return table.style == UITableViewStyleInsetGrouped ? MAX(16,MIN(24,table.layoutMargins.left)) : 0;
+}
 BOOL PVUHasMessageSound(void) { return NO; }
 void PVUChooseMessageSound(UIViewController *vc, void (^done)(void)) {}
 @implementation PVBookUI

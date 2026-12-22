@@ -1,7 +1,7 @@
 name: Chat composer
 on:
   push:
-    branches: [fix/composer-334, fix/wall-video-335, fix/glass-wallpaper-335, main]
+    branches: [feature/original-photos, fix/composer-334, fix/wall-video-335, fix/glass-wallpaper-335, main]
 permissions:
   contents: read
 jobs:

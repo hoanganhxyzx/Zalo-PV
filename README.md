@@ -12,6 +12,12 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.45
+
+- Trong chat cá nhân hoặc nhóm, chạm nút cặp → **Gửi ảnh gốc**. Chọn tối đa 10 ảnh, xem lại tên người nhận và dung lượng rồi xác nhận **Gửi tệp**. Người nhận tải tệp để có ảnh không bị PV nén lại.
+- Khi có quyền đọc ảnh đã chọn, PV lấy bản gốc trước chỉnh sửa. Nếu iOS chỉ cấp bản hiện tại, hộp xác nhận sẽ ghi rõ. Tệp có thể chứa vị trí chụp. Live Photo chỉ lấy ảnh tĩnh.
+- Nếu màn hình chat không nhận tệp trực tiếp, chọn **Lưu vào Tệp** rồi dùng chức năng gửi tệp của Zalo. Chế độ gửi ảnh trong album và quyền zCloud giữ nguyên.
+
 ## Bản 3.35.44
 
 - **Sticker không còn khung kính:** sticker đơn, cụm nhiều sticker và ảnh không kèm chữ hiện trong suốt như Zalo gốc. Khi trả lời tin khác thì vẫn có bong bóng.
