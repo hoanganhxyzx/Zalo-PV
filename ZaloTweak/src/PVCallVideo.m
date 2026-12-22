@@ -2,20 +2,64 @@
 #import "PVCallVideo.h"
 #import "PVLog.h"
 #import <AVFoundation/AVFoundation.h>
-#import <ReplayKit/ReplayKit.h>
 #import <UIKit/UIKit.h>
 #include <stdatomic.h>
 
 @implementation PVCallVideoPart
 @end
 
-static _Atomic(bool) gSmall;                     // a call made small is being kept
+// iOS's own screen capture gave white films: it takes the app's main window, and a call has
+// a window of its own above that. So the pictures are taken where Zalo draws and films them.
+static _Atomic(bool) gKeeping;                   // a call is being filmed
 static _Atomic(int) gWaiting;                    // pictures on their way to the writer
-static __weak PVCallVideo *gKeeper;              // main, and read under gSmall
+static __weak PVCallVideo *gKeeper;
 
 @interface PVCallVideo ()
-- (void)drawn:(CVPixelBufferRef)picture by:(const void *)drawer at:(CMTime)at;
+- (void)drawn:(CVPixelBufferRef)picture by:(const void *)drawer area:(double)area;
+- (void)own:(CVPixelBufferRef)picture turn:(int)turn;
 @end
+
+#pragma mark - Two pictures in one
+
+static BOOL twoPlanes(CVPixelBufferRef p) {
+    OSType kind = CVPixelBufferGetPixelFormatType(p);
+    return kind == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange || kind == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+}
+// Draws `from` over the box (x y w h, all even) of `to`, turned by quarter turns clockwise.
+// Brightness is brought to the range the film uses. Both are locked by the caller.
+static void place(CVPixelBufferRef to, size_t x, size_t y, size_t w, size_t h, CVPixelBufferRef from, int turn) {
+    BOOL full = CVPixelBufferGetPixelFormatType(from) == kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+    static uint8_t light[256], tint[256], same[256];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        for (int i = 0; i < 256; i++) {
+            light[i] = (uint8_t)(16 + i * 219 / 255); tint[i] = (uint8_t)(128 + (i - 128) * 224 / 255); same[i] = (uint8_t)i;
+        }
+    });
+    for (int plane = 0; plane < 2; plane++) {
+        int step = plane + 1;                    // colour has half the rows and columns, two bytes each
+        const uint8_t *src = CVPixelBufferGetBaseAddressOfPlane(from, plane);
+        uint8_t *dst = CVPixelBufferGetBaseAddressOfPlane(to, plane);
+        size_t ss = CVPixelBufferGetBytesPerRowOfPlane(from, plane), ds = CVPixelBufferGetBytesPerRowOfPlane(to, plane);
+        size_t sw = CVPixelBufferGetWidthOfPlane(from, plane), sh = CVPixelBufferGetHeightOfPlane(from, plane);
+        size_t bw = w / step, bh = h / step;
+        const uint8_t *map = !full ? same : plane ? tint : light;
+        if (!src || !dst || !sw || !sh) return;
+        for (size_t j = 0; j < bh; j++) {
+            uint8_t *row = dst + (y / step + j) * ds + x;
+            for (size_t i = 0; i < bw; i++) {
+                size_t u, v;                     // where this dot is in the picture as the camera left it
+                if (turn == 1) { u = j * sw / bh; v = sh - 1 - i * sh / bw; }
+                else if (turn == 3) { u = sw - 1 - j * sw / bh; v = i * sh / bw; }
+                else if (turn == 2) { u = sw - 1 - i * sw / bw; v = sh - 1 - j * sh / bh; }
+                else { u = i * sw / bw; v = j * sh / bh; }
+                const uint8_t *dot = src + v * ss + u * step;
+                if (plane) { row[2 * i] = map[dot[0]]; row[2 * i + 1] = map[dot[1]]; }
+                else row[i] = map[dot[0]];
+            }
+        }
+    }
+}
 
 @implementation PVCallVideo {
     NSURL *_folder;
@@ -25,15 +69,17 @@ static __weak PVCallVideo *gKeeper;              // main, and read under gSmall
     PVCallVideoPart *_part;
     CMTime _last;
     NSUInteger _frames;
+    int _w, _h, _failed;                         // one size for every part, as one track needs
     BOOL _open;
     NSMutableArray<PVCallVideoPart *> *_parts;
     dispatch_group_t _closing;
-    BOOL _wanted, _asking, _screen, _small;      // main: the screen is ours, the call's picture is
-    int _w, _h;                                  // one size for every part, as one track needs
-    BOOL _fromScreen;                            // on _q: which of the two may write now
-    int _failed;
-    const void *_drawer;                         // on _q: whose picture is kept, and since when
-    CFTimeInterval _seen;
+    const void *_drawer;                         // whose picture is kept, how large, since when
+    double _area;
+    CFTimeInterval _seen, _ownSeen;
+    CVPixelBufferRef _own;                       // this phone's camera, the last picture
+    int _ownTurn;
+    CVPixelBufferPoolRef _pool;
+    size_t _poolW, _poolH;
 }
 - (instancetype)initWithFolder:(NSURL *)folder {
     if (!(self = [super init])) return nil;
@@ -41,122 +87,105 @@ static __weak PVCallVideo *gKeeper;              // main, and read under gSmall
     _q = dispatch_queue_create("pv.call.video", DISPATCH_QUEUE_SERIAL);
     _parts = [NSMutableArray array];
     _closing = dispatch_group_create();
-    CGSize full = UIScreen.mainScreen.nativeBounds.size;   // upright, whichever way the phone is held
-    _w = 720;                                    // the call's own picture is no sharper than this
-    _h = full.width > 0 ? (int)(720 * full.height / full.width / 2) * 2 : 1560;
-    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
-    [nc addObserver:self selector:@selector(left) name:UIApplicationDidEnterBackgroundNotification object:nil];
-    [nc addObserver:self selector:@selector(back) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(left) name:UIApplicationDidEnterBackgroundNotification object:nil];
     return self;
 }
-- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    if (_own) CVPixelBufferRelease(_own);
+    if (_pool) CVPixelBufferPoolRelease(_pool);
+}
 
-- (BOOL)on { return _screen || _small; }
-- (void)start:(void (^)(BOOL))answer {
-    if (_screen || _asking) return;
-    RPScreenRecorder *screen = RPScreenRecorder.sharedRecorder;
-    if (!screen.available || screen.recording) {
-        PVLog(@"film: not available busy=%d", screen.recording);
-        if (answer) answer(NO);
-        return;
-    }
-    _wanted = _asking = YES;
-    screen.microphoneEnabled = NO;               // the call has the microphone
-    screen.cameraEnabled = NO;
-    __weak typeof(self) weak = self;
-    dispatch_async(_q, ^{ self->_open = self->_fromScreen = YES; self->_failed = 0; });
-    [screen startCaptureWithHandler:^(CMSampleBufferRef sample, RPSampleBufferType type, NSError *error) {
-        if (error || type != RPSampleBufferTypeVideo) return;
-        typeof(self) me = weak;
-        if (me) dispatch_sync(me->_q, ^{ if (me->_fromScreen) [me take:sample]; });
-    } completionHandler:^(NSError *error) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            typeof(self) me = weak;
-            if (!me) { if (!error) [RPScreenRecorder.sharedRecorder stopCaptureWithHandler:^(NSError *e) {}]; return; }
-            me->_asking = NO;
-            me->_screen = !error;
-            PVLog(@"film: asked code=%ld", (long)error.code);
-            if (error) me->_wanted = NO;
-            else if (!me->_wanted || UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) {
-                me->_screen = NO; [me giveBack];     // the call was over, or Zalo left, before the answer
-            }
-            if (answer) answer(me->_screen);
-        });
-    }];
+- (void)start {
+    if (_on) return;
+    _on = YES;
+    [self open];
+    gKeeper = self;
+    atomic_store(&gKeeping, true);
 }
 - (void)stop {
-    _wanted = NO;
-    [self pause];
-}
-- (void)pause {
-    if (!self.on) return;
-    if (_screen) [self giveBack];
-    atomic_store(&gSmall, false);
+    if (!_on) return;
+    _on = NO;
+    atomic_store(&gKeeping, false);
     [self close];
-    _screen = _small = NO;
+    dispatch_async(_q, ^{                        // the camera has few of these to give
+        if (self->_own) CVPixelBufferRelease(self->_own);
+        self->_own = NULL;
+    });
 }
-- (void)giveBack { [RPScreenRecorder.sharedRecorder stopCaptureWithHandler:^(NSError *error) {}]; }
+- (void)open { dispatch_async(_q, ^{ self->_open = YES; self->_failed = 0; }); }
+// iOS stops an encoder when its app is left: close what there is and go on with a new one.
 - (void)left {
-    if (!_wanted) return;
-    [self pause];
-    dispatch_async(_q, ^{ self->_open = YES; self->_fromScreen = NO; self->_failed = 0; self->_drawer = NULL; });   // after the screen's part is closed
-    _small = YES;
-    gKeeper = self;
-    atomic_store(&gSmall, true);
+    if (!_on) return;
+    [self close];
+    [self open];
 }
-- (void)back {
-    if (!_wanted || _screen) return;
-    [self pause];
-    [self start:nil];
-}
-// From Zalo's drawing thread. The writer works on its own queue: the call never waits for it.
-- (void)drawn:(CVPixelBufferRef)picture by:(const void *)drawer at:(CMTime)at {
+
+// From Zalo's drawing thread. The rest is done here: the call never waits for it.
+- (void)drawn:(CVPixelBufferRef)picture by:(const void *)drawer area:(double)area {
     CVPixelBufferRetain(picture);
     dispatch_async(_q, ^{
-        // A group call draws several people. One is kept, until that one has been gone a while.
+        // Several people in a group call, or two sizes of one: the largest on the screen is
+        // kept, and another only once that one has been gone a while.
         CFTimeInterval now = CACurrentMediaTime();
-        if (!self->_fromScreen && (!self->_drawer || self->_drawer == drawer || now - self->_seen > 1.5)) {
-            self->_drawer = drawer; self->_seen = now;
-            CMVideoFormatDescriptionRef kind = NULL;
-            CMSampleBufferRef sample = NULL;
-            CMSampleTimingInfo when = { kCMTimeInvalid, at, kCMTimeInvalid };
-            if (!CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, picture, &kind) &&
-                !CMSampleBufferCreateReadyWithImageBuffer(kCFAllocatorDefault, picture, kind, &when, &sample)) [self take:sample];
-            if (sample) CFRelease(sample);
-            if (kind) CFRelease(kind);
+        if (!self->_drawer || self->_drawer == drawer || now - self->_seen > 1.5 || area > self->_area * 1.2) {
+            self->_drawer = drawer; self->_area = area; self->_seen = now;
+            [self film:picture];
         }
         CVPixelBufferRelease(picture);
         atomic_fetch_sub(&gWaiting, 1);
     });
 }
+- (void)own:(CVPixelBufferRef)picture turn:(int)turn {
+    CVPixelBufferRetain(picture);
+    dispatch_async(_q, ^{
+        if (self->_own) CVPixelBufferRelease(self->_own);
+        self->_own = picture; self->_ownTurn = turn; self->_ownSeen = CACurrentMediaTime();
+        if (self->_ownSeen - self->_seen > 1.2) [self film:NULL];   // the other side shows nothing
+        atomic_fetch_sub(&gWaiting, 1);
+    });
+}
 
-// On _q.
-- (void)take:(CMSampleBufferRef)sample {
-    if (!_open || !CMSampleBufferDataIsReady(sample)) return;
-    CVImageBufferRef image = CMSampleBufferGetImageBuffer(sample);
-    CMTime at = CMSampleBufferGetPresentationTimeStamp(sample);
-    if (!image || !CMTIME_IS_NUMERIC(at)) return;
-    if (!_writer) {
-        NSDictionary *how = @{ AVVideoCodecKey : AVVideoCodecTypeH264, AVVideoWidthKey : @(_w), AVVideoHeightKey : @(_h),
-            AVVideoScalingModeKey : AVVideoScalingModeResizeAspect,
-            AVVideoCompressionPropertiesKey : @{ AVVideoAverageBitRateKey : @2000000, AVVideoMaxKeyFrameIntervalKey : @60, AVVideoExpectedSourceFrameRateKey : @30 } };
-        PVCallVideoPart *part = [PVCallVideoPart new];
-        part.url = [_folder URLByAppendingPathComponent:[NSString stringWithFormat:@"film-%@.mov", NSUUID.UUID.UUIDString]];
-        NSError *error = nil;
-        AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:part.url fileType:AVFileTypeQuickTimeMovie error:&error];
-        if (![writer canApplyOutputSettings:how forMediaType:AVMediaTypeVideo]) writer = nil;
-        AVAssetWriterInput *input = writer ? [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:how] : nil;
-        input.expectsMediaDataInRealTime = YES;
-        writer.movieFragmentInterval = CMTimeMake(2, 1);   // readable up to here if iOS or Zalo ends it
-        if (input && [writer canAddInput:input]) [writer addInput:input]; else writer = nil;
-        if (![writer startWriting]) { _open = NO; PVLog(@"film: cannot write code=%ld", (long)(error ?: writer.error).code); return; }
-        [writer startSessionAtSourceTime:at];
-        double now = CMTimeGetSeconds(CMClockGetTime(CMClockGetHostTimeClock())), first = CMTimeGetSeconds(at);
-        part.start = fabs(now - first) < 5 ? first : now;
-        _writer = writer; _input = input; _part = part; _last = kCMTimeInvalid; _frames = 0;
+// On _q. The other side's picture with this phone's own in the corner, or the latter alone.
+- (void)film:(CVPixelBufferRef)picture {
+    CMTime at = CMClockGetTime(CMClockGetHostTimeClock());
+    if (!_open || (_writer && CMTIME_IS_VALID(_last) && CMTimeGetSeconds(CMTimeSubtract(at, _last)) < 1.0 / 31)) return;
+    CVPixelBufferRef own = _own && CACurrentMediaTime() - _ownSeen < .7 && twoPlanes(_own) ? _own : NULL;
+    if (picture && !twoPlanes(picture)) own = NULL;
+    if (!picture && !own) return;
+    if (!own) { [self write:picture at:at]; return; }
+    size_t ow = CVPixelBufferGetWidth(own), oh = CVPixelBufferGetHeight(own);
+    if (_ownTurn & 1) { size_t t = ow; ow = oh; oh = t; }
+    size_t w = picture ? CVPixelBufferGetWidth(picture) & ~(size_t)1 : ow & ~(size_t)1;
+    size_t h = picture ? CVPixelBufferGetHeight(picture) & ~(size_t)1 : oh & ~(size_t)1;
+    if (w < 32 || h < 32) return;
+    if (!_pool || _poolW != w || _poolH != h) {
+        if (_pool) CVPixelBufferPoolRelease(_pool);
+        _pool = NULL;
+        NSDictionary *kind = @{ (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange),
+            (id)kCVPixelBufferWidthKey : @(w), (id)kCVPixelBufferHeightKey : @(h), (id)kCVPixelBufferIOSurfacePropertiesKey : @{} };
+        if (CVPixelBufferPoolCreate(kCFAllocatorDefault, NULL, (__bridge CFDictionaryRef)kind, &_pool)) { _pool = NULL; return; }
+        _poolW = w; _poolH = h;
     }
-    if (CMTIME_IS_VALID(_last) && CMTimeGetSeconds(CMTimeSubtract(at, _last)) < 1.0 / 31) return;
-    if (_writer.status == AVAssetWriterStatusFailed) {   // iOS stops an encoder when an app is left: begin again
+    CVPixelBufferRef both = NULL;
+    if (CVPixelBufferPoolCreatePixelBuffer(kCFAllocatorDefault, _pool, &both)) return;
+    CVPixelBufferLockBaseAddress(both, 0);
+    CVPixelBufferLockBaseAddress(own, kCVPixelBufferLock_ReadOnly);
+    if (picture) {
+        CVPixelBufferLockBaseAddress(picture, kCVPixelBufferLock_ReadOnly);
+        place(both, 0, 0, w, h, picture, 0);
+        CVPixelBufferUnlockBaseAddress(picture, kCVPixelBufferLock_ReadOnly);
+        size_t bw = (size_t)(MIN(w, h) * .3) & ~(size_t)1, bh = (bw * oh / ow) & ~(size_t)1, gap = (size_t)(MIN(w, h) * .03) & ~(size_t)1;
+        if (bw >= 16 && bh >= 16 && bh + gap < h) place(both, w - bw - gap, gap, bw, bh, own, _ownTurn);
+    } else place(both, 0, 0, w, h, own, _ownTurn);
+    CVPixelBufferUnlockBaseAddress(own, kCVPixelBufferLock_ReadOnly);
+    CVPixelBufferUnlockBaseAddress(both, 0);
+    [self write:both at:at];
+    CVPixelBufferRelease(both);
+}
+- (void)write:(CVPixelBufferRef)picture at:(CMTime)at {
+    if (!_writer && ![self beginWith:picture at:at]) return;
+    if (_writer.status == AVAssetWriterStatusFailed) {   // begin again
         PVLog(@"film: stopped frames=%lu code=%ld", (unsigned long)_frames, (long)_writer.error.code);
         if (_frames) [_parts addObject:_part];
         _writer = nil; _input = nil; _part = nil;
@@ -164,11 +193,47 @@ static __weak PVCallVideo *gKeeper;              // main, and read under gSmall
         return;
     }
     if (_writer.status != AVAssetWriterStatusWriting || !_input.readyForMoreMediaData) return;
-    if ([_input appendSampleBuffer:sample]) { _last = at; _frames++; }
+    CMVideoFormatDescriptionRef kind = NULL;
+    CMSampleBufferRef sample = NULL;
+    CMSampleTimingInfo when = { kCMTimeInvalid, at, kCMTimeInvalid };
+    if (!CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, picture, &kind) &&
+        !CMSampleBufferCreateReadyWithImageBuffer(kCFAllocatorDefault, picture, kind, &when, &sample) && [_input appendSampleBuffer:sample]) { _last = at; _frames++; }
+    if (sample) CFRelease(sample);
+    if (kind) CFRelease(kind);
+}
+- (BOOL)beginWith:(CVPixelBufferRef)picture at:(CMTime)at {
+    size_t w = CVPixelBufferGetWidth(picture), h = CVPixelBufferGetHeight(picture);
+    if (!_w) {                                   // the first picture settles it; later ones are fitted in
+        double k = 720.0 / MIN(w, h);
+        _w = (int)(w * k / 2) * 2; _h = (int)(h * k / 2) * 2;
+        if (MAX(_w, _h) > 1600) { _w = w > h ? 1280 : 720; _h = w > h ? 720 : 1280; }
+    }
+    NSDictionary *how = @{ AVVideoCodecKey : AVVideoCodecTypeH264, AVVideoWidthKey : @(_w), AVVideoHeightKey : @(_h),
+        AVVideoScalingModeKey : AVVideoScalingModeResizeAspect,
+        AVVideoCompressionPropertiesKey : @{ AVVideoAverageBitRateKey : @2000000, AVVideoMaxKeyFrameIntervalKey : @60, AVVideoExpectedSourceFrameRateKey : @30 } };
+    PVCallVideoPart *part = [PVCallVideoPart new];
+    part.url = [_folder URLByAppendingPathComponent:[NSString stringWithFormat:@"film-%@.mov", NSUUID.UUID.UUIDString]];
+    part.start = CMTimeGetSeconds(at);
+    NSError *error = nil;
+    AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:part.url fileType:AVFileTypeQuickTimeMovie error:&error];
+    if (![writer canApplyOutputSettings:how forMediaType:AVMediaTypeVideo]) writer = nil;
+    AVAssetWriterInput *input = writer ? [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:how] : nil;
+    input.expectsMediaDataInRealTime = YES;
+    writer.movieFragmentInterval = CMTimeMake(2, 1);   // readable up to here if iOS or Zalo ends it
+    if (input && [writer canAddInput:input]) [writer addInput:input]; else writer = nil;
+    if (![writer startWriting]) {
+        PVLog(@"film: cannot write code=%ld", (long)(error ?: writer.error).code);
+        if (++_failed > 5) _open = NO;
+        return NO;
+    }
+    [writer startSessionAtSourceTime:at];
+    PVLog(@"film: begins %zux%zu as %dx%d own=%d", w, h, _w, _h, _own != NULL);
+    _writer = writer; _input = input; _part = part; _last = kCMTimeInvalid; _frames = 0;
+    return YES;
 }
 - (void)close {
     dispatch_group_enter(_closing);
-    BOOL small = _small;
+    BOOL small = UIApplication.sharedApplication.applicationState == UIApplicationStateBackground;
     dispatch_async(_q, ^{
         self->_open = NO;
         AVAssetWriter *writer = self->_writer;
@@ -244,13 +309,18 @@ static __weak PVCallVideo *gKeeper;              // main, and read under gSmall
 }
 @end
 
-BOOL PVCallPictureWanted(void) { return atomic_load_explicit(&gSmall, memory_order_relaxed); }
-void PVCallPicture(const void *drawer, CVPixelBufferRef picture) {
-    if (!picture || !PVCallPictureWanted()) return;
-    PVCallVideo *keeper = gKeeper;
-    if (!keeper) return;
-    if (atomic_fetch_add(&gWaiting, 1) >= 3) { atomic_fetch_sub(&gWaiting, 1); return; }   // behind: leave this one out
-    [keeper drawn:picture by:drawer at:CMClockGetTime(CMClockGetHostTimeClock())];
+BOOL PVCallPictureWanted(void) { return atomic_load_explicit(&gKeeping, memory_order_relaxed); }
+static PVCallVideo *keeper(void) {
+    PVCallVideo *one = PVCallPictureWanted() ? gKeeper : nil;
+    if (!one) return nil;
+    if (atomic_fetch_add(&gWaiting, 1) >= 4) { atomic_fetch_sub(&gWaiting, 1); return nil; }   // behind: leave this one out
+    return one;
+}
+void PVCallPicture(const void *drawer, CVPixelBufferRef picture, double area) {
+    if (picture) [keeper() drawn:picture by:drawer area:area];
+}
+void PVCallOwnPicture(CVPixelBufferRef picture, int turn) {
+    if (picture) [keeper() own:picture turn:turn];
 }
 CVPixelBufferRef PVCallPictureFromPlanes(const uint8_t *const planes[3], const size_t strides[3], size_t width, size_t height) {
     CVPixelBufferRef out = NULL;

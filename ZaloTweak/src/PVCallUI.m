@@ -20,6 +20,7 @@
 #import "PVLog.h"
 #import "PVDiagnostics.h"
 #import "PVRecorder.h"
+#import "PVCallGuard.h"
 #import "PVListen.h"
 #import "PVAutoReply.h"
 #import "PVBook.h"
@@ -32,7 +33,7 @@
 #import "PVExtras.h"
 #import "PVUtility.h"
 
-NSString *PVVersion(void) { return @"3.35.56"; }
+NSString *PVVersion(void) { return @"3.35.57"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -108,7 +109,7 @@ static void PVAskRecord(UIViewController *from, void (^done)(BOOL on)) {
 }
 static void PVAskFilm(UIViewController *from, void (^done)(BOOL on)) {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Bật ghi hình cuộc gọi video?"
-        message:@"Cuộc gọi video được ghi cả hình lẫn tiếng, kèm tiếng bíp báo cho đầu bên kia. iOS sẽ hỏi cho phép ghi màn hình Zalo khi cuộc gọi bắt đầu. Hình ảnh của người khác là dữ liệu cá nhân: hãy báo cho họ và không chia sẻ khi chưa được đồng ý."
+        message:@"Cuộc gọi video được ghi cả hình lẫn tiếng, kèm tiếng bíp báo cho đầu bên kia. Hình ảnh của người khác là dữ liệu cá nhân: hãy báo cho họ và không chia sẻ khi chưa được đồng ý."
         preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { done(NO); }]];
     [a addAction:[UIAlertAction actionWithTitle:@"Bật" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
@@ -260,7 +261,7 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 5 : MAX(1, (NSInteger)_items.count); }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 0 ? @"Cài đặt" : @"Bản ghi trên máy"; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"Khi bật, mỗi cuộc gọi Zalo được ghi lại từ lúc kết nối đến lúc cúp máy. Đầu bên kia nghe hai tiếng bíp báo cuộc gọi đang được ghi. Hãy báo cho người nghe và chỉ dùng bản ghi đúng mục đích. Bản ghi quá số ngày đã chọn tự bị xoá; khi vượt dung lượng, bản cũ nhất bị ghi đè. Ghi hình lấy những gì hiện trên màn hình Zalo trong lúc gọi, khoảng 15 MB mỗi phút; khi cuộc gọi thu nhỏ trên app khác thì ghi hình người bên kia.";
+    if (s == 0) return @"Khi bật, mỗi cuộc gọi Zalo được ghi lại từ lúc kết nối đến lúc cúp máy. Đầu bên kia nghe hai tiếng bíp báo cuộc gọi đang được ghi. Hãy báo cho người nghe và chỉ dùng bản ghi đúng mục đích. Bản ghi quá số ngày đã chọn tự bị xoá; khi vượt dung lượng, bản cũ nhất bị ghi đè. Ghi hình lấy hình người bên kia, kèm hình của bạn ở góc, khoảng 15 MB mỗi phút; thu nhỏ cuộc gọi trên app khác vẫn ghi tiếp.";
     return @"Chạm để nghe hoặc chia sẻ. Vuốt sang trái để xoá nhanh, hoặc bấm \"Chọn\" ở góc trên để xoá nhiều bản / xoá hết. Bản ghi chỉ nằm trên iPhone này.";
 }
 
@@ -352,8 +353,12 @@ static void PVAskReply(UIViewController *from, void (^done)(BOOL on)) {
         if (r.video) {
             AVPlayerViewController *movie = [AVPlayerViewController new];
             movie.player = [AVPlayer playerWithURL:r.file];
+            movie.modalPresentationStyle = UIModalPresentationFullScreen;
             PVPresentDetached(movie,nil);
-            [movie.player play];
+            dispatch_async(PVAudioQueue(), ^{    // a call leaves the sound set up for talking
+                if (!PVCallNear()) [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback error:nil];
+                dispatch_async(dispatch_get_main_queue(), ^{ [movie.player play]; });
+            });
             return;
         }
         PVListen *player = [[PVListen alloc] initWithFile:r.file name:r.name date:r.date canPlay:^BOOL{
@@ -909,7 +914,7 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
 - (void)pillTapped {
     UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Đang ghi âm cuộc gọi" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     BOOL film = PVRecorder.shared.filming;
-    [s addAction:[UIAlertAction actionWithTitle:film ? @"Dừng ghi hình, vẫn ghi tiếng" : @"Ghi cả hình" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+    if (film || PVCallHasVideo()) [s addAction:[UIAlertAction actionWithTitle:film ? @"Dừng ghi hình, vẫn ghi tiếng" : @"Ghi cả hình" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         [PVRecorder.shared film:!film];
     }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Dừng ghi cuộc này" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {

@@ -13,7 +13,6 @@
 #import "PVLog.h"
 #import "PVCallGuard.h"
 #import "PVCallVideo.h"
-#import "PVBookUI.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <CallKit/CallKit.h>
@@ -270,16 +269,11 @@ static double PVSeconds(uint64_t machDelta) {
     if (!_call) return;
     _filmTried = YES;                            // the choice made by hand holds for this call
     if (on && !_film) _film = [[PVCallVideo alloc] initWithFolder:_work];
-    if (!on) [_film stop];
-    else [_film start:^(BOOL given) {
-        if (!given) [PVBookUI toast:@"iOS chưa cho ghi màn hình. Vẫn ghi tiếng."];
-        [NSNotificationCenter.defaultCenter postNotificationName:PVRecorderDidChange object:self];
-    }];
+    if (on) [_film start]; else [_film stop];
     [NSNotificationCenter.defaultCenter postNotificationName:PVRecorderDidChange object:self];
 }
 - (void)filmIfVideo {
-    if (_filmTried || !_heard || ![NSUserDefaults.standardUserDefaults boolForKey:PVRecKeyVideo] ||
-        UIApplication.sharedApplication.applicationState != UIApplicationStateActive || !PVCallHasVideo()) return;
+    if (_filmTried || !_heard || ![NSUserDefaults.standardUserDefaults boolForKey:PVRecKeyVideo] || !PVCallHasVideo()) return;
     [self film:YES];
 }
 - (void)stopCurrent { if (_call) [self finish]; }

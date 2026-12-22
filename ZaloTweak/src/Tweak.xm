@@ -42,6 +42,8 @@
 #import "PVLog.h"
 #import "PVCallVideo.h"
 #import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
+#import <AVFoundation/AVFoundation.h>
 #import "PVStyle.h"
 #import <AVFoundation/AVFoundation.h>
 
@@ -1913,22 +1915,35 @@ static _Atomic double gStickerAt = -1000;
 
 // The steps Zalo takes with iOS's call screen, with the time each one held the app. When
 // a call freezes, the log ends at the step that never came back.
-// The other side's picture while the call is small over another app, for PVCallVideo.
+// The pictures of a call that is being filmed, for PVCallVideo.
+static __thread double gDrawn;                   // dots of the layer being drawn to
+static double PVDots(id layer) {
+    CGSize size = [layer isKindOfClass:CAMetalLayer.class] ? ((CAMetalLayer *)layer).drawableSize : CGSizeZero;
+    return size.width * size.height;
+}
 %hook ZRTCNV12MetalRenderer
+- (BOOL)renderFrame:(void *)frame to:(id)layer {
+    if (PVCallPictureWanted()) gDrawn = PVDots(layer);
+    return %orig;
+}
 - (void *)createTextureFromPixelBuffer:(void *)picture pixelFormat:(unsigned long long)format planeIndex:(unsigned long long)plane {
-    if (plane == 0 && PVCallPictureWanted()) PVCallPicture((__bridge const void *)self, (CVPixelBufferRef)picture);
+    if (plane == 0 && PVCallPictureWanted()) PVCallPicture((__bridge const void *)self, (CVPixelBufferRef)picture, gDrawn);
     return %orig;
 }
 %end
 static __thread struct { int count; const uint8_t *from[3]; size_t stride[3], width, height; } gPlanes;
 %hook ZRTCI420MetalRenderer
+- (BOOL)renderFrame:(void *)frame to:(id)layer {
+    if (PVCallPictureWanted()) gDrawn = PVDots(layer);
+    return %orig;
+}
 - (BOOL)copyTextureDataFromFrame:(const void *)frame {
     if (!PVCallPictureWanted()) return %orig;
     gPlanes.count = 1;                           // 1 + the planes seen; 0 is off
     BOOL done = %orig;
     if (gPlanes.count == 4) {                    // the frame still holds its planes here
         CVPixelBufferRef picture = PVCallPictureFromPlanes(gPlanes.from, gPlanes.stride, gPlanes.width, gPlanes.height);
-        if (picture) { PVCallPicture((__bridge const void *)self, picture); CVPixelBufferRelease(picture); }
+        if (picture) { PVCallPicture((__bridge const void *)self, picture, gDrawn); CVPixelBufferRelease(picture); }
     }
     gPlanes.count = 0;
     return done;
@@ -1941,6 +1956,17 @@ static __thread struct { int count; const uint8_t *from[3]; size_t stride[3], wi
         gPlanes.count = n + 1;
     }
     return %orig;
+}
+%end
+
+%hook RTCVideoCaptureIosObjC
+- (void)captureOutput:(id)output didOutputSampleBuffer:(CMSampleBufferRef)sample fromConnection:(AVCaptureConnection *)connection {
+    if (sample && PVCallPictureWanted()) {
+        // Zalo may leave the camera's picture lying on its side and turn it later.
+        AVCaptureVideoOrientation way = connection.videoOrientation;
+        PVCallOwnPicture(CMSampleBufferGetImageBuffer(sample), way == AVCaptureVideoOrientationPortrait ? 0 : way == AVCaptureVideoOrientationPortraitUpsideDown ? 2 : 1);
+    }
+    %orig;
 }
 %end
 

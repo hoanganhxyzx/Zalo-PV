@@ -34,7 +34,7 @@ extern NSString *const PVRecorderDidChange; // posted on main when state or the 
 @property (nonatomic, readonly) NSString *currentName;
 - (void)noteCall:(NSUUID *)uuid name:(NSString *)name; // CallKit caller name
 @property (nonatomic, readonly) BOOL filming;
-- (void)film:(BOOL)on;               // Zalo's screen along with the sound, for this call
+- (void)film:(BOOL)on;               // the picture along with the sound, for this call
 - (void)filmIfVideo;                 // once a call, when it has a picture and the switch is on
 - (void)stopCurrent;                 // stop this call's recording early (keeps what was captured)
 - (NSArray<PVRecording *> *)recordings;

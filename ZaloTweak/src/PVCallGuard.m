@@ -183,6 +183,7 @@ static void mix(void) {
 // and Zalo is asked for its own restart, which it only does for a connected call.
 static _Atomic bool gHurt, gMending;
 static _Atomic int gMends;                       // for this call
+static const long PVOtherFirst = 561017449;      // "!pri": a call of another app has the sound
 static void mend(double wait) {
     if (atomic_load(&gMends) >= 6 || atomic_exchange(&gMending, true)) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -196,7 +197,13 @@ static void mend(double wait) {
         mix();
         NSError *error = nil;
         BOOL on = [AVAudioSession.sharedInstance setActive:YES error:&error];
-        noteState(@"mending, session", on ? 0 : (long)error.code);
+        // While a call in Messenger has the sound every try fails, and six of them were used up
+        // before it was over: the message then stayed. Waiting for its end costs no try.
+        BOOL wait = !on && error.code == PVOtherFirst;
+        static _Atomic bool waiting;
+        if (wait) atomic_fetch_sub(&gMends, 1);
+        if (!wait || !atomic_exchange(&waiting, true)) noteState(@"mending, session", on ? 0 : (long)error.code);
+        if (!wait) atomic_store(&waiting, false);
         if (on) {
             atomic_store(&gHurt, false);         // Zalo reports it again if it is still so
             ((void (*)(id, SEL))objc_msgSend)(me, again);
@@ -227,7 +234,9 @@ static void listenForHurt(void) {
     }];
     // iOS does not always tell when an interruption is over.
     [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
-        if (atomic_load(&gHurt) && liveCall()) mend(.5);
+        if (!atomic_load(&gHurt) || !liveCall()) return;
+        if (atomic_load(&gMends) > 4) atomic_store(&gMends, 4);   // back in front, where it can work
+        mend(.5);
     }];
     [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
         if (liveCall() && talking()) dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ mix(); });

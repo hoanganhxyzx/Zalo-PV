@@ -12,6 +12,12 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.57
+
+- **Bản ghi hình bị trắng:** cách quay màn hình của iOS chỉ lấy cửa sổ chính của Zalo, không lấy cửa sổ cuộc gọi. Giờ ghi thẳng hình người bên kia, kèm hình của bạn ở góc; không còn bảng hỏi quyền ghi màn hình, và thu nhỏ cuộc gọi vẫn ghi tiếp.
+- **"Loa của bạn bị lỗi" sau khi có cuộc gọi Messenger chen vào:** Zalỏ chờ cuộc kia xong rồi bật lại tiếng, không dùng hết lượt thử giữa chừng.
+- Cuộc gọi dính trên Dynamic Island: đã xác nhận iOS nhả cuộc gọi sau khi Zalỏ đăng ký lại.
+
 ## Bản 3.35.56
 
 - **Ép gửi ảnh gốc** giờ gửi thành ảnh trong chat, không phải tệp. HD của Zalo thu ảnh còn 2560 điểm ảnh; bật mục này thì ảnh giữ đủ độ phân giải của máy và gần như không nén, trong giới hạn dung lượng máy chủ cho phép. Cần đúng từng byte thì vẫn dùng nút cặp → Gửi ảnh gốc (dạng tệp).
