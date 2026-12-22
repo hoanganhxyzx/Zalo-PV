@@ -159,11 +159,16 @@ static UIImage *glassSample(UIImage *image) {
 }
 - (void)useMotionGlass:(BOOL)moving {
     // Keep a native surface, remade when the backdrop starts or stops moving.
-    if (_moving != moving) {
-        _moving = moving;
-        [_real removeFromSuperview]; _real = nil;
+    // Only a backdrop that starts moving needs it: one that stops stays right. The
+    // old surface leaves after the new one is drawn, or the pill blinks.
+    if (moving && !_moving) {
+        UIView *old = _real;
+        _real = nil;
         [self rim];
+        [self useGlass];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.12*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ [old removeFromSuperview]; });
     }
+    if (moving) _moving = YES;
     [self useGlass];
 }
 - (void)useGlass {
@@ -747,6 +752,8 @@ static UIImage *wallImage(NSURL *url) {
 @property(nonatomic,strong) UIImage *sample;
 @property(nonatomic,strong) UIView *previous;
 @property(nonatomic,strong) PVPane *search;
+@property(nonatomic,weak) UIView *searchBar, *searchWords;   // the header row that has the glass, and its prompt
+@property(nonatomic) CFTimeInterval wordsSeen, signsSeen;
 @property(nonatomic,strong) NSArray<PVPane *> *discs;   // one round glass per header button
 @property(nonatomic,strong) NSMapTable<UIView *,UIColor *> *colors, *layerColors, *tints;
 @property(nonatomic,strong) NSMapTable<CALayer *,id> *sublayerColors;
@@ -1446,10 +1453,13 @@ static void watchSearch(void) {
         [center addObserverForName:UITextFieldTextDidEndEditingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
             if (note.object != editingSearch) return;
             editingSearch = nil;
-            dispatch_async(dispatch_get_main_queue(),^{
-                for (UIViewController *vc in tabs.allObjects)
-                    if (vc.viewIfLoaded.window) [vc.view setNeedsLayout];
-            });
+            // Quick search slides away for a while after the keyboard has gone.
+            for (NSNumber *wait in @[ @0.0, @0.12, @0.3, @0.6 ])
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(wait.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+                    if (editingSearch) return;
+                    for (UIViewController *vc in tabs.allObjects)
+                        if (vc.viewIfLoaded.window) [vc.view setNeedsLayout];
+                });
         }];
     });
 }
@@ -1460,6 +1470,7 @@ BOOL PVXSearchIsEditing(UIViewController *vc) {
     return hasTopTextInput(vc.viewIfLoaded, w, 0);
 }
 // Only a passive search prompt in the top strip is eligible for added glass.
+static __weak UIView *foundWords;   // the prompt the last searchHost went by
 static UIView *searchHost(UIView *v, CGFloat width, int depth) {
     if (!v || depth > 5 || v.hidden || [v isKindOfClass:PVPane.class] || [v isKindOfClass:UIImageView.class]) return nil;
     if ([v isKindOfClass:UIScrollView.class] && ![v isKindOfClass:UISearchBar.class]) return nil;
@@ -1473,7 +1484,10 @@ static UIView *searchHost(UIView *v, CGFloat width, int depth) {
         UIView *host = v.superview;
         while (host && host.bounds.size.height <= 112) {
             if (host.bounds.size.width >= width*.84 && host.bounds.size.height >= 34 &&
-                ![host isKindOfClass:UIVisualEffectView.class] && ![host isKindOfClass:UIStackView.class]) return host;
+                ![host isKindOfClass:UIVisualEffectView.class] && ![host isKindOfClass:UIStackView.class]) {
+                foundWords = v;
+                return host;
+            }
             host = host.superview;
         }
         return nil;
@@ -1548,6 +1562,9 @@ static void dropStray(UIView *v, UIWindow *w, CGRect row, UIView *host, int dept
             continue;
         }
         CGRect r = [c convertRect:c.bounds toView:w];
+        // The glass of a screen sliding past, or of the tab being left, is its own.
+        CGRect home = [c.superview convertRect:c.superview.bounds toView:w];
+        if (ours && home.size.width >= w.bounds.size.width*.84 && fabs(home.origin.x) > 1) continue;
         if (c.hidden || r.size.width < w.bounds.size.width*.6 || r.size.height < 28 || r.size.height > 66 ||
             fabs(CGRectGetMidY(r)-CGRectGetMidY(row)) > 14) continue;
         static int logged;
@@ -1557,13 +1574,46 @@ static void dropStray(UIView *v, UIWindow *w, CGRect row, UIView *host, int dept
         else [c removeFromSuperview];
     }
 }
+// The row found before is still the search row. Looking it up again by its words
+// and place on every layout lost it while the list was pulled down (the row slides
+// past the limit), while a tab was changing and whenever Zalo swapped the words
+// for another suggestion, and the glass went off and on.
+static UIView *knownSearchBar(UIViewController *vc, PVSurfaceState *state) {
+    UIView *host = state.searchBar;
+    if (!host || !state.search || host.hidden || host.alpha < .05 || !host.window || host.window != vc.view.window) return nil;
+    if (host.bounds.size.width < vc.view.bounds.size.width*.84 || host.bounds.size.height < 34) return nil;
+    CFTimeInterval now = CACurrentMediaTime();
+    UIView *words = state.searchWords;
+    BOOL there = words.window && [words isDescendantOfView:host];
+    for (UIView *v = words; there && v && v != host; v = v.superview) if (v.hidden || v.alpha < .05) there = NO;
+    if (there) state.wordsSeen = now;
+    // The words fade out and in when they change; a header given another job
+    // (choosing chats, a title) stays without them.
+    return now - state.wordsSeen < .8 ? host : nil;
+}
 static void applySearch(UIViewController *vc, PVSurfaceState *state) {
     CGFloat w = vc.view.bounds.size.width;
-    UIView *host = searchHost(vc.view,w,0);
-    if (!host && vc.navigationController.topViewController == vc)
-        host = searchHost(vc.navigationController.navigationBar,w,0);
-
-    if (!host || host.bounds.size.width < 265 || PVXSearchIsEditing(vc)) { dropHeader(state); return; }
+    if (PVXSearchIsEditing(vc)) { dropHeader(state); return; }
+    UIView *host = knownSearchBar(vc,state);
+    BOOL known = host != nil;
+    if (!host) {
+        foundWords = nil;
+        host = searchHost(vc.view,w,0);
+        if (!host && vc.navigationController.topViewController == vc)
+            host = searchHost(vc.navigationController.navigationBar,w,0);
+        if (host) { state.searchBar = host; state.searchWords = foundWords; state.wordsSeen = CACurrentMediaTime(); }
+    }
+    if (!host || host.bounds.size.width < 265) { dropHeader(state); state.searchBar = nil; return; }
+    if (known && CACurrentMediaTime()-state.wordsSeen > .01) {
+        // Words gone just now: look again once the wait is over.
+        __weak UIViewController *weak = vc;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.85*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            UIViewController *page = weak;
+            if (page.viewIfLoaded.window) [page.view setNeedsLayout];
+        });
+    }
+    // Stretched by a pull: the glass keeps its place in the row until it settles.
+    if (known && host.bounds.size.height > 112 && state.search.superview == host) return;
     if (![host isKindOfClass:UINavigationBar.class]) {
         [state clearPanel:host];
         clearShells(state,host,host.bounds.size.width,0);
@@ -1601,10 +1651,22 @@ static void applySearch(UIViewController *vc, PVSurfaceState *state) {
     CGFloat midY = 0, spacing = 56;
     for (UIControl *button in buttons) {
         CGRect glyph = [button convertRect:PVGlassGlyphRect(button) toView:host];
-        CGPoint at = CGPointMake(CGRectGetMidX(glyph),CGRectGetMidY(glyph));
+        CGPoint at = CGPointMake(round(CGRectGetMidX(glyph)*2)/2,round(CGRectGetMidY(glyph)*2)/2);
         if (signs.count) spacing = MIN(spacing,at.x-signs.lastObject.CGPointValue.x);
         midY += at.y;
         [signs addObject:[NSValue valueWithCGPoint:at]];
+    }
+    // A tab's icons load a moment after its header. Fewer signs than a moment ago is
+    // a passing state: wait for it rather than stretch the capsule and shrink it back.
+    CFTimeInterval clock = CACurrentMediaTime();
+    if (signs.count >= discs.count) state.signsSeen = clock;
+    else if (capsule.superview == host && clock-state.signsSeen < .5) {
+        __weak UIViewController *weak = vc;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.55*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            UIViewController *page = weak;
+            if (page.viewIfLoaded.window) [page.view setNeedsLayout];
+        });
+        return;
     }
     // Every circle and the capsule share one height and one centre line.
     CGFloat side = MAX(34,MIN(40,spacing-7));
@@ -1651,7 +1713,12 @@ static void applySearch(UIViewController *vc, PVSurfaceState *state) {
     UIView *own = named(host,@"GlobalSearchTextField",4);
     if (own) dropBacking(own);
     UIWindow *window = host.window;
-    if (window) {
+    // A walk through the window: when something changed or twice a second, and never
+    // in the middle of a transition, when two screens are up at once.
+    static char strayKey;
+    BOOL due = CACurrentMediaTime()-[objc_getAssociatedObject(host,&strayKey) doubleValue] > .5;
+    if (window && (due || !known) && !vc.transitionCoordinator && !vc.navigationController.transitionCoordinator) {
+        objc_setAssociatedObject(host,&strayKey,@(CACurrentMediaTime()),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         int left = 500;
         dropStray(window,window,[host convertRect:field toView:window],host,0,&left);
     }
@@ -2989,6 +3056,8 @@ void PVXSurfaceReturned(UIViewController *vc) {
 
 BOOL PVXHasSearchGlass(UIViewController *vc) {
     PVSurfaceState *state = objc_getAssociatedObject(vc,&rootKey);
+    // While you type, the tab's row is only waiting: no round pills on it meanwhile.
+    if (state.searchBar.window && PVXListGlassActive(vc) && tabPage(vc)) return YES;
     return state.search.superview != nil || (PVXListGlassActive(vc) && tabPage(vc) && vc.viewIfLoaded.bounds.size.width < 265);
 }
 
