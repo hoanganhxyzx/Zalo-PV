@@ -3,6 +3,7 @@
 // voice or video is kept even when Zalo's own downloader never answers.
 #import "PVKeep.h"
 #import "PVMedia.h"
+#import "PVGlass.h"
 #import "../ZaloCompat/PVPushMedia.h"
 #import "../ZaloCompat/PVPromo.h"
 
@@ -36,6 +37,32 @@ static TestChat *chat(unsigned long long type, long long number, NSString *file)
     c.richMsgNormal = [TestRich new];
     c.richMsgNormal.href = [@"http://127.0.0.1:8765/" stringByAppendingString:file];
     return c;
+}
+
+static UIView *labelled(UIView *v, NSString *label) {
+    if ([v isKindOfClass:UIButton.class] && [v.accessibilityLabel isEqualToString:label]) return v;
+    for (UIView *s in v.subviews) { UIView *f = labelled(s, label); if (f) return f; }
+    return nil;
+}
+static NSUInteger pieces(UIView *v) { NSUInteger n = 1; for (UIView *s in v.subviews) n += pieces(s); return n; }
+// The close button of a kept picture is one round piece, and the header glass adds no second ring.
+static void viewerCheck(void (^done)(NSString *wrong)) {
+    UIViewController *v = [NSClassFromString(@"PVKeepViewer") new], *old = nil;
+    [v setValue:[NSURL fileURLWithPath:@"/none.jpg"] forKey:@"file"]; [v setValue:@"photo" forKey:@"kind"];
+    [v setValue:@"Lan" forKey:@"who"]; [v setValue:@"Ảnh" forKey:@"when"];
+    UIWindow *w = nil;
+    for (UIScene *s in UIApplication.sharedApplication.connectedScenes) if ([s isKindOfClass:UIWindowScene.class]) w = ((UIWindowScene *)s).windows.firstObject ?: w;
+    old = w.rootViewController; w.rootViewController = v; [w layoutIfNeeded];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+        UIView *close = labelled(v.view, @"Đóng");
+        CGSize size = close.bounds.size;
+        NSUInteger before = pieces(v.view);
+        PVGlassHeader(v); [w layoutIfNeeded];
+        NSUInteger after = pieces(v.view);
+        w.rootViewController = old;
+        done(!close || fabs(size.width - 44) > .5 || fabs(size.height - 44) > .5 ? [@"viewer close button: " stringByAppendingString:NSStringFromCGSize(size)]
+            : before != after ? @"viewer close button got a second ring" : nil);
+    });
 }
 
 // done: nil when all is well, else what went wrong.
@@ -75,6 +102,6 @@ void keepCheck(void (^done)(NSString *wrong)) {
     }
     __block BOOL over = NO;
     void (^finish)(NSString *) = ^(NSString *w) { if (over) return; over = YES; done(w); };
-    dispatch_group_notify(g, dispatch_get_main_queue(), ^{ finish(wrong); });
+    dispatch_group_notify(g, dispatch_get_main_queue(), ^{ if (wrong) finish(wrong); else viewerCheck(finish); });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ finish(@"no answer in 15 seconds"); });
 }

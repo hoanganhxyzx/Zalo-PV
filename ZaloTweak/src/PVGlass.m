@@ -882,6 +882,7 @@ void PVGlassPrune(void) {
 }
 
 void PVGlassHeader(UIViewController *vc) {
+    if ([NSStringFromClass(vc.class) isEqualToString:@"PVKeepViewer"]) return;   // its buttons are glass already
     PVGlassChatBar(vc);
     if (PVXChatLeaving(vc.navigationController)) return;   // the header is still the chat's
     PVGlassPrune();

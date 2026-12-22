@@ -430,9 +430,12 @@ static UIImage *animated(NSURL *u) {
     return out ?: [UIImage imageWithContentsOfFile:u.path];
 }
 - (UIButton *)button:(NSString *)text symbol:(NSString *)symbol action:(SEL)action {
-    UIButtonConfiguration *c = [UIButtonConfiguration grayButtonConfiguration];
+    SEL glass = NSSelectorFromString(@"glassButtonConfiguration");   // iOS 26, drawn by the system
+    BOOL own = [UIButtonConfiguration respondsToSelector:glass];
+    UIButtonConfiguration *c = own ? ((id (*)(id, SEL))objc_msgSend)(UIButtonConfiguration.class, glass) : [UIButtonConfiguration grayButtonConfiguration];
     c.title = text; c.image = [UIImage systemImageNamed:symbol]; c.imagePadding = 8; c.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    c.baseForegroundColor = UIColor.whiteColor; c.background.backgroundColor = [UIColor colorWithWhite:1 alpha:.18];
+    c.baseForegroundColor = UIColor.whiteColor;
+    if (!own) c.background.backgroundColor = [UIColor colorWithWhite:1 alpha:.18];
     c.contentInsets = NSDirectionalEdgeInsetsMake(14, 18, 14, 18);
     c.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *a) { NSMutableDictionary *m = [a mutableCopy]; m[NSFontAttributeName] = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold]; return m; };
     UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:nil];
@@ -442,12 +445,17 @@ static UIImage *animated(NSURL *u) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = UIColor.blackColor;
+    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     BOOL voice = [self.kind isEqualToString:@"voice"];
     UILabel *head = [UILabel new];
     head.numberOfLines = 2; head.textColor = UIColor.whiteColor; head.font = [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold];
     head.text = [NSString stringWithFormat:@"%@\n%@", self.who, self.when];
     UIButton *close = [self button:@"" symbol:@"xmark" action:@selector(leave)];
     close.accessibilityLabel = @"Đóng";
+    UIButtonConfiguration *cross = close.configuration;
+    cross.title = nil; cross.imagePadding = 0; cross.contentInsets = NSDirectionalEdgeInsetsZero;
+    cross.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightMedium];
+    close.configuration = cross;
     UIStackView *foot = [[UIStackView alloc] initWithArrangedSubviews:voice ? @[ [self button:@"Chia sẻ" symbol:@"square.and.arrow.up" action:@selector(share:)] ]
         : @[ [self button:@"Lưu vào Ảnh" symbol:@"square.and.arrow.down" action:@selector(save)], [self button:@"Chia sẻ" symbol:@"square.and.arrow.up" action:@selector(share:)] ]];
     foot.spacing = 12; foot.distribution = UIStackViewDistributionFillProportionally;
@@ -483,6 +491,7 @@ static UIImage *animated(NSURL *u) {
     for (UIView *v in @[ middle, head, close, foot ]) { v.translatesAutoresizingMaskIntoConstraints = NO; [self.view addSubview:v]; }
     UILayoutGuide *g = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
+        [close.widthAnchor constraintEqualToConstant:44], [close.heightAnchor constraintEqualToConstant:44],
         [close.topAnchor constraintEqualToAnchor:g.topAnchor constant:8], [close.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-14],
         [head.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:18], [head.centerYAnchor constraintEqualToAnchor:close.centerYAnchor],
         [head.trailingAnchor constraintLessThanOrEqualToAnchor:close.leadingAnchor constant:-12],
