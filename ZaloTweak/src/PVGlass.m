@@ -13,7 +13,7 @@ NSString *const PVGlassIconTabsKey = @"pvx.glass.icontabs";
 
 // Only the system's own Liquid Glass (iOS 26 and later). Older iOS keeps Zalo's
 // own bubbles and headers untouched: no drawn imitation.
-static BOOL PVNativeGlass(void) {
+BOOL PVNativeGlass(void) {
     static BOOL yes; static dispatch_once_t once;
     dispatch_once(&once, ^{
         Class c = NSClassFromString(@"UIGlassEffect");
@@ -343,7 +343,7 @@ void PVGlassChatBar(UIViewController *vc) {
     UINavigationBar *bar = nav.navigationBar;
     PVGlassLook *pane = objc_getAssociatedObject(bar, &kChatBarKey);
     BOOL want = PVGlassHeaderOn() && PVClearGlass(nil) && PVIsChat(nav.topViewController) && !bar.hidden &&
-                bar.bounds.size.height >= 36 && !UIAccessibilityIsReduceTransparencyEnabled();
+                bar.bounds.size.height >= 36;   // UIKit's glass adapts to Reduce Transparency itself
     if (!want) { pane.hidden = YES; return; }
     // Below the words and buttons: under Zalo's own bar when it has one.
     UIView *content = PVBarContent(bar);

@@ -15,6 +15,8 @@ FOUNDATION_EXPORT void PVGlassStartSystem(void);
 
 FOUNDATION_EXPORT BOOL PVGlassBubblesOn(void);
 FOUNDATION_EXPORT BOOL PVGlassHeaderOn(void);
+/// iOS 26 and later: the system can draw Liquid Glass.
+FOUNDATION_EXPORT BOOL PVNativeGlass(void);
 
 /// MenuButton (the bubble) is given its background image: returns the image to
 /// really set (nil while glass bubbles are on), and keeps the original.

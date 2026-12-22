@@ -610,11 +610,22 @@ void PVXApplyPendingRestore(void) {
     for (NSString *top in map) {
         NSURL *from = [stage URLByAppendingPathComponent:top];
         NSDirectoryEnumerator *en = [fm enumeratorAtURL:from includingPropertiesForKeys:@[ NSURLIsDirectoryKey ] options:0 errorHandler:nil];
+        // List everything first: moving files while walking the folder can skip some.
+        NSMutableArray<NSURL *> *files = [NSMutableArray array];
+        NSMutableSet<NSString *> *paths = [NSMutableSet set];
         for (NSURL *u in en) {
             NSNumber *dir = nil; [u getResourceValue:&dir forKey:NSURLIsDirectoryKey error:nil];
             if (dir.boolValue) continue;
+            [files addObject:u]; [paths addObject:u.path];
+        }
+        for (NSURL *u in files) {
             NSString *rel = [u.path substringFromIndex:MIN(from.path.length + 1, u.path.length)];
             NSURL *t = [map[top] URLByAppendingPathComponent:rel];
+            // A journal left by the current database must not be replayed into the
+            // restored one: SQLite would damage it.
+            for (NSString *tail in @[ @"-wal", @"-shm", @"-journal" ])
+                if (![paths containsObject:[u.path stringByAppendingString:tail]])
+                    [fm removeItemAtPath:[t.path stringByAppendingString:tail] error:nil];
             [fm createDirectoryAtURL:t.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
             [fm removeItemAtURL:t error:nil];
             if ([fm moveItemAtURL:u toURL:t error:nil]) moved++;
@@ -640,7 +651,7 @@ void PVXApplyPendingRestore(void) {
     if (s == 0) return @"Người khác không thấy \"Đã xem\" và \"Đang nhập\" của bạn. Muốn ẩn cả trạng thái online, dùng mục \"Hiện trạng thái truy cập\" trong Cài đặt → Quyền riêng tư của chính Zalo.";
     if (s == 2) return @"Thử nghiệm. Đổi xong thoát hẳn Zalỏ rồi mở lại. Nếu có tab mở sai, hãy bật lại tab đó.";
     if (s == 3) return @"Khi đã đặt nền cả app, khung chat dùng chung nền đó. Muốn khung chat dùng ảnh nền riêng thì tắt công tắc \"Chat dùng chung nền cả app\". Màu nhấn dùng cho thanh điều hướng, thanh tab, biểu tượng tìm kiếm tương thích và bong bóng kính.";
-    if (s == 4) return @"Kính thật của iOS 26 (máy cũ hơn dùng kiểu kính vẽ). Đổi xong mở lại khung chat hoặc màn hình đó. Ý tưởng từ ZaloLiquidGlass của LSNguyen.";
+    if (s == 4) return @"Kính thật của iOS 26 trở lên. Máy dùng iOS cũ hơn giữ giao diện gốc của Zalo. Đổi xong mở lại khung chat hoặc màn hình đó. Ý tưởng từ ZaloLiquidGlass của LSNguyen.";
     return nil;
 }
 - (UISwitch *)sw:(NSString *)key sel:(SEL)sel {

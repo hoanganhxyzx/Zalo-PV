@@ -75,6 +75,16 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
                      @"share: already gone", @"share: gave up", @"share: busy", @"share: cleared leftover", @"share: hid extra window",
                      @"catalog: photo sent", @"catalog: photo failed", @"broadcast: done", @"font: custom", @"font: downloaded",
                      @"ghost: on", @"backup: made", @"backup: staged", @"ui: app wallpaper on"] containsObject:body]) event = body;
+        // What held the touches after a share, and the zCloud account check: class
+        // names and flags only. Without these an exported log could not explain either.
+        else if (body.length < 420 && [body rangeOfString:
+                 @"^(share: hid extra window [A-Za-z0-9_.]{1,90} key=[01]"
+                 @"|share: touch goes to (-|[A-Za-z0-9_.]{1,90}\\(level -?[0-9]{1,8} key=[01]\\)>[A-Za-z0-9_.<]{1,300})"
+                 @"|share: (closed|let touches through) [A-Za-z0-9_.]{1,90}"
+                 @"|share: after top=[A-Za-z0-9_.]{1,90} views=[A-Za-z0-9_.,]{0,300}"
+                 @"|record: kept [0-9]{1,3} separate parts"
+                 @"|zcloud: (cloudkit=[01]|account check without cloudkit|apple key unavailable))$"
+                 options:NSRegularExpressionSearch].location != NSNotFound) event = body;
         // Wallpaper placement: class names and counts only.
         else if ([body hasPrefix:@"ui: cover "] && body.length < 160 &&
                  [body rangeOfString:@"^ui: cover (search|pushed|chat|screen|pinned|header|chatbar)=[A-Za-z0-9_.]{1,90}( [a-z]+=[0-9]{1,4}){0,4}$"

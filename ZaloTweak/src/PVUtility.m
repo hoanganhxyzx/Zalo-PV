@@ -232,6 +232,28 @@ void PVUChooseMessageSound(UIViewController *from, void (^done)(void)) {
 
 #pragma mark - Start
 
+typedef struct __SecTask *PVUSecTask;
+extern PVUSecTask SecTaskCreateFromSelf(CFAllocatorRef allocator);
+extern CFTypeRef SecTaskCopyValueForEntitlement(PVUSecTask task, CFStringRef entitlement, CFErrorRef *error);
+BOOL PVUHasCloudKit(void) {
+    static BOOL has;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        PVUSecTask task = SecTaskCreateFromSelf(NULL);
+        if (!task) return;
+        id value = CFBridgingRelease(SecTaskCopyValueForEntitlement(task, CFSTR("com.apple.developer.icloud-services"), NULL));
+        id containers = CFBridgingRelease(SecTaskCopyValueForEntitlement(task, CFSTR("com.apple.developer.icloud-container-identifiers"), NULL));
+        CFRelease(task);
+        // CloudKit wants an array naming the service (a wildcard string also ends
+        // the app) and, for the default container, at least one container.
+        has = [value isKindOfClass:NSArray.class] &&
+              ([value containsObject:@"CloudKit"] || [value containsObject:@"CloudKit-Anonymous"]) &&
+              [containers isKindOfClass:NSArray.class] && [containers count] > 0;
+        PVLog(@"zcloud: cloudkit=%d", has);
+    });
+    return has;
+}
+
 void PVUStart(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
                                                      queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {

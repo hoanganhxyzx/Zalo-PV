@@ -147,6 +147,7 @@ static BOOL PVIsRecalled(id e) {
 /// Drops archived recalls older than the chosen number of days and trims the
 /// list to its size limit (oldest first), then saves if anything changed.
 - (void)tidyArchive {
+    [self prune];   // Zalỏ can stay alive for days: the message cache is trimmed here too, not only at launch
     NSInteger days = [NSUserDefaults.standardUserDefaults integerForKey:PVRecallKeyDays];
     NSUInteger before, after;
     @synchronized (self) {
@@ -172,12 +173,17 @@ static BOOL PVIsRecalled(id e) {
 }
 
 - (void)flush {
-    NSData *c, *a;
+    // Snapshots are never changed once stored, so only the lists are copied under
+    // the lock: writing thousands of messages as JSON inside it held up the chat.
+    NSDictionary *cache; NSArray *records;
     @synchronized (self) {
         _saveQueued = NO;
-        c = [NSJSONSerialization dataWithJSONObject:_cache options:0 error:nil];
-        a = [NSJSONSerialization dataWithJSONObject:_records options:0 error:nil];
+        cache = [_cache copy];
+        records = [_records copy];
     }
+    NSData *c = nil, *a = nil;
+    @try { c = [NSJSONSerialization dataWithJSONObject:cache options:0 error:nil]; } @catch (NSException *x) {}
+    @try { a = [NSJSONSerialization dataWithJSONObject:records options:0 error:nil]; } @catch (NSException *x) {}
     NSDataWritingOptions o = NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication;
     [c writeToURL:[self.dir URLByAppendingPathComponent:@"recall-cache.json"] options:o error:nil];
     [a writeToURL:[self.dir URLByAppendingPathComponent:@"recalled.json"] options:o error:nil];

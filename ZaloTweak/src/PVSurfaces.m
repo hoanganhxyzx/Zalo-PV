@@ -8,7 +8,7 @@
 #import <objc/message.h>
 
 NSString *const PVInboxGlassKey = @"pvx.glass.inbox";
-static char rootKey, listKey, chatKey, rowKey, barKey;
+static char rootKey, listKey, chatKey, rowKey, barKey, backingKey;
 static NSHashTable<UIViewController *> *tabs, *chats;
 static UIImage *appImage, *chatImage;
 static NSUserDefaults *prefs(void) { return NSUserDefaults.standardUserDefaults; }
@@ -80,7 +80,8 @@ static BOOL screenEligible(UIViewController *vc) {
               @"ZSContactListViewController",@"ZSFriendListViewController",@"ZSGroupListViewController"] containsObject:name];
 }
 BOOL PVXListGlassActive(UIViewController *vc) {
-    return screenEligible(vc) && [prefs() boolForKey:PVInboxGlassKey];
+    // Before iOS 26 there is no glass to show: leave Zalo's own rows alone.
+    return PVNativeGlass() && screenEligible(vc) && [prefs() boolForKey:PVInboxGlassKey];
 }
 
 // Glass is a sibling BEHIND the content. Never put a tint, mask or blur over
@@ -942,8 +943,20 @@ static void deepClear(PVSurfaceState *s, UIView *host, CGFloat width, int depth)
         deepClear(s,v,width,depth+1);
     }
 }
+// A block inside this row that already has its own glass (glassBlocks).
+static BOOL hasInnerBacking(UIView *host, int depth) {
+    for (UIView *v in host.subviews) {
+        if (v.hidden || [v isKindOfClass:PVPane.class] || [v isKindOfClass:UILabel.class] ||
+            [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UIControl.class]) continue;
+        PVPane *inner = objc_getAssociatedObject(v,&backingKey);
+        if (inner && !inner.hidden && inner.superview == v) return YES;
+        if (depth > 0 && hasInnerBacking(v,depth-1)) return YES;
+    }
+    return NO;
+}
 static void tile(PVSurfaceState *state, UIView *content, BOOL show) {
     if (!content) return;
+    if (show && hasInnerBacking(content,3)) show = NO;
     PVPane *panel = objc_getAssociatedObject(content,&rowKey);
     CGFloat h = content.bounds.size.height;
     if (!show || !state.glassEnabled || h < 35 || content.bounds.size.width < 120) {
@@ -1764,12 +1777,28 @@ static void coverOwn(UITableViewController *vc) {
     tintOwn(table);
 }
 // A glass backing kept behind one fixed field or row.
-static char backingKey;
+static NSHashTable<PVPane *> *backings;
+// One pane per place: a block that got its own glass takes the row's away.
+static void dropRowPane(UIView *inner) {
+    UIView *v = inner.superview;
+    for (int i = 0; v && i < 8 && !isList(v); i++, v = v.superview) {
+        PVPane *row = objc_getAssociatedObject(v,&rowKey);
+        if (row && !row.hidden) row.hidden = YES;
+    }
+}
+static void dropBacking(UIView *host) {
+    PVPane *pane = objc_getAssociatedObject(host,&backingKey);
+    if (!pane) return;
+    [pane removeFromSuperview];
+    objc_setAssociatedObject(host,&backingKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 static PVPane *backing(UIView *host, CGRect frame, CGFloat radius, BOOL real) {
     PVPane *pane = objc_getAssociatedObject(host,&backingKey);
     if (!pane) {
         pane = [PVPane new];
         objc_setAssociatedObject(host,&backingKey,pane,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!backings) backings = NSHashTable.weakObjectsHashTable;
+        [backings addObject:pane];
     }
     if (real) [pane useGlass];
     if (pane.superview != host || host.subviews.firstObject != pane) [host insertSubview:pane atIndex:0];
@@ -1840,14 +1869,19 @@ static void glassBlocks(PVSurfaceState *s, UIView *host, CGFloat width, int dept
         if ([NSStringFromClass(v.class) hasPrefix:@"ZINS"] && size.width >= width*.9 && size.height >= 44 && size.height <= 135) {
             [s clearPanel:v];
             backing(v,CGRectInset(v.bounds,7,2.5),16,YES);   // Cá nhân rows: system glass too
+            dropRowPane(v);
             continue;
         }
+        // Its content loaded and it grew past a row: the parts inside get their own
+        // glass now, so the old pane behind all of them goes.
+        PVPane *old = objc_getAssociatedObject(v,&backingKey);
+        if (old && !old.hidden) old.hidden = YES;
         glassBlocks(s,v,width,depth+1);
     }
 }
 // Rows of the other full screens (privacy, birthday, info pages).
 static void glassRow(UIView *cell, UIViewController *vc) {
-    if (![prefs() boolForKey:PVInboxGlassKey] || screenEligible(vc) || [chats containsObject:vc] ||
+    if (!PVNativeGlass() || ![prefs() boolForKey:PVInboxGlassKey] || screenEligible(vc) || [chats containsObject:vc] ||
         !objc_getAssociatedObject(vc,&rootKey)) return;
     UIView *content = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
     if (!content) return;
@@ -2506,6 +2540,12 @@ void PVXMakeCellTransparent(UIView *cell) {
 void PVXRefreshSurfaces(void) {
     [looseState reset]; looseState = nil;
     appImage = chatImage = nil;
+    // These came back only where still wanted; switched off, they stayed on screen.
+    for (PVPane *pane in backings.allObjects) {
+        if (pane.superview) dropBacking(pane.superview);
+        else [pane removeFromSuperview];
+    }
+    [backings removeAllObjects];
     [UIView performWithoutAnimation:^{
         for (PVWallSlice *cover in covers.allObjects) {
             UIView *host = cover.superview;

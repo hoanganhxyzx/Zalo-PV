@@ -259,7 +259,8 @@ static double PVSeconds(uint64_t machDelta) {
         PVLog(@"call ended: mic parts %lu (dropped %llu), remote parts %lu (dropped %llu)",
               (unsigned long)mic.parts.count, PVAudioTapDropped(PVStreamMic),
               (unsigned long)remote.parts.count, PVAudioTapDropped(PVStreamRemote));
-        [self exportMic:mic.parts remote:remote.parts name:name date:date outgoing:outgoing];
+        if (![self exportMic:mic.parts remote:remote.parts work:work name:name date:date outgoing:outgoing])
+            [self keepParts:[mic.parts arrayByAddingObjectsFromArray:remote.parts] name:name date:date outgoing:outgoing];
         [NSFileManager.defaultManager removeItemAtURL:work error:nil];
         dispatch_async(dispatch_get_main_queue(), ^{
             [NSNotificationCenter.defaultCenter postNotificationName:PVRecorderDidChange object:self];
@@ -268,12 +269,50 @@ static double PVSeconds(uint64_t machDelta) {
     });
 }
 
-- (void)exportMic:(NSArray<PVPart *> *)mic remote:(NSArray<PVPart *> *)remote
+static NSString *PVRecordingName(NSString *name, NSDate *date) {
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.dateFormat = @"yyyy-MM-dd HH.mm.ss";
+    NSString *safe = [[name componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/\\:?*\"<>|"]] componentsJoinedByString:@"_"];
+    return [NSString stringWithFormat:@"%@ %@", safe.length ? safe : @"Cuoc goi", [f stringFromDate:date ?: [NSDate date]]];
+}
+
+/// A finished file goes in with its details already beside it, so a clean-up
+/// running at that moment never meets a recording without a date (it took
+/// such a file for the oldest one and deleted it).
+- (BOOL)storeFile:(NSURL *)file as:(NSString *)title meta:(NSDictionary *)meta {
+    NSURL *out = [[PVRecorder folder] URLByAppendingPathComponent:[title stringByAppendingPathExtension:@"m4a"]];
+    NSURL *side = [out URLByAppendingPathExtension:@"json"];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    [[NSJSONSerialization dataWithJSONObject:meta options:0 error:nil] writeToURL:side atomically:YES];
+    [fm removeItemAtURL:out error:nil];
+    if ([fm moveItemAtURL:file toURL:out error:nil]) return YES;
+    [fm removeItemAtURL:side error:nil];
+    return NO;
+}
+
+/// Joining the two sides failed (the app was suspended, no space…): keep each
+/// side as its own recording rather than losing the call.
+- (void)keepParts:(NSArray<PVPart *> *)parts name:(NSString *)name date:(NSDate *)date outgoing:(BOOL)outgoing {
+    NSUInteger kept = 0;
+    for (PVPart *p in parts) {
+        double seconds = p.rate > 0 ? p.frames / p.rate : 0;
+        if (seconds < 1) continue;
+        NSString *side = [p.url.lastPathComponent hasPrefix:[NSString stringWithFormat:@"%d-", (int)PVStreamMic]] ? @"tiếng của bạn" : @"đầu bên kia";
+        NSString *shown = [NSString stringWithFormat:@"%@ (%@)", name.length ? name : @"Cuộc gọi", side];
+        NSString *title = [NSString stringWithFormat:@"%@ %lu", PVRecordingName(shown, date), (unsigned long)++kept];
+        [self storeFile:p.url as:title meta:@{ @"name" : shown, @"direction" : outgoing ? @"out" : @"in",
+            @"date" : @((date ?: [NSDate date]).timeIntervalSince1970), @"duration" : @(seconds) }];
+    }
+    PVLog(@"record: kept %lu separate parts", (unsigned long)kept);
+}
+
+/// NO only when there was a recording and it could not be put together.
+- (BOOL)exportMic:(NSArray<PVPart *> *)mic remote:(NSArray<PVPart *> *)remote work:(NSURL *)work
              name:(NSString *)name date:(NSDate *)date outgoing:(BOOL)outgoing {
     NSArray<PVPart *> *all = [mic arrayByAddingObjectsFromArray:remote];
     uint64_t base = UINT64_MAX;
     for (PVPart *p in all) if (p.frames > 0 && p.start && p.start < base) base = p.start;
-    if (base == UINT64_MAX) { PVLog(@"nothing captured, no file saved"); return; }
+    if (base == UINT64_MAX) { PVLog(@"nothing captured, no file saved"); return YES; }
 
     AVMutableComposition *mix = [AVMutableComposition composition];
     for (NSArray<PVPart *> *parts in @[ mic, remote ]) {
@@ -290,14 +329,12 @@ static double PVSeconds(uint64_t machDelta) {
             if (err) PVLog(@"insert failed: %@", err.localizedDescription);
         }
     }
-    if (CMTimeGetSeconds(mix.duration) < 1) { PVLog(@"recording shorter than 1 s, discarded"); return; }
-
-    NSDateFormatter *f = [NSDateFormatter new];
-    f.dateFormat = @"yyyy-MM-dd HH.mm.ss";
-    NSString *safe = [[name componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/\\:?*\"<>|"]] componentsJoinedByString:@"_"];
-    NSString *base_ = [NSString stringWithFormat:@"%@ %@", safe.length ? safe : @"Cuoc goi", [f stringFromDate:date ?: [NSDate date]]];
-    NSURL *out = [[PVRecorder folder] URLByAppendingPathComponent:[base_ stringByAppendingPathExtension:@"m4a"]];
-    [NSFileManager.defaultManager removeItemAtURL:out error:nil];
+    double seconds = CMTimeGetSeconds(mix.duration);
+    if (!(seconds >= 1)) {
+        for (PVPart *p in all) if (p.rate > 0 && p.frames / p.rate >= 1) return NO;   // recorded, but the parts could not be read
+        PVLog(@"recording shorter than 1 s, discarded"); return YES;
+    }
+    NSURL *out = [work URLByAppendingPathComponent:@"joined.m4a"];
 
     AVAssetExportSession *ex = [[AVAssetExportSession alloc] initWithAsset:mix presetName:AVAssetExportPresetAppleM4A];
     ex.outputURL = out;
@@ -316,15 +353,15 @@ static double PVSeconds(uint64_t machDelta) {
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     [ex exportAsynchronouslyWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
-    if (ex.status != AVAssetExportSessionStatusCompleted) { PVLog(@"export failed: %@", ex.error.localizedDescription); return; }
+    if (ex.status != AVAssetExportSessionStatusCompleted) { PVLog(@"export failed: %@", ex.error.localizedDescription); return NO; }
 
     NSDictionary *meta = @{ @"name" : name ?: @"", @"direction" : outgoing ? @"out" : @"in",
                             @"date" : @((date ?: [NSDate date]).timeIntervalSince1970),
-                            @"duration" : @(CMTimeGetSeconds(mix.duration)) };
-    NSData *json = [NSJSONSerialization dataWithJSONObject:meta options:0 error:nil];
-    [json writeToURL:[out URLByAppendingPathExtension:@"json"] atomically:YES];
-    PVLog(@"saved %@ (%.0f s)", out.lastPathComponent, CMTimeGetSeconds(mix.duration));
+                            @"duration" : @(seconds) };
+    if (![self storeFile:out as:PVRecordingName(name, date) meta:meta]) { PVLog(@"export: could not store the file"); return NO; }
+    PVLog(@"saved recording (%.0f s)", seconds);
     [self tidyRecordings];   // full? the oldest make room for this one
+    return YES;
 }
 
 - (NSArray<PVRecording *> *)recordings {

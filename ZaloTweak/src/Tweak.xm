@@ -463,6 +463,45 @@ static void PVAttachTabPress(UIView *v) {
 }
 %end
 
+// Khôi phục zCloud bằng Apple: before it looks for the key, Zalo asks CloudKit
+// whether an Apple account is signed in (+[ICloudHelper _getAppleAccountStatus]).
+// Only VNG's signature carries that right; in a re-signed build creating the
+// container ends the app. Answer without CloudKit, the way Zalo itself does
+// when its own "isCloudKitDisabled" switch is on.
+@interface FBLPromise : NSObject
++ (instancetype)resolvedWith:(id)resolution;
+@end
+static id PVResolved(id value) {
+    Class promise = NSClassFromString(@"FBLPromise");
+    return [promise respondsToSelector:@selector(resolvedWith:)] ? [promise resolvedWith:value] : nil;
+}
+%hook ZCloudSetting
+- (BOOL)isCloudKitDisabled { return PVUHasCloudKit() ? %orig : YES; }
+%end
+%hook ICloudHelper
++ (id)_getAppleAccountStatus {
+    if (PVUHasCloudKit()) return %orig;
+    PVLog(@"zcloud: account check without cloudkit");
+    return PVResolved(@3);   // CKAccountStatusNoAccount
+}
++ (id)getiCloudUserName {
+    if (PVUHasCloudKit()) return %orig;
+    return PVResolved([NSError errorWithDomain:@"sm.iCloud.helper.getUserName" code:-1 userInfo:nil]);
+}
+// The key kept by the App Store Zalo sits in VNG's own iCloud Keychain group,
+// which no other signature can read. Say what does work instead of "sign in to iCloud".
++ (id)createAppleAccountUnavailableErrorWithMessage:(NSString *)message {
+    if (PVUHasCloudKit()) return %orig;
+    PVLog(@"zcloud: apple key unavailable");
+    return %orig(@"Zalỏ không đọc được khoá Apple của Zalo gốc. Hãy nhập mã bảo vệ hoặc chọn Google Drive.");
+}
+%end
+// Last net for any other way into CloudKit.
+%hook CKContainer
++ (id)defaultContainer { return PVUHasCloudKit() ? %orig : nil; }
++ (id)containerWithIdentifier:(NSString *)identifier { return PVUHasCloudKit() ? %orig : nil; }
+%end
+
 // Small optional features (PVUtility).
 %hook ChatSocketCmdHelper
 + (void)sendSingleChatDeliveredMessages:(id)messages isSeen:(BOOL)seen {
