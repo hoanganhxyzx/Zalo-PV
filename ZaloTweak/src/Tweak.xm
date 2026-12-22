@@ -200,11 +200,15 @@ static BOOL PVHiddenCall(long long thread, BOOL group, BOOL pushed) {
 %hook AVAudioSession
 - (BOOL)setActive:(BOOL)active withOptions:(AVAudioSessionSetActiveOptions)options error:(NSError **)outError {
     if (!active && PVAutoReply.shared.holdsAudio) return YES;
-    return %orig;
+    BOOL ok = %orig;
+    PVCallNote(active ? @"session switched on" : @"session switched off", ok);
+    return ok;
 }
 - (BOOL)setActive:(BOOL)active error:(NSError **)outError {
     if (!active && PVAutoReply.shared.holdsAudio) return YES;
-    return %orig;
+    BOOL ok = %orig;
+    PVCallNote(active ? @"session switched on" : @"session switched off", ok);
+    return ok;
 }
 %end
 
@@ -1858,6 +1862,11 @@ static BOOL PVCallMustNotWait(ZrtpVoipService *service, BOOL always) {
     return !PVCallQueueAnswers(service.voipServiceQueue);
 }
 %hook ZrtpVoipService
+// "Loa của bạn bị lỗi" starts here, with Zalo's own number for it.
+- (void)voipStreamOnAudioDeviceError:(id)stream withCode:(long long)code {
+    PVCallNote(@"speaker or mic fault", (long)code);
+    %orig;
+}
 - (void)runSyncInModuleQueue:(id)block {
     if (!PVCallMustNotWait(self, YES)) { %orig; return; }
     BOOL before = gCallNoWait;

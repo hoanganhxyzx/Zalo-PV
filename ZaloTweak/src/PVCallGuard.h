@@ -25,5 +25,8 @@ FOUNDATION_EXPORT BOOL PVCallQueueAnswers(dispatch_queue_t queue);
 FOUNDATION_EXPORT BOOL PVCallQueueInDoubt(void);
 /// The user or iOS is ending the call now.
 FOUNDATION_EXPORT void PVCallEnding(void);
+/// What happens to a call's sound and picture from outside, one log line each: words and
+/// numbers in a fixed shape, no names. Nothing is written when no call is near.
+FOUNDATION_EXPORT void PVCallNote(NSString *what, long code);
 /// One line in the log for a step of a call: no name, no number.
 FOUNDATION_EXPORT void PVCallStep(NSString *step);

@@ -12,6 +12,10 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.47
+
+- **Xuất nhật ký lỗi** ghi thêm chuyện gì xảy ra với âm thanh và camera khi rời Zalỏ lúc đang gọi (để tìm nguyên nhân lỗi "Loa của bạn bị lỗi" và biểu tượng cuộc gọi còn lại sau khi tắt). Không có tên, số hay nội dung; chưa thay đổi cách cuộc gọi hoạt động.
+
 ## Bản 3.35.46
 
 - **Chống thu hồi giữ được tin thoại và video:** Zalỏ lấy tệp ngay khi tin tới (trước đây có lúc bỏ sót), và khi bộ tải của Zalo không trả lời thì tải thẳng từ địa chỉ trong tin. Tin thoại được lấy gần như tức thì. Nhận thêm video gửi dạng tệp.
