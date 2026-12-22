@@ -12,6 +12,16 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.44
+
+- **Sticker không còn khung kính:** sticker đơn, cụm nhiều sticker và ảnh không kèm chữ hiện trong suốt như Zalo gốc. Khi trả lời tin khác thì vẫn có bong bóng.
+- **Bong bóng hết thò ra một bên:** kính vừa khít phần nội dung (ảnh, GIF, danh thiếp, thẻ cuộc gọi).
+- **Thêm kính trong chat:** danh thiếp và hai nút dưới, "Sao chép số điện thoại", nút chia sẻ cạnh ảnh, số đếm khi thả tim, "Ảnh đã hết hạn", thanh "Người này chưa là bạn", 12 nút trong bảng "•••" (giữ màu của từng nút).
+- **Gửi danh thiếp:** ô tìm kiếm còn một lớp kính, thanh gửi phía dưới có nền kính, bỏ ô vuông đen quanh nút gửi.
+- **Trang Thông tin:** kính cho ba nút tròn và nhãn "Mới".
+- **Đăng nhật ký:** bỏ khung kính đè lên ảnh nền, bỏ vòng tròn thừa sau nút "Aa", sửa nút "Với bạn bè"; trang chọn ảnh không còn nhìn xuyên xuống bài đang viết; "Ai được xem bài đăng này?" có hình nền và kính.
+- **Trang cá nhân:** bỏ vòng đen quanh tim, bài viết không còn chạy lồng vào tên và đồng hồ, nút "Đăng bài" bằng kính.
+
 ## Bản 3.35.43
 
 - **Chống thu hồi ảnh, video, tin thoại và danh thiếp:** tin mới nhận được giữ sẵn tối đa 48 giờ (500 MB). Khi bị thu hồi, chạm vào dòng màu cam trong chat hoặc mở **Tin đã bị thu hồi** để xem, nghe, lưu vào Ảnh hoặc chia sẻ. Danh thiếp giữ tên và số điện thoại. Chọn tải sẵn **Tự động / Chỉ Wi-Fi / Không** trong trang Chống thu hồi.

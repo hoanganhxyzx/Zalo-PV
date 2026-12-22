@@ -76,6 +76,20 @@ FOUNDATION_EXPORT NSString *const PVXLensNote;
 FOUNDATION_EXPORT void PVXGlassTail(UIView *tail);
 FOUNDATION_EXPORT void PVXGlassAction(UIView *button);
 FOUNDATION_EXPORT void PVXGlassCamera(UIView *cell);
+/// Parts of the chat and the share pages that were still solid.
+FOUNDATION_EXPORT void PVXGlassAccessory(UIView *view);     // the round buttons beside a photo
+FOUNDATION_EXPORT void PVXGlassFooter(UIView *footer);      // "Sao chép số điện thoại"
+FOUNDATION_EXPORT void PVXGlassRolled(UIView *view);        // "Ảnh đã hết hạn"
+FOUNDATION_EXPORT void PVXGlassCount(UIView *view, BOOL on);// how many hearts were tapped
+FOUNDATION_EXPORT void PVXGlassStranger(UIView *bar);       // "Người này chưa là bạn"
+FOUNDATION_EXPORT void PVXGlassFunction(UIView *cell);      // a button of the "•••" board
+FOUNDATION_EXPORT void PVXGlassShareSearch(UIView *row);
+FOUNDATION_EXPORT void PVXGlassShareBar(UIView *bar);
+FOUNDATION_EXPORT void PVXGlassFloat(UIView *button);       // "Đăng bài"
+FOUNDATION_EXPORT void PVXGlassNew(UIView *badge);          // "Mới"
+FOUNDATION_EXPORT void PVXGlassPostAction(UIView *button);  // "Với bạn bè"
+FOUNDATION_EXPORT UIColor *PVXPostActionPaint(UIView *button, UIColor *color);
+FOUNDATION_EXPORT void PVXPickerCover(UIView *picker);
 FOUNDATION_EXPORT void PVXCoverBar(UIView *bar);
 FOUNDATION_EXPORT void PVXProfileBar(UIView *bar);
 FOUNDATION_EXPORT void PVXCalmSearch(id search);

@@ -999,7 +999,34 @@ static BOOL gMenuOpening;
 - (void)layoutSubviews { %orig; PVXGlassTail((UIView *)self); }
 %end
 %hook PostActionButton
-- (void)layoutSubviews { %orig; PVXGlassAction((UIView *)self); }
+- (void)layoutSubviews { %orig; PVXGlassPostAction((UIView *)self); }
+- (void)setBackgroundColor:(UIColor *)color { %orig(PVXPostActionPaint((UIView *)self, color)); }
+%end
+%hook ChatBadgeView
+- (void)layoutSubviews { %orig; PVXGlassNew((UIView *)self); }
+%end
+%hook FloatingActionView
+- (void)layoutSubviews { %orig; PVXGlassFloat((UIView *)self); }
+%end
+%hook MediaPickerView
+- (void)layoutSubviews {
+    %orig;
+    UIView *picker = (UIView *)self;
+    PVXPickerCover(picker);
+    __weak UIView *weak = picker;   // it is pulled up with an animation
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{ if (weak) PVXPickerCover(weak); });
+}
+%end
+
+// The pages that ask whom to send something to.
+%hook BMFullShareSearchView
+- (void)layoutSubviews { %orig; PVXGlassShareSearch((UIView *)self); }
+%end
+%hook BMAbstractContentContainer
+- (void)layoutSubviews { %orig; PVXGlassShareBar((UIView *)self); }
+%end
+%hook NameCardSharingContentContainer
+- (void)relayoutSubviews { %orig; PVXGlassShareBar((UIView *)self); }
 %end
 %hook FeedTypeView
 - (void)layoutSubviews { %orig; PVXCoverBar((UIView *)self); }
@@ -1659,7 +1686,32 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 - (void)layoutSubviews { %orig; if (PVInkOn()) PVInkSwitch([self zdsTrackLayer]); }
 %end
 
+%hook GreyStrangerActionView
+- (void)layoutSubviews { %orig; PVXGlassStranger((UIView *)self); }
+%end
+%hook RolledMediaView
+- (void)layoutSubviews { %orig; PVXGlassRolled((UIView *)self); }
+%end
+%hook _TtC14ZAChatBubbleUI13AccessoryView
+- (void)layoutSubviews { %orig; PVXGlassAccessory((UIView *)self); }
+%end
+%hook ChatFooterActionView
+- (void)layoutViews { %orig; PVXGlassFooter((UIView *)self); }
+%end
+%hook InputFunctionCell
+- (void)layoutSubviews { %orig; PVXGlassFunction((UIView *)self); }
+%end
+%hook ReactionAnimatingView
+- (void)showWithCount:(long long)count exploseBlock:(id)burst completion:(id)done { %orig; PVXGlassCount((UIView *)self, YES); }
+- (void)hideWithCompletion:(id)done { PVXGlassCount((UIView *)self, NO); %orig; }
+%end
+
 %hook ALChatTableItemCell
+- (void)applyMenuButtonImageConfigNormal:(id)normal highlighted:(id)pressed selected:(id)chosen {
+    PVGlassBubblePlan(normal);
+    %orig;
+    PVGlassBubblePlan(nil);
+}
 - (void)displayTalkTableItem:(id)item shouldRetryDownload:(BOOL)retry {
     %orig;
     [PVAntiRecall.shared noteCell:(UIView *)self item:item];
@@ -1682,6 +1734,7 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 - (void)prepareForReuse {
     [PVAntiRecall.shared restoreCell:(UIView *)self];
     %orig;
+    PVGlassBubbleReuse((UIView *)self);
 }
 %end
 
@@ -1747,7 +1800,7 @@ static _Atomic double gStickerAt = -1000;
     %orig(PVGlassBubbleImage((UIButton *)self, image, state), state);
 }
 - (void)az_setBackgroundImage:(UIImage *)image forState:(UIControlState)state {
-    %orig(PVGlassBubbleImage((UIButton *)self, image, state), state);
+    %orig(PVGlassBubblePair((UIButton *)self, image, state), state);
 }
 %end
 
