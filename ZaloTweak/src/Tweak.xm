@@ -645,6 +645,60 @@ static BOOL gPVCallConfirmed;
 }
 %end
 
+// Around the message field: its bar, the board under it and the answered message.
+%hook KBChatbarView
+- (void)setFrame:(CGRect)frame { %orig; [PVBookUI floatButtonMakeRoom]; }
+- (void)setCenter:(CGPoint)center { %orig; [PVBookUI floatButtonMakeRoom]; }
+- (void)layoutSubviews {
+    %orig;
+    PVXBarLines((UIView *)self);
+    [PVBookUI floatButtonMakeRoom];
+}
+%end
+
+%hook KBContentView
+- (void)layoutSubviews {
+    %orig;
+    PVXGlassBoard((UIView *)self);
+}
+- (void)didAddSubview:(UIView *)view {
+    %orig;
+    [(UIView *)self setNeedsLayout];
+}
+- (BOOL)showViewWithMode:(int)mode {
+    BOOL shown = %orig;
+    UIView *board = (UIView *)self;
+    PVXGlassBoard(board);
+    __weak UIView *weak = board;   // its page slides in and fills up afterwards
+    for (NSNumber *wait in @[ @0.05, @0.35 ])
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (weak) PVXGlassBoard(weak); });
+    return shown;
+}
+%end
+
+%hook ZLQuoteMessageKeyboardView
+- (void)layoutSubviews {
+    %orig;
+    PVComposerQuote((UIView *)self);
+    PVXGlassQuote((UIView *)self);
+    [PVBookUI floatButtonMakeRoom];
+}
+- (void)addBorder {
+    %orig;
+    PVXGlassQuote((UIView *)self);
+}
+- (void)didMoveToWindow {
+    %orig;
+    if (((UIView *)self).window) PVComposerQuote((UIView *)self);
+    [PVBookUI floatButtonMakeRoom];
+}
+%end
+
+%hook MSRightMenuMediaItemView
+- (void)setNavigationViewVisibility:(BOOL)shown { %orig; PVXGlassMore((UIView *)self); }
+- (void)layoutSubviews { %orig; PVXGlassMore((UIView *)self); }
+%end
+
 // Bottom sheets: Zalo's design kit, its older one, and the server-driven one.
 %hook _ZDSSheetSurfaceView
 - (void)layoutSubviews { %orig; PVXGlassSheet((UIView *)self); }

@@ -716,7 +716,7 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
 
 @interface PVFloatButton : UIButton
 @end
-@implementation PVFloatButton { CGPoint _start; CGPoint _center; BOOL _dragging; CGRect _placedIn; }
+@implementation PVFloatButton { CGPoint _start; CGPoint _center; BOOL _dragging; }
 - (instancetype)init {
     self = [super initWithFrame:CGRectMake(0, 0, 40, 40)];
     self.layer.cornerRadius = 20;
@@ -734,21 +734,27 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
     return [super pointInside:point withEvent:event] && !PVComposerOverlaps(self);
 }
+// Its own place, or just above the message field when that is in the way: the keyboard,
+// the "•••" board and an answered message push the field up under it.
 - (void)placeIfNeeded {
     UIView *sv = self.superview;
-    CGRect safe = UIEdgeInsetsInsetRect(sv.bounds, sv.safeAreaInsets);
-    if (_dragging || CGRectEqualToRect(safe, _placedIn)) return;
-    [self place];
+    if (_dragging || !sv) return;
+    CGPoint to = [self spot];
+    if (fabs(to.x - self.center.x) < .5 && fabs(to.y - self.center.y) < .5) return;
+    if (!self.window || UIAccessibilityIsReduceMotionEnabled()) { self.center = to; return; }
+    [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction|UIViewAnimationOptionCurveEaseOut
+        animations:^{ self.center = to; } completion:nil];
 }
-- (void)place {
+- (void)place { if (self.superview) self.center = [self spot]; }
+- (CGPoint)spot {
     UIView *sv = self.superview;
-    if (!sv) return;
-    _placedIn = UIEdgeInsetsInsetRect(sv.bounds, sv.safeAreaInsets);
     NSString *saved = [NSUserDefaults.standardUserDefaults stringForKey:@"pvbiz.floatpos"];
     CGPoint p = saved ? CGPointFromString(saved) : CGPointMake(1, 0.62);   // fractions of the screen
     CGRect safe = UIEdgeInsetsInsetRect(sv.bounds, sv.safeAreaInsets);
-    self.center = CGPointMake(CGRectGetMinX(safe) + 28 + (CGRectGetWidth(safe) - 56) * p.x,
-                              CGRectGetMinY(safe) + 28 + (CGRectGetHeight(safe) - 56) * p.y);
+    CGFloat y = CGRectGetMinY(safe) + 28 + (CGRectGetHeight(safe) - 56) * p.y;
+    CGFloat top = PVComposerTop(self);
+    if (top < CGFLOAT_MAX) y = MAX(CGRectGetMinY(safe) + 80, MIN(y, top - 20 - 10));
+    return CGPointMake(CGRectGetMinX(safe) + 28 + (CGRectGetWidth(safe) - 56) * p.x, y);
 }
 - (void)pan:(UIPanGestureRecognizer *)g {
     UIView *sv = self.superview;
@@ -838,8 +844,19 @@ static UIView *PVFloatHost(UIViewController *chat) {
     if (!host) return;
     if (b.superview != host) { [host addSubview:b]; [b place]; }
     else [b placeIfNeeded];
-    if (PVComposerOverlaps(b) && b.center.y > 80) b.center = CGPointMake(b.center.x, b.center.y - 58);
     if (host.subviews.lastObject != b) [host bringSubviewToFront:b];
+}
+// The message field moved. Several parts of it report in one go; answer once.
++ (void)floatButtonMakeRoom {
+    static BOOL waiting;
+    UIViewController *chat = PVChat.current;
+    if (waiting || !chat) return;
+    waiting = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        waiting = NO;
+        PVFloatButton *b = PVChat.current ? objc_getAssociatedObject(PVChat.current, &kFloatKey) : nil;
+        if (b.window) [b placeIfNeeded];
+    });
 }
 + (void)detachFloatButtonFrom:(UIViewController *)chat {
     PVFloatButton *b = objc_getAssociatedObject(chat, &kFloatKey);

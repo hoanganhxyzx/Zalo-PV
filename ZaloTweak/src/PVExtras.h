@@ -60,6 +60,12 @@ FOUNDATION_EXPORT void PVXGlassMenu(UIView *menu);
 FOUNDATION_EXPORT void PVXGlassDialog(UIView *dialog);
 /// A sheet that rises from the bottom of the screen.
 FOUNDATION_EXPORT void PVXGlassSheet(UIView *surface);
+/// The board under the message field, the answered message above it, the arrow tile of
+/// "Ảnh, file, link".
+FOUNDATION_EXPORT void PVXGlassBoard(UIView *board);
+FOUNDATION_EXPORT void PVXGlassQuote(UIView *quote);
+FOUNDATION_EXPORT void PVXGlassMore(UIView *item);
+FOUNDATION_EXPORT void PVXBarLines(UIView *bar);
 /// Heart, share and reactions beside a message; the download disc of a file.
 FOUNDATION_EXPORT void PVXGlassChatButtons(UIView *cell);
 FOUNDATION_EXPORT void PVXGlassLike(UIView *button);

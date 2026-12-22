@@ -2965,7 +2965,7 @@ static BOOL dropPlates(UIView *v, CGRect *plate) {
         UIImage *back = [button backgroundImageForState:UIControlStateNormal], *bare = back ? PVInkWithoutPlate(back) : nil;
         if (bare) { [button setBackgroundImage:bare forState:UIControlStateNormal]; *plate = button.bounds; had = YES; }
         UIImage *sign = [button imageForState:UIControlStateNormal];
-        bare = sign ? PVInkWithoutPlate(sign) : nil;
+        bare = sign && sign.renderingMode != UIImageRenderingModeAlwaysTemplate ? PVInkWithoutPlate(sign) : nil;
         if (bare) {
             CGSize s = sign.size;
             CGRect in = button.imageView.frame;
@@ -2991,6 +2991,10 @@ static CGRect disc(UIView *v, BOOL hide) {
             sub.bounds.size.width < size.width*.75 || sub.bounds.size.height < size.height*.75) continue;
         CGRect inner = CGRectNull;
         if (dropPlates(sub,&inner)) { plate = [sub convertRect:inner toView:v]; had = YES; }
+        else if ([sub isKindOfClass:UIImageView.class] && !([v isKindOfClass:UIButton.class] && sub == ((UIButton *)v).imageView) && ((UIImageView *)sub).image) {
+            hideLine(sub);   // a tinted plate, or the shadow painted for it
+            if (!had) { plate = v.bounds; had = YES; }
+        }
     }
     // Its size changes with the count in it, so "all of it" is remembered as such.
     BOOL whole = had && fabs(plate.size.width-size.width) < 5 && fabs(plate.size.height-size.height) < 5;
@@ -3027,6 +3031,61 @@ void PVXGlassChatButtons(UIView *cell) {
         disc(ivarView(cell,@"_reactionListView"),NO);
         if ([NSStringFromClass(cell.class) containsString:@"File"]) { int left = 70; fileDiscs(cell,6,&left); }
     });
+}
+// Under the message field: the "•••" board. Stickers and emoji have a panel of their
+// own on it, and behind the system keyboard there is nothing to dress.
+void PVXGlassBoard(UIView *board) {
+    CGSize size = board.bounds.size;
+    PVPane *pane = objc_getAssociatedObject(board,&backingKey);
+    BOOL shown = NO, own = NO;
+    for (UIView *v in board.subviews) {
+        if (v.hidden || v.alpha < .05 || [v isKindOfClass:PVPane.class] || v.bounds.size.height < 90 || v.bounds.size.width < size.width*.7) continue;
+        shown = YES;
+        if (named(v,@"StickerPanel",4) || named(v,@"EmojiKeyboard",4)) own = YES;
+    }
+    if (!board.window || !shown || size.height < 90 || !liquidOn() || ![prefs() boolForKey:PVComposerGlassKey] || PVXPlainLook(board,YES)) {
+        pane.hidden = YES;
+        [sheets removeObject:board];
+        return;
+    }
+    unanimated(^{
+        NSMutableArray<UIView *> *solid = [NSMutableArray array];
+        solidParts(board,size.width,solid,5);
+        for (UIView *v in solid) {
+            if ([v isKindOfClass:UIControl.class]) continue;
+            v.backgroundColor = UIColor.clearColor; v.layer.backgroundColor = nil; v.opaque = NO;
+        }
+        if (own) { pane.hidden = YES; return; }
+        CGRect frame = board.bounds;
+        frame.size.height += 24;   // round at the top, straight on along the bottom of the screen
+        backing(board,frame,24,YES);
+    });
+    if (!sheets) sheets = NSHashTable.weakObjectsHashTable;
+    [sheets addObject:board];
+}
+void PVXBarLines(UIView *bar) {
+    if (bar.window && liquidOn() && (appWallOn() || chatWallOn())) rowLines(bar,bar.bounds.size.width,2);
+}
+// The message being answered, above the field.
+void PVXGlassQuote(UIView *quote) {
+    CGSize size = quote.bounds.size;
+    PVPane *pane = objc_getAssociatedObject(quote,&backingKey);
+    if (!quote.window || size.width < 200 || size.height < 24 || !liquidOn() || ![prefs() boolForKey:PVComposerGlassKey] || PVXPlainLook(quote,YES)) {
+        pane.hidden = YES;
+        [sheets removeObject:quote];
+        return;
+    }
+    unanimated(^{
+        quote.backgroundColor = UIColor.clearColor;
+        quote.layer.backgroundColor = nil;
+        quote.opaque = NO;
+        quote.layer.mask = nil;   // system glass does not draw inside a mask or a faded view
+        if (quote.alpha > .8) quote.alpha = 1;   // fading out: leave it
+        [backing(quote,CGRectInset(quote.bounds,6,2),MIN(16,(size.height-4)/2),YES) dense];
+        PVInkTree(quote);
+    });
+    if (!sheets) sheets = NSHashTable.weakObjectsHashTable;
+    [sheets addObject:quote];
 }
 // Screens built from stacked blocks instead of a list (the "Cá nhân" tab).
 static void glassBlocks(PVSurfaceState *s, UIView *host, CGFloat width, int depth) {
@@ -3089,6 +3148,42 @@ static BOOL glassAddFriend(UIView *cell, UIViewController *vc) {
     else ((PVPane *)objc_getAssociatedObject(content,&backingKey)).hidden = YES;
     return YES;
 }
+// Round buttons on a page ("Tìm tin nhắn", "Tắt thông báo"): the disc turns into glass.
+static CGRect disc(UIView *v, BOOL hide);
+static void pageDiscs(UIView *v, int depth, int *left) {
+    for (UIView *sub in v.subviews) {
+        if (--*left < 0) return;
+        if (sub.hidden || [sub isKindOfClass:PVPane.class] || [sub isKindOfClass:UILabel.class] || [sub isKindOfClass:UIImageView.class] ||
+            [sub isKindOfClass:UISwitch.class] || [sub isKindOfClass:UIVisualEffectView.class]) continue;
+        CGSize s = sub.bounds.size;
+        if (s.width >= 34 && s.width <= 58 && fabs(s.width-s.height) < 2 &&
+            ([sub isKindOfClass:UIControl.class] || sub.layer.cornerRadius >= s.width*.4)) {
+            NSString *name = NSStringFromClass(sub.class);
+            if (![name containsString:@"Avatar"] && ![name containsString:@"Story"] && !CGRectIsNull(disc(sub,NO))) continue;
+        }
+        if (depth > 0) pageDiscs(sub,depth-1,left);
+    }
+}
+// The last tile of "Ảnh, file, link", with the arrow.
+void PVXGlassMore(UIView *item) {
+    UIView *nav = ivarView(item,@"_navContainer");
+    if (!item.window || !liquidOn() || PVXPlainLook(item,NO) || !nav.superview || nav.hidden || nav.bounds.size.width < 20) return;
+    unanimated(^{
+        for (UIView *v in @[ item, nav ]) { v.backgroundColor = UIColor.clearColor; v.layer.backgroundColor = nil; v.opaque = NO; }
+        UIView *thumb = ivarView(item,@"_thumbView");
+        if (![(id)thumb respondsToSelector:@selector(image)] || ![(UIImageView *)thumb image]) { thumb.backgroundColor = UIColor.clearColor; thumb.layer.backgroundColor = nil; }
+        item.layer.borderWidth = 0;
+        backing(nav,nav.bounds,MAX(8,item.layer.cornerRadius),YES);
+    });
+}
+static BOOL insideCell(UIView *cell) {
+    UIView *up = cell.superview;
+    for (int i = 0; up && i < 5; i++, up = up.superview) {
+        if ([up isKindOfClass:UICollectionViewCell.class] || [up isKindOfClass:UITableViewCell.class]) return YES;
+        if ([up isKindOfClass:UIScrollView.class]) return NO;
+    }
+    return NO;
+}
 // "Chỉnh sửa" and the like: a grey button as wide as its row is the glass itself.
 static UIControl *wideButton(UIView *v, CGFloat width, int depth) {
     for (UIView *sub in v.subviews) {
@@ -3110,6 +3205,11 @@ static void glassRow(UIView *cell, UIViewController *vc) {
     CGSize size = content.bounds.size;
     PVPane *pane = objc_getAssociatedObject(content,&backingKey);
     rowLines(cell,size.width,2);
+    // A row inside a row ("Ảnh, file, link"): the outer one has the glass for both.
+    if (insideCell(cell)) { if (pane) pane.hidden = YES; return; }
+    CGFloat tallest = [NSStringFromClass(cell.class) hasSuffix:@"RMArchiveCollectionViewCell"] ? 260 : 135;
+    int left = 60;
+    if (size.height >= 50 && size.height <= 170) pageDiscs(content,6,&left);
     UIControl *wide = size.height <= 135 ? wideButton(content,size.width,3) : nil;
     if (wide) {
         CGFloat radius = wide.layer.cornerRadius > 0 ? wide.layer.cornerRadius : wide.bounds.size.height/2;
@@ -3120,7 +3220,7 @@ static void glassRow(UIView *cell, UIViewController *vc) {
         return;
     }
     // A short row is a heading ("Cá nhân", "Thông tin cá nhân"): words alone.
-    if (size.height < 40 || size.height > 135 || size.width < cell.superview.bounds.size.width*.8 ||
+    if (size.height < 40 || size.height > tallest || size.width < cell.superview.bounds.size.width*.8 ||
         content.layer.cornerRadius > 0 || [(id)cell isSelected] || [(id)cell isHighlighted]) {
         if (pane) pane.hidden = YES;
         return;

@@ -8,6 +8,8 @@ NSString *const PVComposerGlassKey = @"pvx.glass.composer";
 static char sessionKey, heldKey;
 @class PVComposerSession;
 static NSHashTable<PVComposerSession *> *sessions;
+static __weak UIView *answered;
+void PVComposerQuote(UIView *quote) { answered = quote; }
 
 static BOOL neutral(UIColor *color, UIView *view) {
     CGFloat red,green,blue,alpha;
@@ -191,6 +193,23 @@ static UIView *fieldFor(UIViewController *chat) {
     CGRect r = [field convertRect:field.bounds toView:button.superview];
     return CGRectIntersectsRect(CGRectInset(r,-6,-6),button.frame);
 }
+- (CGFloat)topFor:(UIView *)button {
+    UIView *field = _field ?: fieldFor(self.chat), *bar = field;
+    UIView *space = button.superview;
+    if (!field || !space.window || field.window != space.window) return CGFLOAT_MAX;
+    for (UIView *v = field; v; v = v.superview) {
+        NSString *name = NSStringFromClass(v.class);
+        if ([name hasSuffix:@"KBToolbarView"] || [name hasSuffix:@"KBChatbarView"]) bar = v;
+        if ([name hasSuffix:@"KBChatbarView"]) break;
+    }
+    CGFloat top = CGRectGetMinY([bar convertRect:bar.bounds toView:space]);
+    UIView *quote = answered;
+    if (quote.window == space.window && !quote.hidden && quote.alpha > .05 && quote.bounds.size.height > 10) {
+        CGRect r = [quote convertRect:quote.bounds toView:space];
+        if (CGRectGetMaxY(r) > top-12 && CGRectGetMinY(r) < top) top = CGRectGetMinY(r);
+    }
+    return top;
+}
 - (void)schedule {
     if (_stopped || _pending) return;
     _pending = YES;
@@ -250,6 +269,16 @@ void PVComposerLayout(UIViewController *chat) {
 void PVComposerHide(UIViewController *chat) {
     [(PVComposerSession *)objc_getAssociatedObject(chat,&sessionKey) stop];
     objc_setAssociatedObject(chat,&sessionKey,nil,OBJC_ASSOCIATION_ASSIGN);
+}
+CGFloat PVComposerTop(UIView *button) {
+    for (UIResponder *r=button.nextResponder; r; r=r.nextResponder) {
+        if (![r isKindOfClass:UIViewController.class]) continue;
+        UIViewController *vc = (id)r;
+        if ([vc isKindOfClass:UINavigationController.class]) vc = ((UINavigationController *)vc).topViewController;
+        PVComposerSession *s = objc_getAssociatedObject(vc,&sessionKey);
+        if (s) return [s topFor:button];
+    }
+    return CGFLOAT_MAX;
 }
 BOOL PVComposerOverlaps(UIView *button) {
     for (UIResponder *r=button.nextResponder; r; r=r.nextResponder) {

@@ -12,6 +12,12 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.26
+
+- **Nút cam bán hàng trong chat** tự dịch lên trên ô nhập khi mở bàn phím, bảng "•••" hoặc thanh trả lời tin, rồi về chỗ cũ khi đóng.
+- **Thêm kính:** bảng "•••" (Vị trí, Tài liệu, Nhắc hẹn…), thanh trích dẫn khi trả lời, ba nút tròn và hàng "Ảnh, file, link" ở trang Thông tin.
+- Nút tim cạnh tin nhắn: bỏ phần nền và bóng vẽ sẵn còn sót dưới kính.
+
 ## Bản 3.35.25
 
 - **Tự phối màu theo ảnh nền:** biểu tượng xanh, biểu tượng xám và chữ nhỏ tự đổi sang màu nổi trên nền đang dùng, kể cả thanh tab. Bật/tắt ở Riêng tư & giao diện → Liquid Glass.
