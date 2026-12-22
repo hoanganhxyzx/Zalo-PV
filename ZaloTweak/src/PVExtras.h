@@ -73,5 +73,7 @@ FOUNDATION_EXPORT UIColor *PVXFilterViewBgColor(UIView *v, UIColor *color);
 FOUNDATION_EXPORT void PVXSurfaceReturned(UIViewController *vc);
 FOUNDATION_EXPORT void PVXCaptureUI(UIViewController *vc);   // remembers a screen's view structure (no text)
 FOUNDATION_EXPORT NSString *PVXUIDump(void);
+/// Record screen structure for the next ten minutes (it costs frames, so never by default).
+FOUNDATION_EXPORT void PVXWatchScreens(void);
 FOUNDATION_EXPORT UIViewController *PVXPrivacyController(void);
 FOUNDATION_EXPORT UIViewController *PVXBackupController(void);

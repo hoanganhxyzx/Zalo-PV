@@ -12,6 +12,50 @@ static char rootKey, listKey, chatKey, rowKey, barKey;
 static NSHashTable<UIViewController *> *tabs, *chats;
 static UIImage *appImage, *chatImage;
 static NSUserDefaults *prefs(void) { return NSUserDefaults.standardUserDefaults; }
+// The three switches asked for on every colour change and every scrolled frame.
+// Reading them from the defaults each time adds up to a dropped frame.
+static CFTimeInterval flagsAt;
+static BOOL flagApp, flagChat, flagGlass;
+static void readFlags(void) {
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - flagsAt < .25) return;
+    flagsAt = now;
+    flagApp = [prefs() boolForKey:@"pvx.appwall"];
+    flagChat = [prefs() boolForKey:@"pvx.wall"];
+    flagGlass = [prefs() boolForKey:PVInboxGlassKey];
+}
+static BOOL appWallOn(void) { readFlags(); return flagApp; }
+static BOOL chatWallOn(void) { readFlags(); return flagChat; }
+// What a class is never changes, so its name is looked at once.
+typedef NS_OPTIONS(NSUInteger, PVKind) {
+    PVKindKnown = 1, PVKindLeave = 2, PVKindZaloCell = 4, PVKindList = 8, PVKindFloating = 16,
+    PVKindParked = 32, PVKindIndex = 64,
+};
+static BOOL popupName(NSString *low);
+static PVKind kindOf(UIView *v) {
+    static CFMutableDictionaryRef kinds;
+    if (!kinds) kinds = CFDictionaryCreateMutable(NULL,0,NULL,NULL);
+    Class type = object_getClass(v);
+    PVKind kind = (PVKind)CFDictionaryGetValue(kinds,(__bridge const void *)type);
+    if (kind) return kind;
+    kind = PVKindKnown;
+    NSString *name = NSStringFromClass(v.class);
+    if ([v isKindOfClass:UIControl.class] || [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class] ||
+        [v isKindOfClass:UIVisualEffectView.class] || [v isKindOfClass:UITabBar.class] ||
+        [v isKindOfClass:UINavigationBar.class] || [name hasPrefix:@"PV"]) kind |= PVKindLeave;
+    BOOL cell = [v isKindOfClass:UITableViewCell.class] || [v isKindOfClass:UICollectionViewCell.class];
+    if (cell && ![name hasPrefix:@"UI"] && ![name hasPrefix:@"_UI"]) kind |= PVKindZaloCell;
+    if (cell || [v isKindOfClass:UITableView.class] || [v isKindOfClass:UICollectionView.class] ||
+        [v isKindOfClass:UITableViewHeaderFooterView.class] || [v isKindOfClass:UICollectionReusableView.class]) kind |= PVKindList;
+    NSString *low = name.lowercaseString;
+    if (popupName(low)) kind |= PVKindFloating;
+    for (NSString *part in @[ @"popup", @"popover", @"sheet", @"alert", @"toast", @"record", @"voice", @"wave" ])
+        if ([low containsString:part]) kind |= PVKindFloating;
+    if ([name hasSuffix:@"ZDSTabs"] || [name hasSuffix:@"GlobalSearchTabView"] || [name hasSuffix:@"NewContactSubTabbarView"]) kind |= PVKindParked;
+    if ([name hasSuffix:@"CustomizeSectionIndexView"]) kind |= PVKindIndex;
+    CFDictionarySetValue(kinds,(__bridge const void *)type,(const void *)kind);
+    return kind;
+}
 // A chat shows its own picture only when asked to; otherwise the app's wallpaper.
 static BOOL ownChatWall(void) {
     return [prefs() boolForKey:@"pvx.wall"] &&
@@ -1096,6 +1140,7 @@ static PVPane *backing(UIView *host, CGRect frame, CGFloat radius, BOOL real);
 static void chatCover(UIScrollView *sv);
 static void repaintPass(UIScrollView *sv);
 static void pullShot(UIScrollView *sv);
+static BOOL shotsWanted(void);
 static void glassSearchField(UIViewController *vc);
 static void glassRow(UIView *cell, UIViewController *vc);
 static void tintOwn(UITableView *table);
@@ -1107,9 +1152,7 @@ static void solidParts(UIView *v, CGFloat width, NSMutableArray<UIView *> *out, 
 // the Danh bạ chips) under its solid header. With the header clear they showed
 // through it, so the part above the header's lower edge is masked away.
 static BOOL parkedStrip(UIView *v) {
-    NSString *name = NSStringFromClass(v.class);
-    return [name hasSuffix:@"ZDSTabs"] || [name hasSuffix:@"GlobalSearchTabView"] ||
-        [name hasSuffix:@"NewContactSubTabbarView"];
+    return (kindOf(v) & PVKindParked) != 0;
 }
 static void dropBacking(UIView *host) {
     PVPane *pane = objc_getAssociatedObject(host,&backingKey);
@@ -1162,7 +1205,7 @@ void PVXGlassPull(UIView *control) {
 }
 // Whatever else the app parks above the first row only shows while pulling.
 static void clearPull(UIScrollView *sv) {
-    if (![prefs() boolForKey:@"pvx.appwall"] || !isList(sv) ||
+    if (!appWallOn() || !isList(sv) ||
         sv.contentOffset.y + sv.adjustedContentInset.top > -1) return;
     for (UIView *sub in sv.subviews) {
         if ([sub isKindOfClass:UITableViewCell.class] || [sub isKindOfClass:UICollectionReusableView.class] ||
@@ -1195,7 +1238,10 @@ static void tuckStrip(UIView *strip) {
 }
 static char letterBarKey;
 static BOOL liquidOn(void) {
-    return NSClassFromString(@"UIGlassEffect") && [prefs() boolForKey:PVInboxGlassKey];
+    static BOOL system; static dispatch_once_t once;
+    dispatch_once(&once,^{ system = NSClassFromString(@"UIGlassEffect") != nil; });
+    readFlags();
+    return system && flagGlass;
 }
 static void glassIndex(UIView *index) {
     if (!index.window || !liquidOn()) return;
@@ -1210,7 +1256,7 @@ static void tuckNear(UIScrollView *sv) {
     for (int level = 0; v && level < 4; level++, v = v.superview)
         for (UIView *sub in v.subviews)
             if (parkedStrip(sub)) tuckStrip(sub);
-            else if ([NSStringFromClass(sub.class) hasSuffix:@"CustomizeSectionIndexView"]) glassIndex(sub);
+            else if (kindOf(sub) & PVKindIndex) glassIndex(sub);
 }
 static void tuckStrips(UIView *v, int depth) {
     for (UIView *sub in v.subviews) {
@@ -1899,7 +1945,7 @@ static void repaintPass(UIScrollView *sv) {
     for (UIView *root in repaintRoots) {
         if (root.window != sv.window || !sv.window || ![sv isDescendantOfView:root]) continue;
         PVSurfaceState *s = objc_getAssociatedObject(root,&repaintKey);
-        if (![prefs() boolForKey:@"pvx.appwall"]) continue;
+        if (!appWallOn()) continue;
         if (CACurrentMediaTime() >= s.nextShell) repaint(root);
         else repaintSoon(root);
     }
@@ -2054,6 +2100,9 @@ static void chatCover(UIScrollView *sv) {
         s = [PVSurfaceState new];
         objc_setAssociatedObject(body,&chatStateKey,s,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now < s.nextShell && s.passCount == body.subviews.count) return;
+    s.nextShell = now + 1.0/15.0; s.passCount = body.subviews.count;
     [s clearPanel:body];
     for (UIView *part in body.subviews) {
         if (part == sv || part == cover) continue;
@@ -2202,11 +2251,34 @@ static void glassPosts(UIScrollView *sv) {
     }
 }
 static void glassComposers(UIScrollView *sv) {
+    static CFMutableDictionaryRef others;   // lists of any other class, seen on every frame
+    if (!others) others = CFDictionaryCreateMutable(NULL,0,NULL,NULL);
+    if (CFDictionaryContainsKey(others,(__bridge const void *)object_getClass(sv))) return;
     NSString *name = NSStringFromClass(sv.class);
     if (![name containsString:@"ProfileCollectionView"] && ![name containsString:@"ProfileQuickAccess"] &&
-        ![name containsString:@"TimelineCustomCollectionView"]) return;
+        ![name containsString:@"TimelineCustomCollectionView"]) {
+        CFDictionarySetValue(others,(__bridge const void *)object_getClass(sv),NULL);
+        return;
+    }
     if (!sv.window || ![prefs() boolForKey:@"pvx.appwall"] || ![prefs() boolForKey:PVGlassHeaderKey] ||
         !NSClassFromString(@"UIGlassEffect")) return;
+    // Every post on screen is walked here. Thirty times a second is enough, with
+    // one last pass when the scrolling stops.
+    static char passKey, lastKey;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - [objc_getAssociatedObject(sv,&passKey) doubleValue] < 1.0/30.0) {
+        if (objc_getAssociatedObject(sv,&lastKey)) return;
+        objc_setAssociatedObject(sv,&lastKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        __weak UIScrollView *weak = sv;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.04*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            UIScrollView *list = weak;
+            if (!list) return;
+            objc_setAssociatedObject(list,&lastKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            unanimated(^{ glassComposers(list); });
+        });
+        return;
+    }
+    objc_setAssociatedObject(sv,&passKey,@(now),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     composerHosts(sv,0);
     if ([name containsString:@"QuickAccess"]) return;
     glassPosts(sv);
@@ -2693,7 +2765,7 @@ static void watchFields(void) {
             queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                 UIView *field = note.object;
                 __weak UIWindow *weak = [field isKindOfClass:UIView.class] ? field.window : nil;
-                if (!weak) return;
+                if (!weak || !shotsWanted()) return;
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.0*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
                     UIWindow *w = weak;
                     if (!w) return;
@@ -2717,12 +2789,18 @@ static void applyApp(UIViewController *vc) {
     if (vc.isViewLoaded) refreshHeader(vc);
     if (vc.isViewLoaded && tabPage(vc)) {
         dropTabs(vc);
+        // This runs on every layout: one pending pair of later looks, not one per layout.
+        static char lookKey;
         __weak UIViewController *later = vc;
-        for (NSNumber *wait in @[ @0.0, @0.6 ])
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(wait.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-                UIViewController *page = later;
-                if (page.isViewLoaded) dropTabs(page);
-            });
+        if (!objc_getAssociatedObject(vc,&lookKey)) {
+            objc_setAssociatedObject(vc,&lookKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            for (NSNumber *wait in @[ @0.0, @0.6 ])
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(wait.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+                    UIViewController *page = later;
+                    if (wait.doubleValue > 0 && page) objc_setAssociatedObject(page,&lookKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    if (page.isViewLoaded) dropTabs(page);
+                });
+        }
     }
     if (vc.isViewLoaded && searchScreen(vc)) { coverSearch(vc); return; }
     if (vc.isViewLoaded && [NSStringFromClass(vc.class) hasPrefix:@"PV"] && [vc isKindOfClass:UITableViewController.class]) {
@@ -3002,8 +3080,7 @@ static BOOL pvBlockedVC(UIViewController *vc) {
 }
 static BOOL pvCellWallActive(UIView *cell) {
     if (!cell || !cell.window) return NO;
-    BOOL appWall = [prefs() boolForKey:@"pvx.appwall"];
-    BOOL chatWall = [prefs() boolForKey:@"pvx.wall"];
+    BOOL appWall = appWallOn(), chatWall = chatWallOn();
     if (!appWall && !chatWall) return NO;
     UIViewController *vc = pvOwningVC(cell);
     if (!vc) return NO;
@@ -3168,29 +3245,20 @@ UIColor *PVXFilterViewBgColor(UIView *v, UIColor *color) {
     UIColor *held = PVComposerFilterColor(v,color);
     if (held != color) return held;
     if (objc_getAssociatedObject(v,&letterBarKey) && liquidOn()) return UIColor.clearColor;
-    if ([v isKindOfClass:PVPane.class] || [v isKindOfClass:UIControl.class] ||
-        [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class] ||
-        [v isKindOfClass:UIVisualEffectView.class] || [v isKindOfClass:UITabBar.class] ||
-        [v isKindOfClass:UINavigationBar.class]) return color;
-    NSString *vCls = NSStringFromClass(v.class);
-    if ([vCls hasPrefix:@"PV"]) return color;
-    BOOL appWall = [prefs() boolForKey:@"pvx.appwall"];
-    BOOL chatWall = [prefs() boolForKey:@"pvx.wall"];
+    BOOL appWall = appWallOn(), chatWall = chatWallOn();
     if (!appWall && !chatWall) return color;
+    PVKind kind = kindOf(v);
+    if (kind & PVKindLeave) return color;
     // Allow pre-window clearing only for Zalo's own cell subclasses (never UIKit/PV cells).
     if (!v.window) {
-        BOOL isZaloCell = ([v isKindOfClass:UITableViewCell.class] || [v isKindOfClass:UICollectionViewCell.class]) &&
-                          ![vCls hasPrefix:@"UI"] && ![vCls hasPrefix:@"_UI"];
-        if (!isZaloCell || !appWall || !neutralFor(color, v.traitCollection)) return color;
+        if (!(kind & PVKindZaloCell) || !appWall || !neutralFor(color, v.traitCollection)) return color;
         v.opaque = NO;
         return UIColor.clearColor;
     }
     inFilter = YES;
     UIColor *out = color;
     if (neutralFor(color, v.traitCollection)) {
-        BOOL listOrCell = [v isKindOfClass:UITableView.class] || [v isKindOfClass:UICollectionView.class] ||
-                          [v isKindOfClass:UITableViewCell.class] || [v isKindOfClass:UICollectionViewCell.class] ||
-                          [v isKindOfClass:UITableViewHeaderFooterView.class] || [v isKindOfClass:UICollectionReusableView.class];
+        BOOL listOrCell = (kind & PVKindList) != 0;
         BOOL nestedCell = !listOrCell && pvIsInsideCell(v) && (v.bounds.size.width == 0 || v.bounds.size.width >= 140.0);
         BOOL bigBox = !listOrCell && !nestedCell && v.bounds.size.width >= 260.0 && v.bounds.size.height >= 120.0 && !listOverlay(v);
         BOOL topHeader = !listOrCell && !nestedCell && !bigBox && v.frame.origin.y <= 140.0 &&
@@ -3200,12 +3268,7 @@ UIColor *PVXFilterViewBgColor(UIView *v, UIColor *color) {
             BOOL okVC = vc && !pvBlockedVC(vc) && ([chats containsObject:vc] ? (chatWall || appWall) : appWall);
             if (topHeader && (!vc || !tabPage(vc))) okVC = NO;
             if (okVC) {
-                NSString *low = vCls.lowercaseString;
-                if (![low containsString:@"popup"] && ![low containsString:@"popover"] &&
-                    ![low containsString:@"sheet"] && !popupName(low) &&
-                    ![low containsString:@"alert"] && ![low containsString:@"toast"] &&
-                    ![low containsString:@"record"] && ![low containsString:@"voice"] &&
-                    ![low containsString:@"wave"]) {
+                if (!(kind & PVKindFloating)) {
                     v.opaque = NO;
                     out = UIColor.clearColor;
                 }
@@ -3337,6 +3400,7 @@ void PVXMakeCellTransparent(UIView *cell) {
 }
 
 void PVXRefreshSurfaces(void) {
+    flagsAt = 0;
     [looseState reset]; looseState = nil;
     for (PVSurfaceState *state in extras.allObjects) [state reset];
     [extras removeAllObjects];
@@ -3409,8 +3473,13 @@ static void shoot(UIView *v, UIWindow *w, int depth, NSMutableString *out, int *
         v.layer.cornerRadius > 0 ? @" r" : @""];
     for (UIView *sub in v.subviews) shoot(sub,w,depth+1,out,left);
 }
+// Walking the whole window drops frames, right after a screen opens or a field is
+// tapped. Only for ten minutes after the user has sent a log.
+static CFTimeInterval shotsUntil;
+static BOOL shotsWanted(void) { return shotsUntil > 0 && CACurrentMediaTime() < shotsUntil; }
+void PVXWatchScreens(void) { shotsUntil = CACurrentMediaTime() + 600; }
 void PVXCaptureUI(UIViewController *vc) {
-    if (!vc.isViewLoaded) return;
+    if (!vc.isViewLoaded || !shotsWanted()) return;
     NSString *name = NSStringFromClass(vc.class);
     if ([name hasPrefix:@"PV"] || (!screenEligible(vc) && ![chats containsObject:vc] && ![name containsString:@"Profile"] && !searchScreen(vc) && !pushedScreen(vc))) return;
     // Walking the window costs a few frames, so not on every visit.
@@ -3436,7 +3505,7 @@ void PVXCaptureUI(UIViewController *vc) {
 }
 // Pulling a list down opens Zalo's quick search; keep what is on screen then.
 static void pullShot(UIScrollView *sv) {
-    if (!sv.dragging || !isList(sv) || !sv.window || sv.contentOffset.y + sv.adjustedContentInset.top > -60 ||
+    if (!sv.dragging || !shotsWanted() || !isList(sv) || !sv.window || sv.contentOffset.y + sv.adjustedContentInset.top > -60 ||
         sv.bounds.size.height < sv.window.bounds.size.height*.5) return;
     static CFTimeInterval last;
     CFTimeInterval now = CACurrentMediaTime();

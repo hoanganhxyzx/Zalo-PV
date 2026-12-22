@@ -47,6 +47,10 @@ static long long PVLL(id o, NSString *k) { id v = PVKV(o, k); return [v responds
 static BOOL PVIsPlaceholder(NSString *s) {
     if (s.length == 0) return YES;
     if (s.length > 60) return NO;
+    // Asked for every message shown, sent or loaded. Folding the accents is slow and
+    // both wordings have a part without any.
+    if ([s rangeOfString:@"thu" options:NSCaseInsensitiveSearch | NSLiteralSearch].location == NSNotFound &&
+        [s rangeOfString:@"recall" options:NSCaseInsensitiveSearch | NSLiteralSearch].location == NSNotFound) return NO;
     NSString *f = PVBookFold(s);
     if ([f containsString:@"recalled"]) return YES;
     return [f containsString:@"thu hoi"] && ([f containsString:@"tin nhan"] || [f containsString:@"da thu hoi"] || [f containsString:@"bi thu hoi"]);
@@ -90,7 +94,7 @@ static BOOL PVIsRecalled(id e) {
     NSMutableArray<NSDictionary *> *_records;
     NSDictionary<NSString *, NSDictionary *> *_index;          // message key → record
     dispatch_queue_t _io;
-    BOOL _cacheDirty, _saveQueued;
+    BOOL _cacheDirty, _saveQueued, _loaded;
 }
 
 + (instancetype)shared {
@@ -109,22 +113,35 @@ static BOOL PVIsRecalled(id e) {
 - (void)start {
     [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVRecallKeyEnabled: @YES, PVRecallKeyDays: @7, PVRecallKeyMax: @200, PVRecallKeyHide: @NO }];
     gMyUid = [NSUserDefaults.standardUserDefaults stringForKey:@"pvrc.me"];
-    _io = dispatch_queue_create("pv.recall", DISPATCH_QUEUE_SERIAL);
-    NSData *c = [NSData dataWithContentsOfURL:[self.dir URLByAppendingPathComponent:@"recall-cache.json"]];
-    NSDictionary *cd = c ? [NSJSONSerialization JSONObjectWithData:c options:0 error:nil] : nil;
-    _cache = [cd isKindOfClass:NSDictionary.class] ? [cd mutableCopy] : [NSMutableDictionary dictionary];
-    NSData *a = [NSData dataWithContentsOfURL:[self.dir URLByAppendingPathComponent:@"recalled.json"]];
-    NSArray *ad = a ? [NSJSONSerialization JSONObjectWithData:a options:NSJSONReadingMutableContainers error:nil] : nil;
-    _records = [ad isKindOfClass:NSArray.class] ? [ad mutableCopy] : [NSMutableArray array];
+    _io = dispatch_queue_create("pv.recall", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    _cache = [NSMutableDictionary dictionary];
+    _records = [NSMutableArray array];
     [self reindex];
-    [self prune];
-    [self tidyArchive];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil
-                                                usingBlock:^(NSNotification *n) { [self flush]; }];
+                                                usingBlock:^(NSNotification *n) { if (self->_loaded) [self flush]; }];
     // Scheduled clean-up: every time Zalo comes back, and every few hours while open.
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
-                                                usingBlock:^(NSNotification *n) { [self tidyArchive]; }];
-    [NSTimer scheduledTimerWithTimeInterval:3 * 3600 repeats:YES block:^(NSTimer *t) { [self tidyArchive]; }];
+                                                usingBlock:^(NSNotification *n) { dispatch_async(self->_io, ^{ [self tidyArchive]; }); }];
+    [NSTimer scheduledTimerWithTimeInterval:3 * 3600 repeats:YES block:^(NSTimer *t) { dispatch_async(self->_io, ^{ [self tidyArchive]; }); }];
+    // Thousands of kept messages: read beside the launch, not in front of it. Saving
+    // uses the same queue, so nothing is written before the old ones are in.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ dispatch_sync(self->_io, ^{ [self loadKept]; }); });
+}
+- (void)loadKept {
+    NSData *c = [NSData dataWithContentsOfURL:[self.dir URLByAppendingPathComponent:@"recall-cache.json"]];
+    NSDictionary *cd = c ? [NSJSONSerialization JSONObjectWithData:c options:0 error:nil] : nil;
+    NSData *a = [NSData dataWithContentsOfURL:[self.dir URLByAppendingPathComponent:@"recalled.json"]];
+    NSArray *ad = a ? [NSJSONSerialization JSONObjectWithData:a options:NSJSONReadingMutableContainers error:nil] : nil;
+    @synchronized (self) {
+        // What arrived in the meantime is newer than what was on disk.
+        if ([cd isKindOfClass:NSDictionary.class])
+            for (NSString *key in cd) if (!_cache[key]) _cache[key] = cd[key];
+        if ([ad isKindOfClass:NSArray.class]) [_records addObjectsFromArray:ad];
+        [self reindex];
+        _loaded = YES;
+    }
+    [self tidyArchive];
+    dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:PVRecallDidChange object:self]; });
 }
 
 - (BOOL)enabled { return [NSUserDefaults.standardUserDefaults boolForKey:PVRecallKeyEnabled]; }
@@ -170,7 +187,7 @@ static BOOL PVIsRecalled(id e) {
 
 - (void)scheduleSave {
     @synchronized (self) { if (_saveQueued) return; _saveQueued = YES; }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), _io, ^{ [self flush]; });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC), _io, ^{ [self flush]; });
 }
 
 - (void)flush {

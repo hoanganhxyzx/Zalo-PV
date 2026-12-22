@@ -715,8 +715,9 @@ static UIViewController *PVTopController(void) {
                         self.navigationController.topViewController != self ||
                         UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
                     if (!safe.length) { [PVBookUI toast:@"Chưa có sự kiện để xuất"]; return; }
+                    PVXWatchScreens();
                     UIAlertController *s = [UIAlertController alertControllerWithTitle:@"Xuất nhật ký lỗi"
-                        message:@"Chọn ứng dụng nhận bản nhật ký đã lọc hoặc lưu bản sao vào Tệp."
+                        message:@"Lỗi về hình ảnh: mở lại màn hình bị lỗi trong 10 phút tới rồi xuất thêm một lần, nhật ký sẽ có cả cấu trúc màn hình."
                         preferredStyle:UIAlertControllerStyleActionSheet];
                     [s addAction:[UIAlertAction actionWithTitle:@"Chia sẻ tệp…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
                         PVExportLog(self,safe,NO);
