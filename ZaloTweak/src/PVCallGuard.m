@@ -391,6 +391,7 @@ void PVCallKnown(NSUUID *uuid) {
 // queue is still held up by the one that is over, write down where it stands.
 static dispatch_queue_t callQueue(void);
 static mach_port_t gMain;
+void PVMainTrace(void) { if (gMain) writeTraces(gMain); }
 static _Atomic bool gWatching;
 static void lookAfterwards(void) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{

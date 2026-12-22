@@ -12,6 +12,11 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.60
+
+- **Gửi giọng nói từ video, tệp âm thanh:** ở bản 3.35.48, tách tiếng xong nhưng bảng hỏi "Gửi" không hiện. Giờ câu hỏi là một thẻ riêng hiện ngay trên khung chat, không chờ màn hình chọn video đóng xong; chữ và nút lớn hơn. Nhật ký ghi thêm từng bước, kể cả chỗ app đứng nếu nó im lặng.
+- Các bản trước 3.35.51 còn đưa thiếu đường dẫn tệp cho phần tải lên của Zalo; từ 3.35.51 đã đúng.
+
 ## Bản 3.35.59
 
 - **Bấm nghe cuộc Messenger mà iOS lại hiện "Zalỏ":** khi hai app ký chung một tên, app đăng ký sau nhận hết cuộc gọi. Giờ Zalỏ chỉ đăng ký với iOS trong lúc có cuộc gọi Zalo, xong thì rút ra để Messenger nhận cuộc gọi của nó.

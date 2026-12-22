@@ -42,3 +42,5 @@ FOUNDATION_EXPORT void PVCallsRegistered(void);
 FOUNDATION_EXPORT BOOL PVCallIsOurs(NSUUID *uuid);   // main thread; iOS lists other apps' calls too
 /// The connected call has a picture.
 FOUNDATION_EXPORT BOOL PVCallHasVideo(void);
+/// Writes where the main thread stands to the log. From another thread, when it does not answer.
+FOUNDATION_EXPORT void PVMainTrace(void);

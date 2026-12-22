@@ -5,6 +5,7 @@
 #import "PVBookUI.h"
 #import "PVLog.h"
 #import "PVMenu.h"
+#import "PVCallGuard.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <PhotosUI/PhotosUI.h>
@@ -207,20 +208,84 @@ void PVXVoiceAnswered(id chat, BOOL success, id error) {
     PVLog(@"voice: message sent=%d error=%@", success, success ? @"none" : codes(errorIn(error)));
 }
 
-// The question must not be put on a picker that is still sliding away: it would
-// leave with it (short clips are converted faster than the picker closes).
-static void askWhenSettled(UIViewController *alert, int left) {
-    UIViewController *top = PVBizTop();
-    BOOL moving = !top || top.isBeingDismissed || top.isBeingPresented || top.transitionCoordinator ||
-        [top isKindOfClass:PHPickerViewController.class] || [top isKindOfClass:UIDocumentPickerViewController.class];
-    if (moving && left > 0) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            askWhenSettled(alert, left - 1);
-        });
+// The question before sending. It was an alert that waited for the picker to leave, and in
+// both logs it never came. A card on the window itself does not depend on any screen.
+@interface PVVoiceCard : UIView
+@property (nonatomic, copy) void (^answer)(BOOL send);
+@end
+@implementation PVVoiceCard
+- (instancetype)initWithTitle:(NSString *)title text:(NSString *)text {
+    if (!(self = [super initWithFrame:CGRectZero])) return nil;
+    self.backgroundColor = [UIColor colorWithWhite:0 alpha:.42];
+    self.accessibilityViewIsModal = YES;
+    UIView *card = [UIView new];
+    card.backgroundColor = UIColor.secondarySystemGroupedBackgroundColor;
+    card.layer.cornerRadius = 26;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    UILabel *(^label)(NSString *, UIFont *, UIColor *) = ^UILabel *(NSString *words, UIFont *font, UIColor *color) {
+        UILabel *l = [UILabel new];
+        l.text = words; l.font = font; l.textColor = color; l.numberOfLines = 0; l.textAlignment = NSTextAlignmentCenter;
+        return l;
+    };
+    UIButton *(^button)(NSString *, BOOL, SEL) = ^UIButton *(NSString *words, BOOL main, SEL action) {
+        UIButtonConfiguration *look = main ? UIButtonConfiguration.filledButtonConfiguration : UIButtonConfiguration.grayButtonConfiguration;
+        look.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+        look.attributedTitle = [[NSAttributedString alloc] initWithString:words attributes:@{ NSFontAttributeName: [UIFont systemFontOfSize:19 weight:UIFontWeightSemibold] }];
+        if (main) look.baseBackgroundColor = [UIColor colorWithRed:1 green:.42 blue:.07 alpha:1];
+        UIButton *b = [UIButton buttonWithConfiguration:look primaryAction:nil];
+        [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+        [b.heightAnchor constraintEqualToConstant:52].active = YES;
+        return b;
+    };
+    UIStackView *buttons = [[UIStackView alloc] initWithArrangedSubviews:@[ button(@"Huỷ", NO, @selector(no)), button(@"Gửi", YES, @selector(yes)) ]];
+    buttons.spacing = 12; buttons.distribution = UIStackViewDistributionFillEqually;
+    UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[ label(title, [UIFont systemFontOfSize:21 weight:UIFontWeightBold], UIColor.labelColor),
+        label(text, [UIFont systemFontOfSize:17], UIColor.secondaryLabelColor), buttons ]];
+    all.axis = UILayoutConstraintAxisVertical; all.spacing = 10;
+    [all setCustomSpacing:20 afterView:all.arrangedSubviews[1]];
+    card.translatesAutoresizingMaskIntoConstraints = all.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:all]; [self addSubview:card];
+    NSLayoutConstraint *wide = [card.widthAnchor constraintEqualToAnchor:self.widthAnchor constant:-44];
+    wide.priority = UILayoutPriorityDefaultHigh;
+    [NSLayoutConstraint activateConstraints:@[
+        [card.centerXAnchor constraintEqualToAnchor:self.centerXAnchor], [card.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        wide, [card.widthAnchor constraintLessThanOrEqualToConstant:400],
+        [all.topAnchor constraintEqualToAnchor:card.topAnchor constant:24], [all.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-20],
+        [all.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:20], [all.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-20],
+    ]];
+    return self;
+}
+- (void)done:(BOOL)send {
+    void (^answer)(BOOL) = self.answer;
+    self.answer = nil;
+    [self removeFromSuperview];
+    if (answer) answer(send);
+}
+- (void)yes { [self done:YES]; }
+- (void)no { [self done:NO]; }
+@end
+// On the chat's own window at once, above a picker that is still leaving. Only a chat that is
+// not on screen at the moment is waited for, and then the window in front has to do.
+static void ask(NSString *title, NSString *text, UIViewController *chat, int left, void (^answer)(BOOL send)) {
+    UIWindow *window = chat.viewIfLoaded.window;
+    UIViewController *front = PVBizTop();
+    if (!window && left > 0) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ ask(title, text, chat, left - 1, answer); });
         return;
     }
-    PVLog(@"voice: asking on=%@", NSStringFromClass(top.class));
-    [top presentViewController:alert animated:YES completion:nil];
+    if (!window) window = front.viewIfLoaded.window;
+    PVLog(@"voice: asking window=%d left=%d", window != nil, left);
+    if (!window) { [PVBookUI toast:@"Chưa hỏi được. Mở lại chat rồi chọn lại"]; answer(NO); return; }
+    [window endEditing:YES];
+    PVVoiceCard *card = [[PVVoiceCard alloc] initWithTitle:title text:text];
+    card.answer = answer;
+    card.frame = window.bounds;
+    card.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    card.layer.zPosition = 1000;
+    card.alpha = 0;
+    [window addSubview:card];
+    [UIView animateWithDuration:.2 animations:^{ card.alpha = 1; }];
+    UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, card);
 }
 
 static PVVoice *gPicking;   // the pickers hold their delegate weakly
@@ -258,6 +323,7 @@ static PVVoice *gPicking;   // the pickers hold their delegate weakly
 }
 
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
+    PVLog(@"voice: picked n=%d", (int)results.count);
     [picker dismissViewControllerAnimated:YES completion:nil];
     NSItemProvider *item = results.firstObject.itemProvider;
     if (!item) return;
@@ -297,31 +363,33 @@ static PVVoice *gPicking;   // the pickers hold their delegate weakly
         seconds += length;
         [parts addObject:@{ @"file": target, @"id": mediaId, @"stamp": @(stamp + i), @"sec": @(length), @"bytes": @(bytes) }];
     }
+    // In one log the app went silent right here. If it does so again, the log says where.
+    __block _Atomic BOOL reached = NO;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        if (reached) return;
+        PVLog(@"voice: main silent");
+        PVMainTrace();
+    });
     void (^drop)(void) = ^{ for (NSDictionary *part in parts) [NSFileManager.defaultManager removeItemAtURL:part[@"file"] error:nil]; };
     dispatch_async(dispatch_get_main_queue(), ^{
+        reached = YES;
         if (!parts.count) {
             [PVBookUI toast:@"Không lấy được tiếng từ file này (không có tiếng, ngắn hơn 1 giây, hoặc định dạng lạ)"];
             return;
         }
         int all = (int)(seconds + .5);
-        NSMutableString *ask = [NSMutableString stringWithFormat:@"Dài %d:%02d", all / 60, all % 60];
-        if (shortened) [ask appendString:@", đã cắt còn 5 phút đầu"];
-        if (parts.count > 1) [ask appendFormat:@".\nGửi thành %lu tin nối nhau để Zalo dễ nhận hơn.", (unsigned long)parts.count];
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Gửi tin thoại vào chat này?"
-            message:ask preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
-            PVLog(@"voice: cancelled");
-            drop();
-        }]];
-        [alert addAction:[UIAlertAction actionWithTitle:@"Gửi" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSMutableString *ask_text = [NSMutableString stringWithFormat:@"Dài %d:%02d", all / 60, all % 60];
+        if (shortened) [ask_text appendString:@", đã cắt còn 5 phút đầu"];
+        if (parts.count > 1) [ask_text appendFormat:@".\nGửi thành %lu tin nối nhau để Zalo dễ nhận hơn.", (unsigned long)parts.count];
+        ask(@"Gửi tin thoại vào chat này?", ask_text, self.chat, 40, ^(BOOL send) {
+            if (!send) { PVLog(@"voice: cancelled"); drop(); return; }
             [parts enumerateObjectsUsingBlock:^(NSDictionary *part, NSUInteger i, BOOL *stop) {
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                     [self send:part[@"file"] mediaId:part[@"id"] stamp:[part[@"stamp"] longLongValue]
                         seconds:[part[@"sec"] doubleValue] bytes:[part[@"bytes"] longLongValue]];
                 });
             }];
-        }]];
-        askWhenSettled(alert, 40);
+        });
     });
 }
 
