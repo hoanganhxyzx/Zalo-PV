@@ -246,10 +246,8 @@ static void listenForHurt(void) {
 // A call that was over in Zalo stayed on the Dynamic Island: Zalo had closed its own screen
 // and iOS still listed it, by then as a "Messenger video" call. Two apps signed with one
 // certificate can go by one name for iOS's call service; the one that registers last owns
-// the calls of both, and what the other says about its own call is no longer heard. First
-// comes the request iOS's own red button makes, which leaves the owner as it is. Registering
-// anew with a new provider works too (3.35.55 did that), but then Messenger, still open
-// behind, got no more calls: only if the request did not help.
+// the calls of both, and what the other says about its own call is no longer heard. So Zalo
+// registers anew, ends the call, and then gives the name back: see lend().
 // Looked at every second on the main thread while iOS lists a call.
 static BOOL gTalked;                             // main thread only, like the next ones
 static int gQuietFor, gWay;
@@ -289,15 +287,6 @@ static void closeForgotten(void) {
     void (^report)(void) = ^{ for (NSUUID *one in left) ((void (*)(id, SEL, id))objc_msgSend)(flow, end, one); };
     switch (++gWay) {
         case 1: {
-            static CXCallController *asker;
-            if (!asker) asker = [[CXCallController alloc] initWithQueue:dispatch_get_main_queue()];
-            for (NSUUID *one in left)
-                [asker requestTransaction:[[CXTransaction alloc] initWithAction:[[CXEndCallAction alloc] initWithCallUUID:one]] completion:^(NSError *error) {
-                    PVCallNote(@"asked the system to end it", error.code);
-                }];
-            break;
-        }
-        case 2: {
             id owner = asked(flow, @"handler");
             CXProvider *old = asked(owner, @"provider");
             SEL anew = NSSelectorFromString(@"_initialize");
@@ -305,6 +294,15 @@ static void closeForgotten(void) {
             [old invalidate];
             ((void (*)(id, SEL))objc_msgSend)(owner, anew);   // makes the provider and answers for it, as at launch
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (!talking()) report(); });
+            break;
+        }
+        case 2: {
+            static CXCallController *asker;
+            if (!asker) asker = [[CXCallController alloc] initWithQueue:dispatch_get_main_queue()];
+            for (NSUUID *one in left)
+                [asker requestTransaction:[[CXTransaction alloc] initWithAction:[[CXEndCallAction alloc] initWithCallUUID:one]] completion:^(NSError *error) {
+                    PVCallNote(@"asked the system to end it", error.code);
+                }];
             break;
         }
         default:
@@ -326,6 +324,60 @@ static long ownName(void) {
     id name = CFBridgingRelease(copy(task, CFSTR("application-identifier"), NULL));
     CFRelease(task);
     return [name isKindOfClass:NSString.class] ? [name hasSuffix:[@"." stringByAppendingString:NSBundle.mainBundle.bundleIdentifier ?: @"?"]] : -1;
+}
+// While Zalo stayed registered, a call answered for Messenger came to Zalo: iOS showed it as
+// "Zalỏ" and Messenger heard nothing. So under a shared name Zalo is registered only while it
+// has a call: it withdraws when idle, and registers anew just before it reports or places one.
+static _Atomic bool gLent;
+static BOOL sharesName(void) {
+    static long own; static dispatch_once_t once;
+    dispatch_once(&once, ^{ own = ownName(); });
+    return own == 0;
+}
+static id callOwner(void) { return asked(asked(NSClassFromString(@"CallKitFlowManager"), @"sharedCallKitFlowManager"), @"handler"); }
+BOOL PVCallIsOurs(NSUUID *uuid) {                // main thread
+    if ([gKnown containsObject:uuid]) return YES;
+    id flow = asked(NSClassFromString(@"CallKitFlowManager"), @"sharedCallKitFlowManager");
+    SEL ours = NSSelectorFromString(@"_isZaloCallWithCXCall:");
+    if (![flow respondsToSelector:ours]) return YES;
+    for (CXCall *c in gCalls.calls) if ([c.UUID isEqual:uuid]) return ((BOOL (*)(id, SEL, id))objc_msgSend)(flow, ours, c);
+    return NO;
+}
+static BOOL ourCall(void) {
+    if (talking() || CACurrentMediaTime() - atomic_load(&gComing) < 6) return YES;
+    for (CXCall *c in gCalls.calls) if (!c.hasEnded && PVCallIsOurs(c.UUID)) return YES;
+    return NO;
+}
+static void lend(void) {                         // main thread
+    if (atomic_load(&gLent) || !sharesName() || ourCall()) return;
+    @synchronized (gCalls) {
+        CXProvider *provider = asked(callOwner(), @"provider");
+        if (![provider isKindOfClass:CXProvider.class]) return;
+        atomic_store(&gLent, true);
+        [provider invalidate];
+    }
+    dispatch_async(PVAudioQueue(), ^{ noteState(@"calls left to the other app", 0); });
+}
+CXProvider *PVCallProvider(void) {
+    CXProvider *provider = asked(callOwner(), @"provider");
+    return [provider isKindOfClass:CXProvider.class] ? provider : nil;
+}
+BOOL PVCallsLent(void) { return atomic_load(&gLent); }
+BOOL PVCallsTakeBack(void) {
+    if (!atomic_load(&gLent)) return NO;
+    @synchronized (gCalls) {
+        id owner = callOwner();
+        SEL anew = NSSelectorFromString(@"_initialize");
+        if (!atomic_load(&gLent) || ![owner respondsToSelector:anew]) return NO;
+        atomic_store(&gLent, false);
+        ((void (*)(id, SEL))objc_msgSend)(owner, anew);
+    }
+    dispatch_async(PVAudioQueue(), ^{ noteState(@"calls taken back", 0); });
+    return YES;
+}
+void PVCallsRegistered(void) {                   // Zalo made a provider: at launch, or for a call
+    atomic_store(&gLent, false);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ lend(); });
 }
 void PVCallKnown(NSUUID *uuid) {
     if (!uuid) return;
@@ -369,6 +421,9 @@ static void beat(void) {
         if (now - last > 4) PVCallNote(@"app stood still", (long)MIN(99999, now - last));
         last = now;
         closeForgotten();
+        static int idle;
+        idle = atomic_load(&gLent) || ourCall() ? 0 : idle + 1;
+        if (idle >= 2) lend();
         if (liveCall()) atomic_store(&gLiveAt, CACurrentMediaTime());
         else if (CACurrentMediaTime() - atomic_load(&gLiveAt) > 12) {
             atomic_store(&gHurt, false); atomic_store(&gMends, 0);

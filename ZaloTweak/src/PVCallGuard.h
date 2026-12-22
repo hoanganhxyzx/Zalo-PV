@@ -34,5 +34,11 @@ FOUNDATION_EXPORT void PVCallKnown(NSUUID *uuid);
 FOUNDATION_EXPORT void PVCallSoundFault(long code);
 /// One line in the log for a step of a call: no name, no number.
 FOUNDATION_EXPORT void PVCallStep(NSString *step);
+/// Under a name shared with other apps Zalo is registered with iOS only while it has a call.
+FOUNDATION_EXPORT CXProvider *PVCallProvider(void);
+FOUNDATION_EXPORT BOOL PVCallsLent(void);
+FOUNDATION_EXPORT BOOL PVCallsTakeBack(void);    // YES: registered anew just now
+FOUNDATION_EXPORT void PVCallsRegistered(void);
+FOUNDATION_EXPORT BOOL PVCallIsOurs(NSUUID *uuid);   // main thread; iOS lists other apps' calls too
 /// The connected call has a picture.
 FOUNDATION_EXPORT BOOL PVCallHasVideo(void);

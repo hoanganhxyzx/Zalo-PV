@@ -12,6 +12,12 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.59
+
+- **Bấm nghe cuộc Messenger mà iOS lại hiện "Zalỏ":** khi hai app ký chung một tên, app đăng ký sau nhận hết cuộc gọi. Giờ Zalỏ chỉ đăng ký với iOS trong lúc có cuộc gọi Zalo, xong thì rút ra để Messenger nhận cuộc gọi của nó.
+- Không tự ghi âm cuộc gọi của app khác.
+- **Liquid Glass** cho thông báo thành viên vào nhóm; thanh tin ghim trong hơn, không còn trắng đục.
+
 ## Bản 3.35.58
 
 - **Tắt cuộc Zalo xong thì Messenger đang mở phía sau không nhận được cuộc gọi:** do Zalỏ đăng ký lại phần cuộc gọi với iOS để tắt cuộc bị dính. Giờ Zalỏ yêu cầu iOS kết thúc như khi bấm nút đỏ, không giành phần của Messenger; chỉ đăng ký lại nếu cách đó không được.

@@ -165,6 +165,7 @@ static UIImage *glassSample(UIImage *image) {
 - (void)useMotionGlass:(BOOL)moving;
 /// Denser system glass, for words that lie over other words.
 - (void)dense;
+- (void)denseAt:(CGFloat)strength;
 /// The glass itself takes a colour (a red "Xóa"); nil for plain glass.
 - (void)stain:(UIColor *)color;
 @end
@@ -189,13 +190,14 @@ static UIImage *glassSample(UIImage *image) {
     if (moving) _moving = YES;
     [self useGlass];
 }
-- (void)dense {
+- (void)dense { [self denseAt:.62]; }
+- (void)denseAt:(CGFloat)strength {
     UIUserInterfaceStyle style = self.traitCollection.userInterfaceStyle;
     if (!_real || _denseFor == style+1) return;
     id effect = _real.effect;
     if (![effect respondsToSelector:NSSelectorFromString(@"setTintColor:")]) return;
     effect = [effect copy];
-    [effect setValue:[UIColor colorWithWhite:style == UIUserInterfaceStyleDark ? .1 : .97 alpha:.62] forKey:@"tintColor"];
+    [effect setValue:[UIColor colorWithWhite:style == UIUserInterfaceStyleDark ? .1 : .97 alpha:strength] forKey:@"tintColor"];
     _real.effect = effect;
     _denseFor = style+1;
 }
@@ -2893,8 +2895,9 @@ void PVXGlassPinned(UIViewController *vc) {
         if (surface) objc_setAssociatedObject(card,&surfaceKey,surface,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         else surface = objc_getAssociatedObject(card,&surfaceKey);
         CGRect frame = surface && surface != card ? [surface convertRect:surface.bounds toView:card] : CGRectInset(card.bounds,8,3);
-        // Messages scroll under it: denser glass, or their words show through these.
-        [backing(card,frame,MAX(surface.layer.cornerRadius,14),YES) dense];
+        // Messages scroll under it: a little denser, or their words show through these. As
+        // dense as other bars it looked plain white over a picture.
+        [backing(card,frame,MAX(surface.layer.cornerRadius,14),YES) denseAt:.22];
         // "Thu gọn" waits behind the card, which used to be solid.
         for (NSString *name in @[ @"collapseButton", @"editButton" ]) {
             UIView *button = nil;
@@ -3730,6 +3733,16 @@ void PVXGlassAccessory(UIView *view) {
             if ([sub isKindOfClass:UIControl.class]) { disc(sub,NO); continue; }
             for (UIView *in in sub.subviews) if ([in isKindOfClass:UIControl.class]) disc(in,NO);
         }
+    });
+}
+// "A được B duyệt vào cộng đồng" and other news of a group, a white pill between messages.
+void PVXGlassNotice(UIView *cell) {
+    UIView *pill = ivarView(cell,@"_bubbleView");
+    if (!pill || pill.hidden || pill.bounds.size.height < 16 || pill.bounds.size.width < 40 || !chatGlass(cell)) return;
+    unanimated(^{
+        if (flatFill(pill)) { pill.backgroundColor = UIColor.clearColor; pill.layer.backgroundColor = nil; pill.opaque = NO; }
+        pill.layer.borderWidth = 0;
+        backing(pill,pill.bounds,pill.layer.cornerRadius > 0 ? pill.layer.cornerRadius : MIN(14,pill.bounds.size.height/2),YES);
     });
 }
 // A grey of any strength, see-through ones included.

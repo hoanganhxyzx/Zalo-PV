@@ -201,7 +201,7 @@ static double PVSeconds(uint64_t machDelta) {
         if ([call.UUID isEqual:_call]) [self finish];
         return;
     }
-    if (!call.hasConnected || _call) return;
+    if (!call.hasConnected || _call || !PVCallIsOurs(call.UUID)) return;
     if (![d boolForKey:PVRecKeyEnabled]) return;
     if (call.isOutgoing && ![d boolForKey:PVRecKeyOutgoing]) return;
     // The audio rings have one reader. A call that connects right after the

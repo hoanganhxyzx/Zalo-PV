@@ -133,10 +133,15 @@ static BOOL PVHiddenCall(long long thread, BOOL group, BOOL pushed) {
     return provider;
 }
 - (void)setConfiguration:(CXProviderConfiguration *)config {
+    if (PVCallsLent()) return;                   // would register it again; the next one gets its own
     PVStyleDressProvider(config);
     %orig;
 }
 - (void)reportNewIncomingCallWithUUID:(NSUUID *)uuid update:(CXCallUpdate *)update completion:(void (^)(NSError *))completion {
+    if (PVCallsTakeBack()) {                     // this one has withdrawn: its successor reports
+        CXProvider *next = PVCallProvider();
+        if (next && next != self) { [next reportNewIncomingCallWithUUID:uuid update:update completion:completion]; return; }
+    }
     if (PVIsHiddenCaller(update)) {
         gHiddenCallUntil = 0;
         NSError *held = [NSError errorWithDomain:CXErrorDomainIncomingCall code:CXErrorCodeIncomingCallErrorFilteredByDoNotDisturb userInfo:nil];
@@ -1791,6 +1796,13 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 }
 %end
 
+%hook ALGroupInfoCollectionViewCell
+- (void)layoutSubviews { %orig; PVXGlassNotice((UIView *)self); }
+%end
+%hook ALGroupInfoTableItemCell
+- (void)layoutSubviews { %orig; PVXGlassNotice((UIView *)self); }
+%end
+
 %hook ALChatTableItemCell
 - (void)applyMenuButtonImageConfigNormal:(id)normal highlighted:(id)pressed selected:(id)chosen {
     PVGlassBubblePlan(normal);
@@ -1972,6 +1984,15 @@ static __thread struct { int count; const uint8_t *from[3]; size_t stride[3], wi
 
 %hook ProviderDelegate
 - (void)providerDidReset:(id)provider { PVCallNote(@"provider reset by the system", 0); %orig; }
+- (void)_initialize { PVCallsRegistered(); %orig; }
+- (void)reportNewIncomingCallWithUUID:(id)uuid shouldIncludeInRecents:(BOOL)recents isVideoCall:(BOOL)video update:(id)update source:(long long)source completion:(id)completion {
+    PVCallsTakeBack();
+    %orig;
+}
+- (void)triggerReportNewIncomingCallWithVideo:(BOOL)video delay:(BOOL)delay completion:(id)completion {
+    PVCallsTakeBack();
+    %orig;
+}
 - (void)provider:(id)provider performAnswerCallAction:(id)action {
     CFTimeInterval began = CACurrentMediaTime();
     PVCallStep(@"answer");
@@ -2027,6 +2048,12 @@ static BOOL PVCallMustNotWait(ZrtpVoipService *service, BOOL always) {
 
 %hook CXCallController
 - (void)requestTransaction:(CXTransaction *)transaction completion:(id)completion {
+    BOOL starts = NO;
+    for (CXAction *a in transaction.actions) if ([a isKindOfClass:CXStartCallAction.class]) starts = YES;
+    if (starts && PVCallsTakeBack()) {           // iOS hears of the two on different lines: the registration first
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [self requestTransaction:transaction completion:completion]; });
+        return;
+    }
     for (CXAction *a in transaction.actions) {
         if (![a isKindOfClass:CXStartCallAction.class]) continue;
         CXStartCallAction *s = (CXStartCallAction *)a;
@@ -2038,6 +2065,10 @@ static BOOL PVCallMustNotWait(ZrtpVoipService *service, BOOL always) {
 }
 - (void)requestTransactionWithAction:(CXAction *)action completion:(id)completion {
     if ([action isKindOfClass:CXStartCallAction.class]) {
+        if (PVCallsTakeBack()) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ [self requestTransactionWithAction:action completion:completion]; });
+            return;
+        }
         CXStartCallAction *s = (CXStartCallAction *)action;
         PVCallComing();
         PVCallStep(@"placing");

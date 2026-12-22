@@ -77,6 +77,7 @@ FOUNDATION_EXPORT void PVXGlassTail(UIView *tail);
 FOUNDATION_EXPORT void PVXGlassAction(UIView *button);
 FOUNDATION_EXPORT void PVXGlassCamera(UIView *cell);
 /// Parts of the chat and the share pages that were still solid.
+FOUNDATION_EXPORT void PVXGlassNotice(UIView *cell);         // "… duyệt vào cộng đồng"
 FOUNDATION_EXPORT void PVXGlassAccessory(UIView *view);     // the round buttons beside a photo
 FOUNDATION_EXPORT void PVXGlassFooter(UIView *footer);      // "Sao chép số điện thoại"
 FOUNDATION_EXPORT void PVXGlassRolled(UIView *view);        // "Ảnh đã hết hạn"
