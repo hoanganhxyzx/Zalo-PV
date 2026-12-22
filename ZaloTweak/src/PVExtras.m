@@ -7,6 +7,7 @@
 // Foundation, either version 3 of the License, or (at your option) any later
 // version. See the LICENSE file at the root of this repository.
 
+#import "PVTile.h"
 #import "PVComposer.h"
 #import "PVStyle.h"
 #import "PVExtras.h"
@@ -675,8 +676,9 @@ void PVXApplyPendingRestore(void) {
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     c.textLabel.font = [UIFont systemFontOfSize:18 weight:UIFontWeightSemibold];
+    c.textLabel.numberOfLines = 0;
+    c.detailTextLabel.font = [UIFont systemFontOfSize:15];
     c.detailTextLabel.numberOfLines = 0; c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-    c.imageView.tintColor = PVBizOrange();
     c.selectionStyle = UITableViewCellSelectionStyleNone;
     NSString *title = nil, *detail = nil, *icon = nil, *key = nil;
     if (ip.section == 0 && ip.row == 1) { title = @"Không gửi \"Đã nhận\""; detail = @"Thử nghiệm. Thấy tin bị gửi lại thì tắt"; icon = @"checkmark.circle"; key = PVUKeyNoReceipt; }
@@ -714,7 +716,8 @@ void PVXApplyPendingRestore(void) {
     } else if (ip.row == 6) { title = @"Giữ màn hình sáng"; detail = @"Khi đang mở Zalo; tốn pin hơn"; icon = @"sun.max.fill"; key = PVUKeyAwake; }
     else { title = @"Làm tối nhẹ nền app"; detail = @"Chữ dễ đọc hơn trên ảnh"; icon = @"circle.lefthalf.filled"; key = kAppWallDim; }
     c.textLabel.text = title; c.detailTextLabel.text = detail;
-    c.imageView.image = [UIImage systemImageNamed:icon];
+    UIColor *picked = icon && [icon isEqualToString:@"paintpalette.fill"] ? PVXHex([PVXD() stringForKey:kAccent]) : nil;
+    c.imageView.image = picked ? PVTileColored(icon, picked, picked) : PVTile(icon);
     if (key) c.accessoryView = [self sw:key sel:@selector(flip:)];
     return c;
 }
@@ -899,7 +902,7 @@ UIViewController *PVXPrivacyController(void) { return [PVXPrivacyCtl new]; }
             @"Chọn iCloud Drive hoặc thư mục trong Tệp";
     }
     c.textLabel.text = ip.section == 0 ? @"Xuất bản sao lưu (.zip)" : @"Khôi phục từ tệp .zip";
-    c.imageView.image = [UIImage systemImageNamed:ip.section == 0 ? @"archivebox.fill" : @"arrow.down.doc.fill"];
+    c.imageView.image = PVTile(ip.section == 0 ? @"archivebox.fill" : @"arrow.down.doc.fill");
     if (_busy && _status) {
         c.detailTextLabel.text = _status;
         UIActivityIndicatorView *spin = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];

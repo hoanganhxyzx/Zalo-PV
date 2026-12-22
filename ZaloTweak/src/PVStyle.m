@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#import "PVTile.h"
 #import "PVStyle.h"
 #ifndef PV_STYLE_DEMO
 #import "PVUtility.h"
@@ -801,7 +802,7 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
     if (ip.section == 0) {
 #ifdef PV_STYLE_DEMO
         c.textLabel.text = @"Mô phỏng cuộc gọi";
-        c.imageView.image = [UIImage systemImageNamed:@"play.circle.fill"];
+        c.imageView.image = PVTile(@"play.circle.fill");
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         c.selectionStyle = UITableViewCellSelectionStyleDefault;
 #else
@@ -817,7 +818,7 @@ static UIImage *PVAssetGlyph(PVAsset asset) {
         c.textLabel.text = @"Âm báo tin nhắn";
         c.detailTextLabel.text = PVUHasMessageSound() ? @"Đang dùng tệp của bạn" : @"Mặc định của Zalo · chạm để chọn tệp";
         c.detailTextLabel.numberOfLines = 0;
-        c.imageView.image = [UIImage systemImageNamed:@"music.note"];
+        c.imageView.image = PVTile(@"music.note");
         c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         c.selectionStyle = UITableViewCellSelectionStyleDefault;
 #endif
