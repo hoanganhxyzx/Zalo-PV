@@ -11,6 +11,7 @@
 #import "PVComposer.h"
 #import "PVStyle.h"
 #import "PVExtras.h"
+#import "PVInk.h"
 #import "PVUtility.h"
 #import "PVBookUI.h"
 #import "PVLog.h"
@@ -198,7 +199,7 @@ void PVXCheckTabs(UITabBarController *controller) {
 #pragma mark - Start
 
 void PVXStart(void) {
-    [PVXD() registerDefaults:@{ kChatFollows: @YES, kWallDim: @YES, kAppWallDim: @YES, PVInboxGlassKey: @YES, PVGlassHeaderKey: @YES, PVGlassBubbleKey: @YES, PVComposerGlassKey: @YES }];
+    [PVXD() registerDefaults:@{ kChatFollows: @YES, kWallDim: @YES, kAppWallDim: @YES, PVInboxGlassKey: @YES, PVGlassHeaderKey: @YES, PVGlassBubbleKey: @YES, PVComposerGlassKey: @YES, PVInkKey: @YES }];
     gAccent = PVXHex([PVXD() stringForKey:kAccent]);
 
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
@@ -652,7 +653,7 @@ void PVXApplyPendingRestore(void) {
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 - (void)viewDidLoad { [super viewDidLoad]; self.title = @"Riêng tư & giao diện"; self.view.tintColor = PVBizOrange(); }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 5; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { static const NSInteger rows[] = { 2, 3, 3, 8, 5 }; return s < 5 ? rows[s] : 0; }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { static const NSInteger rows[] = { 2, 3, 3, 8, 6 }; return s < 5 ? rows[s] : 0; }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return @[ @"Ghost Mode", @"Riêng tư", @"Ẩn tab trên thanh dưới", @"Giao diện", @"Liquid Glass" ][s]; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
     if (s == 0) return @"Người khác không thấy \"Đã xem\" và \"Đang nhập\" của bạn. Muốn ẩn cả trạng thái online, dùng mục \"Hiện trạng thái truy cập\" trong Cài đặt → Quyền riêng tư của chính Zalo.";
@@ -674,7 +675,7 @@ void PVXApplyPendingRestore(void) {
     if ([key isEqualToString:PVUKeyAwake]) UIApplication.sharedApplication.idleTimerDisabled = s.on;
     if ([key isEqualToString:PVUKeyHideList]) [PVBookUI toast:@"Cuộn danh sách để áp dụng"];
     if ([key hasPrefix:@"pvx.hidetab"]) [PVBookUI toast:@"Thoát hẳn Zalỏ rồi mở lại để áp dụng"];
-    if ([key isEqualToString:kChatFollows] || [key isEqualToString:kWallDim] || [key isEqualToString:kAppWallDim] || [key isEqualToString:PVInboxGlassKey]) {
+    if ([key isEqualToString:kChatFollows] || [key isEqualToString:kWallDim] || [key isEqualToString:kAppWallDim] || [key isEqualToString:PVInboxGlassKey] || [key isEqualToString:PVInkKey]) {
         PVXRefreshSurfaces(); return;
     }
     if ([key hasPrefix:@"pvx.glass"]) [PVBookUI toast:@"Mở lại khung chat hoặc màn hình đó để thấy thay đổi"];
@@ -692,6 +693,7 @@ void PVXApplyPendingRestore(void) {
     else if (ip.section == 1 && ip.row == 2) { title = @"Che danh sách tin nhắn"; detail = @"Làm mờ ảnh, tên, nội dung; chạm vẫn mở được"; icon = @"text.redaction"; key = PVUKeyHideList; }
     else if (ip.section == 1 && ip.row == 0) { title = @"Che màn hình khi ra đa nhiệm"; detail = @"Làm mờ Zalo khi vuốt lên xem các app đang mở"; icon = @"rectangle.on.rectangle.slash"; key = kBlur; }
     else if (ip.section == 1) { title = @"Hỏi lại trước khi gọi"; detail = @"Tránh bấm nhầm gọi thoại / video"; icon = @"phone.badge.checkmark"; key = kCallConfirm; }
+    else if (ip.section == 4 && ip.row == 5) { title = @"Tự phối màu biểu tượng"; detail = @"Màu biểu tượng và chữ nhỏ đổi theo ảnh nền cho dễ nhìn"; icon = @"paintbrush.fill"; key = PVInkKey; }
     else if (ip.section == 4 && ip.row == 4) { title = @"Kính ô nhập tin nhắn"; detail = @"Tắt để dùng nền ô nhập gốc của Zalo"; icon = @"text.cursor"; key = PVComposerGlassKey; }
     else if (ip.section == 4 && ip.row == 3) { title = @"Kính trên các tab và danh sách"; detail = @"Năm tab chính và danh sách liên hệ tương thích"; icon = @"rectangle.stack"; key = PVInboxGlassKey; }
     else if (ip.section == 4 && ip.row == 0) { title = @"Bong bóng tin nhắn kính"; detail = @"Tin nhắn chữ, thoại trong khung chat"; icon = @"bubble.left.and.bubble.right.fill"; key = PVGlassBubbleKey; }

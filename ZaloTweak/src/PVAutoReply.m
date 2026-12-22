@@ -51,6 +51,7 @@ static NSString *PVFold(NSString *s) {
 @end
 
 @implementation PVAutoReply {
+    NSTimer *_watch;
     AVAudioPlayer *_silence;
     CXCallObserver *_calls;
     NSMutableArray<NSString *> *_log;
@@ -488,12 +489,22 @@ static BOOL PVIsGenericPushBody(NSString *body) {
     [s setActive:YES error:nil];
     if (!_silence) _silence = [[AVAudioPlayer alloc] initWithData:[self silentWav] error:&err];
     _silence.numberOfLoops = -1;
-    _silence.volume = 0;
+    _silence.volume = 1;   // the sound itself is silence; at volume 0 iOS may not count it as playing
     BOOL ok = [_silence play];
+    _holdsAudio = ok;
+    // Whatever stops it (a voice message, another app), start again before iOS freezes Zalo.
+    if (!_watch) _watch = [NSTimer scheduledTimerWithTimeInterval:4 repeats:YES block:^(NSTimer *t) {
+        if (UIApplication.sharedApplication.applicationState != UIApplicationStateBackground || !self.keepAlive) return;
+        if (![self inCall] && !self->_silence.isPlaying) [self startSilence];
+    }];
     [self note:ok ? @"giữ Zalo chạy nền" : [NSString stringWithFormat:@"không giữ được nền: %@", err.localizedDescription ?: @"?"]];
 }
 
+- (void)forgetReplied { [NSUserDefaults.standardUserDefaults removeObjectForKey:kLastReplied]; }
 - (void)stopSilence {
+    _holdsAudio = NO;
+    // During a call the watch goes on, to pick up after it; in the open app it is not needed.
+    if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) { [_watch invalidate]; _watch = nil; }
     if (!_silence.isPlaying) return;
     [_silence stop];
     [self note:@"thôi giữ nền"];
@@ -613,9 +624,14 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
     if (!self.enabled || !chat) return;
     NSString *thread = PVGet(chat, @"threadId");
     NSString *from = PVGet(chat, @"fuid");
+    if ([thread isKindOfClass:NSNumber.class]) thread = [(NSNumber *)thread stringValue];
+    if ([from isKindOfClass:NSNumber.class]) from = [(NSNumber *)from stringValue];
     BOOL group = [PVGet(chat, @"isGroup") boolValue];
-    long long gid = [PVGet(chat, @"globalId") longLongValue];
-    NSString *mkey = [NSString stringWithFormat:@"%@|%lld|%lld", thread, gid, [PVGet(chat, @"clientId") longLongValue]];
+    long long gid = [PVGet(chat, @"globalId") longLongValue], cid = [PVGet(chat, @"clientId") longLongValue];
+    // Some messages arrive before they have a number. By number alone, every later one
+    // from that person looked like the first and got no answer.
+    NSString *mkey = gid || cid ? [NSString stringWithFormat:@"%@|%lld|%lld", thread, gid, cid] :
+        [NSString stringWithFormat:@"%@|%@|%lu", thread, PVGet(chat, @"ts"), (unsigned long)[[PVGet(chat, @"message") description] hash]];
     @synchronized (self) {
         if ([_handled containsObject:mkey]) return;
         [_handled addObject:mkey];
@@ -638,7 +654,8 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
     if (![text isKindOfClass:NSString.class]) text = @"";
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!self.enabled || [self shouldStayQuiet]) return;
+        if (!self.enabled) return;
+        if ([self shouldStayQuiet]) { [self note:[NSString stringWithFormat:@"%@ nhắn khi bạn đang mở Zalo nên không trả lời (đổi ở \"Trả lời cả khi đang mở Zalo\")", who]]; return; }
         if (![generation isEqual:([NSUserDefaults.standardUserDefaults stringForKey:@"pvar.cancelled"] ?: @"")]) return;
         if ([self->_pending containsObject:thread]) return;
         NSDictionary *last = [NSUserDefaults.standardUserDefaults dictionaryForKey:kLastReplied];

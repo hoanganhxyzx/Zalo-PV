@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "PVComposer.h"
+#import "PVExtras.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
 
@@ -137,7 +138,8 @@ static UIView *fieldFor(UIViewController *chat) {
     Class glass = NSClassFromString(@"UIGlassEffect");
     // System glass only (iOS 26+); older iOS keeps Zalo's own composer.
     if (!host || ![NSUserDefaults.standardUserDefaults boolForKey:PVComposerGlassKey] ||
-        ![glass respondsToSelector:@selector(effectWithStyle:)] || [host isKindOfClass:UIStackView.class]) {
+        ![glass respondsToSelector:@selector(effectWithStyle:)] || [host isKindOfClass:UIStackView.class] ||
+        PVXPlainLook(host,YES)) {
         [self restore]; return;
     }
     if (_field != field || _pane.superview != host) [self restore];

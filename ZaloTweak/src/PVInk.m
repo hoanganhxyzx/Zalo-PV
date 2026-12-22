@@ -1,0 +1,390 @@
+// Zalo PV — iOSVN (iosvn.com.vn)
+// Copyright (C) 2026 iOSVN
+// SPDX-License-Identifier: GPL-3.0-or-later
+#import "PVInk.h"
+#import "PVInkCore.h"
+#import <CoreText/CoreText.h>
+#import <objc/runtime.h>
+
+NSString *const PVInkKey = @"pvx.autoink";
+static UIColor *gInk, *gSoft, *gFaint;   // signs, small words, the faintest words
+static BOOL gDark;
+static __weak UIImage *gWall;
+static NSString *gState;
+static NSHashTable *gTouched;            // image views, layers and tab items to put back
+static char srcKey, outKey, inkKey, tintKey, wordKey, plateKey, lookKey;
+
+BOOL PVInkOn(void) { return gInk != nil; }
+
+typedef struct { unsigned char *px; int w, h; } PVBits;
+static PVBits bitsOf(CGImageRef image, int limit) {
+    PVBits b = {NULL,0,0};
+    size_t w = image ? CGImageGetWidth(image) : 0, h = image ? CGImageGetHeight(image) : 0;
+    if (!w || !h) return b;
+    double k = MIN(1.0,(double)limit/MAX(w,h));
+    b.w = MAX(1,(int)lround(w*k)); b.h = MAX(1,(int)lround(h*k));
+    b.px = calloc((size_t)b.w*b.h,4);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef c = b.px ? CGBitmapContextCreate(b.px,b.w,b.h,8,4*b.w,space,(CGBitmapInfo)kCGImageAlphaPremultipliedLast) : NULL;
+    if (c) CGContextDrawImage(c,CGRectMake(0,0,b.w,b.h),image);
+    else { free(b.px); b.px = NULL; }
+    CGContextRelease(c); CGColorSpaceRelease(space);
+    return b;
+}
+static CGImageRef imageOf(PVBits b) CF_RETURNS_RETAINED {
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef c = CGBitmapContextCreate(b.px,b.w,b.h,8,4*b.w,space,(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGImageRef out = c ? CGBitmapContextCreateImage(c) : NULL;
+    CGContextRelease(c); CGColorSpaceRelease(space);
+    return out;
+}
+static PVRGB rgbOf(UIColor *color) {
+    CGFloat r=0,g=0,b=0,a=0;
+    [color getRed:&r green:&g blue:&b alpha:&a];
+    return (PVRGB){r,g,b};
+}
+
+static void putBack(void) {
+    NSArray *all = gTouched.allObjects;
+    [gTouched removeAllObjects];
+    for (id item in all) {
+        id src = objc_getAssociatedObject(item,&srcKey), out = objc_getAssociatedObject(item,&outKey);
+        if ([item isKindOfClass:UIImageView.class]) {
+            UIImageView *view = item;
+            if (src && view.image == out) view.image = src;
+            UIColor *tint = objc_getAssociatedObject(view,&tintKey);
+            if (tint) view.tintColor = tint;
+        } else if ([item isKindOfClass:CALayer.class]) {
+            CALayer *layer = item;
+            if (src && layer.contents == out) layer.contents = src;
+            if (objc_getAssociatedObject(layer,&wordKey)) {
+                objc_setAssociatedObject(layer,&wordKey,nil,OBJC_ASSOCIATION_RETAIN);
+                [layer setNeedsDisplay];
+            }
+        } else if ([item isKindOfClass:UITabBarItem.class]) {
+            NSDictionary *was = src;
+            UITabBarItem *tab = item;
+            if (was[@"image"] && tab.image == out) tab.image = was[@"image"];
+            if (was[@"selected"]) tab.selectedImage = was[@"selected"];
+        } else if ([item isKindOfClass:UITabBar.class] && src) {
+            ((UITabBar *)item).standardAppearance = src;
+            ((UITabBar *)item).scrollEdgeAppearance = src;
+        }
+        const void *keys[] = { &srcKey, &outKey, &inkKey, &tintKey };
+        for (int i = 0; i < 4; i++) objc_setAssociatedObject(item,keys[i],nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+static void touched(id item) {
+    if (!gTouched) gTouched = [NSHashTable hashTableWithOptions:NSPointerFunctionsWeakMemory|NSPointerFunctionsObjectPointerPersonality];
+    [gTouched addObject:item];
+}
+
+void PVInkUse(UIImage *wallpaper, UITraitCollection *traits, BOOL dimmed) {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    BOOL on = wallpaper.CGImage && ([d objectForKey:PVInkKey] == nil || [d boolForKey:PVInkKey]);
+    BOOL dark = traits.userInterfaceStyle == UIUserInterfaceStyleDark;
+    NSString *accent = [d stringForKey:@"pvx.accent"];
+    NSString *state = on ? [NSString stringWithFormat:@"%d%d%@",dark,dimmed,accent ?: @""] : nil;
+    if (state == gState || ([state isEqualToString:gState] && gWall == wallpaper)) return;
+    gState = state; gWall = wallpaper;
+    gInk = nil;
+    putBack();
+    if (!on) return;
+    gDark = dark;
+    float hue = -1;
+    unsigned rgb = 0;
+    if (accent.length == 6 && [[NSScanner scannerWithString:accent] scanHexInt:&rgb]) {
+        float s = 0, l = 0;
+        pvToHSL((PVRGB){((rgb>>16)&255)/255.f,((rgb>>8)&255)/255.f,(rgb&255)/255.f},&hue,&s,&l);
+        if (s < .15f) hue = -1;
+    }
+    PVBits b = bitsOf(wallpaper.CGImage,48);
+    if (!b.px) return;
+    PVRGB ink = pvPickInk(b.px,b.w*b.h,dark,dimmed,hue);
+    free(b.px);
+    gSoft = [UIColor colorWithWhite:dark ? .84 : .22 alpha:1];
+    gFaint = [UIColor colorWithWhite:dark ? .70 : .36 alpha:1];
+    gInk = [UIColor colorWithRed:ink.r green:ink.g blue:ink.b alpha:1];
+}
+
+// 1 grey, 2 Zalo's blue, 0 anything else.
+static int toneOf(UIColor *color, CGFloat *level) {
+    CGFloat r=0,g=0,b=0,a=0;
+    if (![color getRed:&r green:&g blue:&b alpha:&a] || a < .6) return 0;
+    CGFloat mx = MAX(r,MAX(g,b)), mn = MIN(r,MIN(g,b)), mid = (r+g+b)/3;
+    if (level) *level = mid;
+    if (mx-mn < .1) return mid > .28 && mid < .76 ? 1 : 0;
+    float h=0,s=0,l=0;
+    pvToHSL((PVRGB){r,g,b},&h,&s,&l);
+    return h > 195 && h < 242 && s > .5 && mx-mn > .3 ? 2 : 0;
+}
+UIColor *PVInkWord(UIColor *color) {
+    if (!gInk || !color || !NSThread.isMainThread) return color;
+    CGFloat level = 0;
+    static UITraitCollection *dark, *light;
+    if (!dark) {
+        dark = [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleDark];
+        light = [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleLight];
+    }
+    if (toneOf([color resolvedColorWithTraitCollection:gDark ? dark : light],&level) != 1) return color;
+    // A step apart stays a step apart.
+    return (gDark ? level < .42 : level > .62) ? gFaint : gSoft;
+}
+
+// A sign in Zalo's blue or in grey, in the colour that suits the picture. Photos,
+// logos and signs in other colours are left alone.
+static CGImageRef inked(CGImageRef src) CF_RETURNS_RETAINED {
+    PVBits b = bitsOf(src,160);
+    if (!b.px) return NULL;
+    int n = b.w*b.h, clear = 0, solid = 0, coloured = 0, blue = 0, white = 0;
+    double grey = 0, strength = 0;
+    for (int i = 0; i < n; i++) {
+        unsigned char *p = b.px+4*i;
+        if (p[3] < 40) { clear++; continue; }
+        if (p[3] < 150) continue;
+        solid++;
+        float k = p[3];
+        PVRGB c = {p[0]/k,p[1]/k,p[2]/k};
+        float mx = fmaxf(c.r,fmaxf(c.g,c.b)), mn = fminf(c.r,fminf(c.g,c.b)), h, s, l;
+        if (mx-mn > .22f) {
+            coloured++; strength += mx-mn;
+            pvToHSL(c,&h,&s,&l);
+            if (h > 195 && h < 242) blue++;
+        } else { grey += (c.r+c.g+c.b)/3; if (mn > .8f) white++; }
+    }
+    CGImageRef out = NULL;
+    int plain = solid-coloured;
+    BOOL isBlue = solid && coloured > .45*solid && blue > .92*coloured;
+    double mid = plain ? grey/plain : 0;
+    BOOL isGrey = solid && coloured < .04*solid && mid > .2 && mid < .78 && white < .1*solid;
+    if (clear > .15*n && solid > 12 && (isBlue || isGrey)) {
+        PVRGB ink = rgbOf(isBlue ? gInk : gSoft);
+        float full = isBlue ? (float)(strength/coloured) : 1;
+        // White on a blue plate would vanish on a light one.
+        PVRGB on = isBlue && white > .06*solid && pvLum(ink) > .4f ? (PVRGB){.08f,.09f,.11f} : (PVRGB){1,1,1};
+        for (int i = 0; i < n; i++) {
+            unsigned char *p = b.px+4*i;
+            float k = p[3];
+            if (k < 1) continue;
+            float t = 1;
+            if (isBlue) {
+                float mx = fmaxf(p[0],fmaxf(p[1],p[2])), mn = fminf(p[0],fminf(p[1],p[2]));
+                t = fminf(1,(mx-mn)/k/(full*.9f));
+            }
+            p[0] = (unsigned char)(k*(ink.r*t+on.r*(1-t)));
+            p[1] = (unsigned char)(k*(ink.g*t+on.g*(1-t)));
+            p[2] = (unsigned char)(k*(ink.b*t+on.b*(1-t)));
+        }
+        out = imageOf(b);
+    }
+    free(b.px);
+    return out;
+}
+// The verdict stays with the picture, so each one is looked at once per colour.
+static UIImage *inkedImage(UIImage *image) {
+    if (!image.CGImage || !gInk) return nil;
+    if (objc_getAssociatedObject(image,&inkKey) == gInk) {
+        id out = objc_getAssociatedObject(image,&outKey);
+        return [out isKindOfClass:UIImage.class] ? out : nil;
+    }
+    CGImageRef made = inked(image.CGImage);
+    UIImage *out = nil;
+    if (made) {
+        CGFloat scale = image.scale*CGImageGetWidth(made)/MAX(1,CGImageGetWidth(image.CGImage));
+        out = [[UIImage imageWithCGImage:made scale:MAX(.1,scale) orientation:image.imageOrientation]
+               imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+        CGImageRelease(made);
+    }
+    objc_setAssociatedObject(image,&inkKey,gInk,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(image,&outKey,out ?: (id)NSNull.null,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return out;
+}
+static void inkView(UIImageView *view) {
+    UIImage *now = view.image;
+    if (!now) return;
+    UIImage *out = objc_getAssociatedObject(view,&outKey);
+    if (out && now == out && objc_getAssociatedObject(view,&inkKey) == gInk) return;
+    if (now.renderingMode == UIImageRenderingModeAlwaysTemplate || now.isSymbolImage) {
+        int tone = toneOf([view.tintColor resolvedColorWithTraitCollection:view.traitCollection],NULL);
+        if (!tone || view.tintColor == gInk || view.tintColor == gSoft) return;
+        if (!objc_getAssociatedObject(view,&tintKey)) objc_setAssociatedObject(view,&tintKey,view.tintColor,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        view.tintColor = tone == 2 ? gInk : gSoft;
+        touched(view);
+        return;
+    }
+    out = inkedImage(now);
+    if (!out) return;
+    objc_setAssociatedObject(view,&srcKey,now,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(view,&outKey,out,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(view,&inkKey,gInk,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    view.image = out;
+    touched(view);
+}
+// Zalo's server-driven rows put the picture straight into a layer.
+static void inkContents(CALayer *layer) {
+    id now = layer.contents;
+    if (!now || layer.bounds.size.width > 34 || layer.bounds.size.height > 34 || layer.bounds.size.width < 6 ||
+        CFGetTypeID((__bridge CFTypeRef)now) != CGImageGetTypeID()) return;
+    id seen = objc_getAssociatedObject(layer,&srcKey), out = objc_getAssociatedObject(layer,&outKey);
+    if (objc_getAssociatedObject(layer,&inkKey) == gInk && (now == out || now == seen)) {
+        if (now == seen && out && out != (id)NSNull.null) layer.contents = out;
+        return;
+    }
+    CGImageRef made = inked((__bridge CGImageRef)now);
+    objc_setAssociatedObject(layer,&srcKey,now,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(layer,&outKey,made ? (__bridge id)made : NSNull.null,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(layer,&inkKey,gInk,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!made) return;
+    layer.contents = (__bridge id)made;
+    CGImageRelease(made);
+    touched(layer);
+}
+// Words drawn by the same rows: one colour for the whole piece, or none.
+static void inkWords(CALayer *layer) {
+    Ivar ivar = class_getInstanceVariable(object_getClass(layer),"_string");
+    NSAttributedString *text = ivar ? object_getIvar(layer,ivar) : nil;
+    if (![text isKindOfClass:NSAttributedString.class]) return;
+    __block int all = -1;
+    __block CGFloat level = 0;
+    [text enumerateAttributesInRange:NSMakeRange(0,text.length) options:0 usingBlock:^(NSDictionary *at, NSRange range, BOOL *stop) {
+        id raw = at[(id)kCTForegroundColorAttributeName] ?: at[NSForegroundColorAttributeName];
+        UIColor *color = [raw isKindOfClass:UIColor.class] ? raw :
+            raw && CFGetTypeID((__bridge CFTypeRef)raw) == CGColorGetTypeID() ? [UIColor colorWithCGColor:(__bridge CGColorRef)raw] : nil;
+        int tone = color ? toneOf(color,&level) : 0;
+        if (all >= 0 && tone != all) { all = 0; *stop = YES; return; }
+        all = tone;
+    }];
+    UIColor *want = all == 2 ? gInk : all == 1 ? gSoft : nil;
+    if (objc_getAssociatedObject(layer,&wordKey) == want) return;
+    objc_setAssociatedObject(layer,&wordKey,want,OBJC_ASSOCIATION_RETAIN);   // read while drawing, on any thread
+    [layer setNeedsDisplay];
+    touched(layer);
+}
+UIColor *PVInkOfLayer(CALayer *layer) { return objc_getAssociatedObject(layer,&wordKey); }
+
+static BOOL wordLayer(CALayer *layer) {
+    static Class type; static dispatch_once_t once;
+    dispatch_once(&once,^{ type = NSClassFromString(@"ZINSIOSTextLayer"); });
+    return type && [layer isKindOfClass:type];
+}
+static void inkWalk(UIView *v, int depth, int *left) {
+    if (--*left < 0) return;
+    if ([v isKindOfClass:UIImageView.class]) {
+        CGSize s = v.bounds.size;
+        if (s.width >= 6 && s.width <= 32 && s.height >= 6 && s.height <= 32) inkView((UIImageView *)v);
+        return;
+    }
+    if ([v isKindOfClass:UILabel.class] || [v isKindOfClass:UISwitch.class] || [v isKindOfClass:UIVisualEffectView.class]) return;
+    NSString *name = NSStringFromClass(v.class);
+    if ([name hasPrefix:@"PV"]) return;
+    if ([name hasPrefix:@"ZINS"]) {
+        if (wordLayer(v.layer)) inkWords(v.layer); else inkContents(v.layer);
+        for (CALayer *layer in v.layer.sublayers) {
+            if (layer.hidden || [layer.delegate isKindOfClass:UIView.class]) continue;
+            if (wordLayer(layer)) inkWords(layer); else inkContents(layer);
+        }
+    }
+    if (depth < 10) for (UIView *sub in v.subviews) if (!sub.hidden) inkWalk(sub,depth+1,left);
+}
+void PVInkTree(UIView *row) {
+    if (!gInk || !row) return;
+    int left = 90;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    inkWalk(row,0,&left);
+    [CATransaction commit];
+}
+
+void PVInkTabs(UITabBar *bar) {
+    if (!gInk) return;
+    for (UITabBarItem *item in bar.items) {
+        if (objc_getAssociatedObject(item,&outKey) == item.image && objc_getAssociatedObject(item,&inkKey) == gInk) continue;
+        UIImage *image = item.image, *selected = item.selectedImage;
+        UIImage *plain = image.renderingMode == UIImageRenderingModeAlwaysOriginal ? inkedImage(image) : nil;
+        UIImage *chosen = selected.renderingMode == UIImageRenderingModeAlwaysOriginal ? inkedImage(selected) : nil;
+        if (!plain && !chosen) continue;
+        NSMutableDictionary *was = [NSMutableDictionary dictionary];
+        if (plain) { was[@"image"] = image; }
+        if (chosen) { was[@"selected"] = selected; }
+        if (plain) item.image = plain;
+        if (chosen) item.selectedImage = chosen;
+        objc_setAssociatedObject(item,&srcKey,was,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(item,&outKey,item.image,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(item,&inkKey,gInk,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        touched(item);
+    }
+    UITabBarAppearance *look = bar.standardAppearance;
+    if (objc_getAssociatedObject(look,&lookKey) == gInk || [look.stackedLayoutAppearance.selected.iconColor isEqual:gInk]) return;
+    UITabBarAppearance *next = [look copy];
+    for (UITabBarItemAppearance *part in @[ next.stackedLayoutAppearance, next.inlineLayoutAppearance, next.compactInlineLayoutAppearance ]) {
+        part.normal.iconColor = gSoft;
+        part.selected.iconColor = gInk;
+        NSMutableDictionary *words = [part.selected.titleTextAttributes mutableCopy] ?: [NSMutableDictionary dictionary];
+        words[NSForegroundColorAttributeName] = gInk;
+        part.selected.titleTextAttributes = words;
+        words = [part.normal.titleTextAttributes mutableCopy] ?: [NSMutableDictionary dictionary];
+        words[NSForegroundColorAttributeName] = gSoft;
+        part.normal.titleTextAttributes = words;
+    }
+    objc_setAssociatedObject(bar,&srcKey,look,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    touched(bar);
+    bar.standardAppearance = next;
+    bar.scrollEdgeAppearance = next;
+    objc_setAssociatedObject(bar.standardAppearance,&lookKey,gInk,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+UIImage *PVInkWithoutPlate(UIImage *image) {
+    id known = image ? objc_getAssociatedObject(image,&plateKey) : nil;
+    if (known) return [known isKindOfClass:UIImage.class] ? known : nil;
+    PVBits b = bitsOf(image.CGImage,200);
+    if (!b.px) return nil;
+    int n = b.w*b.h, solid = 0, bins[16] = {0}, x0 = b.w, x1 = -1, y0 = b.h, y1 = -1;
+    for (int i = 0; i < n; i++) {
+        unsigned char *p = b.px+4*i;
+        if (p[3] < 160) continue;
+        solid++;
+        x0 = MIN(x0,i%b.w); x1 = MAX(x1,i%b.w); y0 = MIN(y0,i/b.w); y1 = MAX(y1,i/b.w);
+        bins[MIN(15,(p[0]+p[1]+p[2])*16/(3*p[3]+1))]++;
+    }
+    int top = 0;
+    for (int i = 1; i < 16; i++) if (bins[i] > bins[top]) top = i;
+    float plate[3] = {0}, count = 0, far = 0;
+    for (int i = 0; i < n; i++) {
+        unsigned char *p = b.px+4*i;
+        if (p[3] < 160 || MIN(15,(p[0]+p[1]+p[2])*16/(3*p[3]+1)) != top) continue;
+        for (int c = 0; c < 3; c++) plate[c] += p[c]/(float)p[3];
+        count++;
+    }
+    for (int c = 0; c < 3; c++) plate[c] /= MAX(1,count);
+    // A disc fills its own box by 78 %, a sign such as an arrow or a heart far less.
+    BOOL round = solid > .45*n && solid > .72*(x1-x0+1)*(y1-y0+1) && count > .5*solid &&
+        MAX(plate[0],MAX(plate[1],plate[2]))-MIN(plate[0],MIN(plate[1],plate[2])) < .12f;
+    UIImage *out = nil;
+    if (round) {
+        for (int i = 0; i < n; i++) {
+            unsigned char *p = b.px+4*i;
+            if (p[3] < 160) continue;
+            for (int c = 0; c < 3; c++) far = fmaxf(far,fabsf(p[c]/(float)p[3]-plate[c]));
+        }
+        for (int i = 0; i < n; i++) {
+            unsigned char *p = b.px+4*i;
+            float a = p[3]/255.f, off = 0, k = 0;
+            if (a > .02f) for (int c = 0; c < 3; c++) off = fmaxf(off,fabsf(p[c]/(float)p[3]-plate[c]));
+            if (far > .22f) k = fminf(1,fmaxf(0,(off-.06f)/(far*.92f-.06f)));
+            for (int c = 0; c < 3; c++) {
+                float own = k > .02f ? (p[c]/(float)p[3]-(1-k)*plate[c])/k : 0;
+                p[c] = (unsigned char)(255*fminf(1,fmaxf(0,own))*k*a);
+            }
+            p[3] = (unsigned char)(255*k*a);
+        }
+        CGImageRef made = imageOf(b);
+        if (made) {
+            CGFloat scale = image.scale*b.w/MAX(1,CGImageGetWidth(image.CGImage));
+            out = [[UIImage imageWithCGImage:made scale:scale orientation:image.imageOrientation] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+            CGImageRelease(made);
+            objc_setAssociatedObject(out,&plateKey,NSNull.null,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+    free(b.px);
+    objc_setAssociatedObject(image,&plateKey,out ?: (id)NSNull.null,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return out;
+}

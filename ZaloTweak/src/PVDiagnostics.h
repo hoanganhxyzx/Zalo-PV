@@ -88,7 +88,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
                  options:NSRegularExpressionSearch].location != NSNotFound) event = body;
         // Wallpaper placement: class names and counts only.
         else if ([body hasPrefix:@"ui: cover "] && body.length < 160 &&
-                 [body rangeOfString:@"^ui: cover (search|pushed|chat|screen|pinned|header|chatbar|extra)=[A-Za-z0-9_.]{1,90}( [a-z]+=[0-9]{1,4}){0,4}$"
+                 [body rangeOfString:@"^ui: cover (search|pushed|chat|screen|pinned|header|chatbar|extra|row)=[A-Za-z0-9_.]{1,90}( [a-z]+=[0-9]{1,4}){0,4}$"
                              options:NSRegularExpressionSearch].location != NSNotFound) event = body;
         else if ([body isEqualToString:@"ui: mirror ready"]) event = body;
         // Call sounds: whether iOS rings with the chosen song, and how late one started.

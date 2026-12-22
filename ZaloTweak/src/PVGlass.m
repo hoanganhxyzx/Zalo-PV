@@ -2,6 +2,7 @@
 // Copyright (C) 2026 iOSVN
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "PVGlass.h"
+#import "PVInk.h"
 #import "PVExtras.h"
 #import "PVLog.h"
 #import <objc/runtime.h>
@@ -212,7 +213,7 @@ static UIView *PVBubbleCellOf(UIButton *bubble);
 /// the glass goes in at that very moment and Zalo's picture is kept aside, so it
 /// is never drawn: nothing to paint over or strip afterwards.
 UIImage *PVGlassBubbleImage(UIButton *bubble, UIImage *image, UIControlState state) {
-    if (!PVGlassBubblesOn()) return image;
+    if (!PVGlassBubblesOn() || PVXPlainLook(bubble,YES)) return image;
     UIView *cell = PVBubbleCellOf(bubble);
     if (!cell || (!image && !objc_getAssociatedObject(bubble, &kBubbleBackKey))) return image;
     PVAttachGlass(bubble, cell);
@@ -337,7 +338,7 @@ void PVGlassBubbleCell(UIView *cell) {
     UIButton *b = ((id (*)(id, SEL))objc_msgSend)(cell, @selector(menuButton));
     if (![b isKindOfClass:UIButton.class]) return;
     PVGlassLook *g = objc_getAssociatedObject(b, &kBubbleBackKey);
-    BOOL want = PVGlassBubblesOn() && PVIsBubbleCell(cell);
+    BOOL want = PVGlassBubblesOn() && PVIsBubbleCell(cell) && !PVXPlainLook(cell,YES);
     // Outside ordinary messages the button is only known to sit behind the words
     // when Zalo gave it a background picture.
     Class message = NSClassFromString(@"ALMessageTableItemCell");
@@ -465,7 +466,7 @@ void PVGlassChatBar(UIViewController *vc) {
     if (!nav || vc.parentViewController != nav) return;
     UINavigationBar *bar = nav.navigationBar;
     PVGlassLook *pane = objc_getAssociatedObject(bar, &kChatBarKey);
-    BOOL want = PVGlassHeaderOn() && PVClearGlass(nil) && PVIsChat(nav.topViewController) && !bar.hidden &&
+    BOOL want = PVGlassHeaderOn() && PVClearGlass(nil) && PVIsChat(nav.topViewController) && !bar.hidden && !PVXPlainLook(bar,YES) &&
                 bar.bounds.size.height >= 36 && !UIAccessibilityIsReduceTransparencyEnabled();
     if (!want) { pane.hidden = YES; return; }
     // Below the words and buttons: under Zalo's own bar when it has one.
@@ -760,7 +761,7 @@ void PVGlassHeader(UIViewController *vc) {
     if (PVIsViewer(vc)) { PVGlassViewer(vc,NO); return; }
     NSMutableSet<PVGlassLook *> *pills = objc_getAssociatedObject(vc, &kPillsKey);
     // A chat has the one capsule, so no round pills on top of it.
-    if (!PVGlassHeaderOn() || PVXHasSearchGlass(vc) || PVIsChat(vc)) {
+    if (!PVGlassHeaderOn() || PVXHasSearchGlass(vc) || PVIsChat(vc) || (vc.isViewLoaded && PVXPlainLook(vc.view,NO))) {
         for (PVGlassLook *p in pills) { PVRestoreControls(p); [p removeFromSuperview]; }
         [pills removeAllObjects];
         for (UIView *b in [objc_getAssociatedObject(vc,&kDiscsKey) allObjects]) PVViewerDisc(b,NO);
@@ -951,6 +952,7 @@ static void PVTabBarGlass(UITabBar *bar) {
 
 void PVGlassTabBar(UITabBar *bar) {
     PVTabBarGlass(bar);
+    PVInkTabs(bar);
     BOOL bare = [NSUserDefaults.standardUserDefaults boolForKey:PVGlassIconTabsKey];
     for (UITabBarItem *item in bar.items) {
         NSString *saved = objc_getAssociatedObject(item, &kTabTitleKey);

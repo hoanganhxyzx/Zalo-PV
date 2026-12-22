@@ -26,7 +26,7 @@
 #import "PVExtras.h"
 #import "PVUtility.h"
 
-NSString *PVVersion(void) { return @"3.35.24"; }
+NSString *PVVersion(void) { return @"3.35.25"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -345,7 +345,7 @@ static UIViewController *PVTopController(void) {
     return @[ @"Cài đặt", @"Trả lời theo từ khoá", @"Thử", @"Hoạt động gần đây" ][s];
 }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"Trả lời tin 1-1 ngay khi Zalo xuống nền (bấm nút Home hoặc vuốt về màn hình chính), không cần chờ. Đừng vuốt tắt Zalo trong đa nhiệm, khởi động lại máy cũng phải mở Zalo lại. Mỗi người một lần trong khoảng chờ, không trả lời nhóm. Hao pin hơn; nhạc ở app khác vẫn phát bình thường.";
+    if (s == 0) return @"Trả lời tin 1-1 ngay khi Zalo xuống nền (bấm nút Home hoặc vuốt về màn hình chính), không cần chờ. Đừng vuốt tắt Zalo trong đa nhiệm, khởi động lại máy cũng phải mở Zalo lại. Trong lúc đó bạn bè có thể thấy bạn đang hoạt động. Mỗi người một lần trong khoảng chờ, không trả lời nhóm. Hao pin hơn; nhạc ở app khác vẫn phát bình thường.";
     if (s == 1) return @"Tin của khách có chứa một cụm từ khoá thì gửi câu tương ứng; không khớp thì gửi tin vắng mặt. Cách nhau bằng dấu phẩy, không phân biệt dấu.";
     return nil;
 }
@@ -418,7 +418,7 @@ static UIViewController *PVTopController(void) {
     return c;
 }
 
-- (void)toggleAlways:(UISwitch *)sw { [self.d setBool:sw.on forKey:PVReplyKeyAlways]; }
+- (void)toggleAlways:(UISwitch *)sw { [self.d setBool:sw.on forKey:PVReplyKeyAlways]; if (sw.on) [PVAutoReply.shared forgetReplied]; }
 
 - (void)toggle:(UISwitch *)sw {
     if (!sw.on) {
@@ -430,7 +430,14 @@ static UIViewController *PVTopController(void) {
         message:@"Tài khoản cá nhân tự động gửi tin là trái điều khoản của Zalo và có thể bị hạn chế hoặc khoá. Zalo phải chạy nền (không vuốt tắt) và sẽ hao pin hơn."
         preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { [sw setOn:NO animated:YES]; }]];
-    [a addAction:[UIAlertAction actionWithTitle:@"Bật" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [self.d setBool:YES forKey:PVReplyKeyEnabled]; }]];
+    void (^on)(BOOL) = ^(BOOL always) {
+        [self.d setBool:YES forKey:PVReplyKeyEnabled];
+        [self.d setBool:always forKey:PVReplyKeyAlways];
+        [PVAutoReply.shared forgetReplied];
+        [self.tableView reloadData];
+    };
+    [a addAction:[UIAlertAction actionWithTitle:@"Chỉ khi tôi không mở Zalo" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { on(NO); }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Mọi lúc, cả khi đang mở Zalo" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { on(YES); }]];
     [self presentViewController:a animated:YES completion:nil];
 }
 

@@ -12,6 +12,13 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.25
+
+- **Tự phối màu theo ảnh nền:** biểu tượng xanh, biểu tượng xám và chữ nhỏ tự đổi sang màu nổi trên nền đang dùng, kể cả thanh tab. Bật/tắt ở Riêng tư & giao diện → Liquid Glass.
+- **Thêm kính:** nút tim, nút chia sẻ và cảm xúc cạnh tin nhắn, nút lọc và các hàng ở Danh bạ, bảng trượt từ dưới lên, nút "Chỉnh sửa" ở trang thông tin. Bỏ đường kẻ giữa các hàng kính và kính ở dòng tiêu đề nhóm.
+- **Sửa kính:** cụm tìm kiếm khi cuộn và khi tìm trong Cài đặt, hàng đen lẫn giữa các hàng kính, chữ tin nhắn lọt qua thanh ghim. Nền sáng không đặt ảnh thì giữ giao diện gốc của Zalo.
+- **Tự trả lời khi vắng** giữ kết nối khi Zalỏ ở nền. Lúc bật chọn được "Chỉ khi tôi không mở Zalo" hoặc "Mọi lúc". Không vuốt tắt ứng dụng; tốn pin hơn và bạn bè có thể thấy bạn đang hoạt động.
+
 ## Bản 3.35.24
 
 - **Nhạc chuông đến** đã chọn được đăng ký với iPhone, để đổ chuông cả khi Zalỏ ở nền và khi khoá máy (30 giây đầu của bài). **Nhạc chờ** phát ngay, không nhường chỗ cho lúc im lặng.
@@ -31,7 +38,7 @@ Hầu hết tính năng bật/tắt được trong menu **Zalỏ Business**.
 - **Sổ khách:** tên, số điện thoại, nhãn, ghi chú, đơn hàng, lịch hẹn có nhắc; lưu người đang chat vào sổ; xuất/nhập sao lưu.
 - **Mẫu trả lời nhanh** có `{tên}`, gửi nhanh hoặc chèn vào ô chat.
 - **Danh mục sản phẩm** (ảnh, giá, mô tả) gửi vào chat, **gửi tin theo nhãn** (tối đa 30 người mỗi lượt, cách nhau 6–12 giây), **giờ làm việc** cho tự trả lời, **thống kê bán hàng**.
-- **Tự trả lời khi vắng:** trả lời tin 1-1 khi Zalo chạy nền, theo từ khoá hoặc tin vắng mặt, mỗi người một lần trong khoảng chờ.
+- **Tự trả lời khi vắng:** trả lời tin 1-1 khi Zalo chạy nền (hoặc mọi lúc, tuỳ chọn), theo từ khoá hoặc tin vắng mặt, mỗi người một lần trong khoảng chờ.
 
 ### Tin nhắn và nội dung
 - **Chống thu hồi:** giữ bản sao tin nhận; khi người gửi thu hồi, nội dung gốc hiện ngay trong bong bóng chat (màu cam) và được lưu vào danh sách riêng.
@@ -47,7 +54,7 @@ Hầu hết tính năng bật/tắt được trong menu **Zalỏ Business**.
 ### Giao diện
 - **Liquid Glass của iOS 26:** thanh tab kính, dải kính trên thanh tiêu đề chat, viên kính sau các nút trên thanh tiêu đề, bong bóng tin nhắn kính, kính ô nhập tin nhắn. Ý tưởng từ ZaloLiquidGlass của LSNguyen; mã trong Zalỏ được viết riêng (`PVGlass.m`).
 - **Hình nền ảnh hoặc video** cho toàn ứng dụng và cho khung chat, có làm dịu nền.
-- **Phông chữ và cỡ chữ** (Google Fonts có tiếng Việt, hoặc tệp .ttf/.otf của bạn), **màu nhấn**.
+- **Phông chữ và cỡ chữ** (Google Fonts có tiếng Việt, hoặc tệp .ttf/.otf của bạn), **màu nhấn**, **tự phối màu biểu tượng** theo ảnh nền.
 - **Riêng tư:** chế độ ẩn (Ghost Mode), che màn hình trong trình chuyển ứng dụng, hỏi trước khi gọi, ẩn tab Danh bạ/Khám phá/Nhật ký.
 
 ### Sao lưu

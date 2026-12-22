@@ -58,6 +58,10 @@ FOUNDATION_EXPORT void PVXGlassBadge(UIView *badge);
 FOUNDATION_EXPORT void PVXGlassPanel(UIView *panel);
 FOUNDATION_EXPORT void PVXGlassMenu(UIView *menu);
 FOUNDATION_EXPORT void PVXGlassDialog(UIView *dialog);
+/// A sheet that rises from the bottom of the screen.
+FOUNDATION_EXPORT void PVXGlassSheet(UIView *surface);
+/// Heart, share and reactions beside a message; the download disc of a file.
+FOUNDATION_EXPORT void PVXGlassChatButtons(UIView *cell);
 FOUNDATION_EXPORT void PVXGlassLike(UIView *button);
 FOUNDATION_EXPORT void PVXGlassStrip(UIView *strip);
 FOUNDATION_EXPORT void PVXGlassPull(UIView *control);
@@ -75,5 +79,7 @@ FOUNDATION_EXPORT void PVXCaptureUI(UIViewController *vc);   // remembers a scre
 FOUNDATION_EXPORT NSString *PVXUIDump(void);
 /// Record screen structure for the next ten minutes (it costs frames, so never by default).
 FOUNDATION_EXPORT void PVXWatchScreens(void);
+/// Light theme without a wallpaper: glass has nothing behind it (chat: counts the chat's own).
+FOUNDATION_EXPORT BOOL PVXPlainLook(UIView *view, BOOL chat);
 FOUNDATION_EXPORT UIViewController *PVXPrivacyController(void);
 FOUNDATION_EXPORT UIViewController *PVXBackupController(void);

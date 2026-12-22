@@ -27,6 +27,7 @@
 #import "PVBizPlus.h"
 #import "PVFont.h"
 #import "PVExtras.h"
+#import "PVInk.h"
 #import "PVGlass.h"
 #import "PVVoice.h"
 #import "PVUtility.h"
@@ -68,6 +69,35 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 - (void)pauseSocket {
     if (PVAutoReply.shared.keepsSocket) { PVLog(@"autoreply: giữ kết nối chat khi chạy nền"); return; }
     %orig;
+}
+%end
+
+// Going to the background, Zalo tells its network core and the server so (state 102),
+// and messages are then left for Apple's push, which a re-signed Zalo never gets.
+// pauseSocket above only runs when the phone is full. While Zalỏ keeps the app awake
+// for auto-reply or banners, the connection goes on as in the foreground.
+%hook SocketStreamManager
+- (void)updateApplicationState {
+    if (NSThread.isMainThread && UIApplication.sharedApplication.applicationState != UIApplicationStateActive &&
+        PVAutoReply.shared.keepsSocket) {
+        static CFTimeInterval said;
+        if (CACurrentMediaTime() - said > 60) { said = CACurrentMediaTime(); PVLog(@"autoreply: connection kept in the background"); }
+        return;
+    }
+    %orig;
+}
+%end
+
+// Zalo switches the audio session off after its own sounds. In the background that ends
+// the silent sound that keeps the app awake, and iOS freezes it a few seconds later.
+%hook AVAudioSession
+- (BOOL)setActive:(BOOL)active withOptions:(AVAudioSessionSetActiveOptions)options error:(NSError **)outError {
+    if (!active && PVAutoReply.shared.holdsAudio) return YES;
+    return %orig;
+}
+- (BOOL)setActive:(BOOL)active error:(NSError **)outError {
+    if (!active && PVAutoReply.shared.holdsAudio) return YES;
+    return %orig;
 }
 %end
 
@@ -591,7 +621,55 @@ static BOOL gPVCallConfirmed;
 }
 %end
 
+// Small grey words and drawn signs take a colour that suits the wallpaper.
+%hook UILabel
+- (void)setTextColor:(UIColor *)color { %orig(PVInkWord(color)); }
+%end
+
+%hook NIAttributedLabelHTMLProvider
+- (void)setTextUIColor:(UIColor *)color { %orig([color isKindOfClass:UIColor.class] ? PVInkWord(color) : color); }
+%end
+
+%hook ZINSIOSTextLayer
+- (void)drawInContext:(CGContextRef)c {
+    UIColor *ink = PVInkOfLayer((CALayer *)self);
+    if (!ink || !c) { %orig; return; }
+    CGContextSaveGState(c);
+    CGContextBeginTransparencyLayer(c, NULL);
+    %orig;
+    CGContextSetBlendMode(c, kCGBlendModeSourceIn);
+    CGContextSetFillColorWithColor(c, ink.CGColor);
+    CGContextFillRect(c, CGContextGetClipBoundingBox(c));
+    CGContextEndTransparencyLayer(c);
+    CGContextRestoreGState(c);
+}
+%end
+
+// Bottom sheets: Zalo's design kit, its older one, and the server-driven one.
+%hook _ZDSSheetSurfaceView
+- (void)layoutSubviews { %orig; PVXGlassSheet((UIView *)self); }
+%end
+
+%hook _TtC14ZInstantExtend32ZInstantBottomSheetContainerView
+- (void)layoutSubviews { %orig; PVXGlassSheet((UIView *)self); }
+%end
+
+%hook HNPresentationController
+- (void)containerViewDidLayoutSubviews {
+    %orig;
+    UIPresentationController *owner = (UIPresentationController *)self;
+    if ([NSStringFromClass(owner.presentedViewController.class) containsString:@"PinBoard"]) return;   // its cards have their own
+    Ivar ivar = class_getInstanceVariable(object_getClass(self), "_presentationRoundedCornerView");
+    id card = ivar ? object_getIvar(self, ivar) : nil;
+    if ([card isKindOfClass:UIView.class]) PVXGlassSheet(card);
+}
+%end
+
 %hook ZDSChip
+- (void)_zds_applyAppearance:(id)look {
+    %orig;
+    PVXGlassChip((UIView *)self);
+}
 - (void)layoutSubviews {
     %orig;
     PVXGlassChip((UIView *)self);
@@ -1163,6 +1241,7 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
     %orig;
     [PVAntiRecall.shared decorateCell:(UIView *)self];
     PVGlassBubbleCell((UIView *)self);
+    PVXGlassChatButtons((UIView *)self);
 }
 - (void)prepareForReuse {
     [PVAntiRecall.shared restoreCell:(UIView *)self];

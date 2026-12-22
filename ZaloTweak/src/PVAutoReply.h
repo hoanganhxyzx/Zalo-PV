@@ -22,6 +22,10 @@ extern NSString *const PVReplyKeyAlways;   // BOOL, reply even while Zalo is ope
 - (void)start;
 /// YES while auto-reply needs Zalo's connection kept open in the background.
 @property (nonatomic, readonly) BOOL keepsSocket;
+/// YES while the silent sound keeps Zalo awake in the background.
+@property (atomic, readonly) BOOL holdsAudio;
+/// Forget who was answered lately, so switching on (or testing) starts fresh.
+- (void)forgetReplied;
 /// Called from the incoming-message hook with Zalo's ChatEntity.
 - (void)incomingChat:(id)chat;
 /// Text the rules would send for a message (for the in-app tester).
