@@ -177,6 +177,7 @@ static double PVSeconds(uint64_t machDelta) {
 }
 
 - (void)noteCall:(NSUUID *)uuid name:(NSString *)name {
+    PVCallKnown(uuid);
     PVAudioTapWant([NSUserDefaults.standardUserDefaults boolForKey:PVRecKeyEnabled]);   // before the call sets up its audio
     if (uuid) dispatch_async(dispatch_get_main_queue(),^{ PVStyleKnownCall(uuid,self->_observer); });
     if (!uuid || name.length == 0) return;

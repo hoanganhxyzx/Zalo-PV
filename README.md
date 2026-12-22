@@ -12,6 +12,11 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.54
+
+- **Mất tiếng khi rời Zalo giữa cuộc gọi, "Loa của bạn bị lỗi":** cuộc gọi chuyển sang chế độ phát cùng app khác ngay khi rời Zalo, nên app khác ít có cơ hội giành mất loa. Chỉ khởi động lại âm thanh khi Zalo báo đúng mã mất loa hoặc mất mic. Bản 3.35.52 và 3.35.53 coi cả các mã bình thường là lỗi nên dùng hết lượt sửa trước khi mất tiếng thật.
+- **Cuộc gọi đã tắt vẫn dính trên Dynamic Island:** khi Zalo đã kết thúc mà iOS vẫn còn giữ, Zalỏ báo cho iOS đóng lại.
+
 ## Bản 3.35.53
 
 - **Thông báo đầu tiên sau khi cài:** phần thông báo có thêm cách thứ hai để tìm dữ liệu dùng chung với Zalo khi iOS chưa trả lời, và tiến trình khởi động trước được đóng hẳn để tin đầu tiên không gặp nó đang ngủ.
