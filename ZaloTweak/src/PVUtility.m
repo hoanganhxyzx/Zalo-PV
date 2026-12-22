@@ -226,7 +226,10 @@ void PVUChooseMessageSound(UIViewController *from, void (^done)(void)) {
         if (done) done();
     }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
+    // Hung on a whole screen, iOS 26 leaves it room for one line. A point in the middle will do.
     s.popoverPresentationController.sourceView = from.view;
+    s.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(from.view.bounds), CGRectGetMidY(from.view.bounds), 1, 1);
+    s.popoverPresentationController.permittedArrowDirections = 0;
     [from presentViewController:s animated:YES completion:nil];
 }
 

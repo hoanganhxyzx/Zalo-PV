@@ -418,3 +418,35 @@ __attribute__((constructor)) static void PVNoteEverywhere(void) {
     if (item.tap) item.tap([t cellForRowAtIndexPath:ip] ?: t);
 }
 @end
+
+#pragma mark - A page raised from the bottom
+
+@interface PVMenuSheet : PVMenuController
+@property (nonatomic, copy) NSArray<PVMenuSection *> *fixed;
+@end
+@implementation PVMenuSheet
+- (NSArray<PVMenuSection *> *)sections { return self.fixed ?: @[]; }
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(shut)];
+}
+- (void)shut { [self dismissViewControllerAnimated:YES completion:nil]; }
+@end
+void PVMenuPresent(UIViewController *from, NSString *title, NSArray<PVMenuSection *> *sections) {
+    if (!from) return;
+    PVMenuSheet *page = [PVMenuSheet new];
+    page.title = title;
+    __weak PVMenuSheet *weak = page;
+    for (PVMenuSection *section in sections)
+        for (PVMenuItem *item in section.items) {
+            void (^tap)(UIView *) = item.tap;
+            if (tap) item.tap = ^(UIView *view) { [weak dismissViewControllerAnimated:YES completion:^{ tap(nil); }]; };
+        }
+    page.fixed = sections;
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
+    UISheetPresentationController *sheet = nav.sheetPresentationController;
+    sheet.detents = @[ UISheetPresentationControllerDetent.mediumDetent, UISheetPresentationControllerDetent.largeDetent ];
+    sheet.prefersGrabberVisible = YES;
+    sheet.preferredCornerRadius = 28;
+    [from presentViewController:nav animated:YES completion:nil];
+}

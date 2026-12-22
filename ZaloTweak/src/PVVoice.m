@@ -4,6 +4,7 @@
 #import "PVVoice.h"
 #import "PVBookUI.h"
 #import "PVLog.h"
+#import "PVMenu.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <PhotosUI/PhotosUI.h>
@@ -119,25 +120,24 @@ static PVVoice *gPicking;   // the pickers hold their delegate weakly
     PVVoice *picking = [PVVoice new];
     picking.chat = chat;
     gPicking = picking;
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Gửi thành tin thoại"
-        message:@"Lấy tiếng của video hoặc file âm thanh, tối đa 5 phút." preferredStyle:UIAlertControllerStyleActionSheet];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Video trong Ảnh" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    PVMenuItem *video = [PVMenuItem row:@"Video trong Ảnh" symbol:@"video.fill" tone:PVTonePink value:nil tap:^(UIView *from) {
         PHPickerConfiguration *config = [PHPickerConfiguration new];
         config.filter = [PHPickerFilter videosFilter];
         config.preferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationModeCurrent;
         PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:config];
         picker.delegate = picking;
         [PVBizTop() presentViewController:picker animated:YES completion:nil];
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"File trong Tệp" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    }];
+    video.detail = @"Lấy tiếng trong video đã quay hoặc đã lưu";
+    PVMenuItem *file = [PVMenuItem row:@"Tệp âm thanh, video" symbol:@"folder.fill" tone:PVToneBlue value:nil tap:^(UIView *from) {
         UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
             initForOpeningContentTypes:@[ UTTypeAudio, UTTypeMovie ] asCopy:YES];
         picker.delegate = picking;
         [PVBizTop() presentViewController:picker animated:YES completion:nil];
-    }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.sourceView = chat.view;
-    [PVBizTop() presentViewController:sheet animated:YES completion:nil];
+    }];
+    file.detail = @"MP3, M4A, WAV, MP4… trong ứng dụng Tệp";
+    PVMenuPresent(PVBizTop(), @"Gửi giọng nói", @[
+        [PVMenuSection title:@"Lấy tiếng từ" style:PVMenuRows items:@[ video, file ] footer:@"Người nhận thấy như một tin thoại bình thường. Lấy tối đa 5 phút đầu, và hỏi lại trước khi gửi."] ]);
 }
 
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {

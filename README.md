@@ -12,6 +12,12 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.30
+
+- **Trang kết quả tìm kiếm:** hết nền đen lúc vừa gõ. Dòng tiêu đề, "Link", "File", "Kết bạn", nút gọi và hàng "Của tôi / Khám phá" đều có kính.
+- **Nút cam trong chat** mở một tấm có ô lớn thay cho danh sách chữ. **Gửi giọng nói** sửa lỗi bảng chọn bị ép còn một dòng trên iOS 26.
+- **Cuộc gọi từ trò chuyện ẩn** không hiện gì khi Zalỏ đang chạy. Khi Zalỏ đã tắt, iOS bắt buộc báo cuộc gọi, nên Zalỏ báo và kết thúc cùng lúc.
+
 ## Bản 3.35.29
 
 - **Gửi giọng nói** dễ tìm hơn: đứng đầu menu của nút cam trong chat, và thành ô lớn trong menu Zalỏ Business khi đang mở chat. Chọn video hoặc tệp âm thanh, Zalỏ lấy tiếng gửi thành tin thoại.

@@ -19,6 +19,7 @@
 #import "PVCallUI.h"
 #import "PVShare.h"
 #import "PVVoice.h"
+#import "PVMenu.h"
 #import "PVBizPlus.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -777,33 +778,31 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
     NSString *thread = PVChat.threadId;
     NSMutableDictionary *cust = [PVBook.shared customerForZid:thread];
     NSString *name = cust[@"name"] ?: PVChat.displayName;
-    UIAlertController *s = [UIAlertController alertControllerWithTitle:name ?: @"Zalỏ Business" message:cust ? [cust[@"tags"] componentsJoinedByString:@" · "] : nil preferredStyle:UIAlertControllerStyleActionSheet];
+    NSMutableArray<PVMenuItem *> *items = [NSMutableArray array];
     UIViewController *chat = PVChat.current;
+    __weak UIViewController *open = chat;
     if ([PVVoice canSendFrom:chat])
-        [s addAction:[UIAlertAction actionWithTitle:@"Gửi video, tệp âm thanh thành giọng nói" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            [PVVoice offerFrom:chat];
-        }]];
-    [s addAction:[UIAlertAction actionWithTitle:@"Mẫu trả lời nhanh" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        [items addObject:[PVMenuItem row:@"Gửi giọng nói" symbol:@"waveform" tone:PVTonePink value:@"video, nhạc" tap:^(UIView *from) { if (open) [PVVoice offerFrom:open]; }]];
+    [items addObject:[PVMenuItem row:@"Mẫu trả lời" symbol:@"text.bubble.fill" tone:PVToneBlue value:nil tap:^(UIView *from) {
         PVTemplatesController *tc = [PVTemplatesController new];
         tc.picking = YES; tc.name = name;
         [PVBizTop() presentViewController:[[UINavigationController alloc] initWithRootViewController:tc] animated:YES completion:nil];
     }]];
     if (thread.length)
-        [s addAction:[UIAlertAction actionWithTitle:@"Gửi sản phẩm" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        [items addObject:[PVMenuItem row:@"Gửi sản phẩm" symbol:@"shippingbox.fill" tone:PVToneTeal value:nil tap:^(UIView *from) {
             [PVBizTop() presentViewController:[[UINavigationController alloc] initWithRootViewController:[PVBizPlus catalogControllerPicking:YES]] animated:YES completion:nil];
         }]];
     if (thread.length && !PVChat.isGroup)
-        [s addAction:[UIAlertAction actionWithTitle:cust ? @"Hồ sơ khách" : @"Lưu vào Sổ khách" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        [items addObject:[PVMenuItem row:cust ? @"Hồ sơ khách" : @"Lưu khách" symbol:cust ? @"person.text.rectangle.fill" : @"person.badge.plus" tone:PVToneOrange value:nil tap:^(UIView *from) {
             [PVBizTop() presentViewController:[[UINavigationController alloc] initWithRootViewController:[PVBookUI controllerForCurrentChat]] animated:YES completion:nil];
         }]];
-    [s addAction:[UIAlertAction actionWithTitle:@"Sổ khách" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+    [items addObject:[PVMenuItem row:@"Sổ khách" symbol:@"person.2.fill" tone:PVToneGreen value:nil tap:^(UIView *from) {
         UIViewController *list = [PVBookUI customersController];
         list.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Đóng" style:UIBarButtonItemStylePlain target:list action:@selector(pvClose)];
         [PVBizTop() presentViewController:[[UINavigationController alloc] initWithRootViewController:list] animated:YES completion:nil];
     }]];
-    [s addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
-    s.popoverPresentationController.sourceView = self;
-    [PVBizTop() presentViewController:s animated:YES completion:nil];
+    NSString *tags = [cust[@"tags"] componentsJoinedByString:@" · "];
+    PVMenuPresent(PVBizTop(), name ?: @"Zalỏ Business", @[ [PVMenuSection title:tags.length ? tags : nil style:PVMenuShortcuts items:items footer:nil] ]);
 }
 @end
 

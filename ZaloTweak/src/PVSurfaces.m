@@ -1102,6 +1102,9 @@ static BOOL listOverlay(UIView *v) {
     if (!parent || isList(v) || [v isKindOfClass:UITableViewCell.class] || [v isKindOfClass:UICollectionViewCell.class] ||
         [v isKindOfClass:UITableViewHeaderFooterView.class] || [v isKindOfClass:UICollectionReusableView.class]) return NO;
     NSString *low = NSStringFromClass(v.class).lowercaseString;
+    // The big search page is made of views called "…Result…View" that cover nothing. The
+    // word alone kept every heading and row in them solid.
+    if ([low containsString:@"globalsearch"]) return NO;
     if ([low containsString:@"search"] && ([low containsString:@"result"] || [low containsString:@"empty"] ||
         [low containsString:@"overlay"] || [low containsString:@"dim"])) return YES;
     CGRect mine = v.frame;
@@ -1599,8 +1602,15 @@ CGColorRef PVXFilterLayerColor(CALayer *layer, CGColorRef color) {
     return color && objc_getAssociatedObject(layer,&letterBarKey) && liquidOn() ? NULL : color;
 }
 /// A header as it joins the table, before it is ever drawn.
+static PVSurfaceState *looseBars;
 void PVXLetterBar(UITableView *table, UIView *bar) {
     PVSurfaceState *state = objc_getAssociatedObject(table,&listKey);
+    if (!state && ![bar isKindOfClass:UITableViewCell.class] && [NSStringFromClass(bar.class) containsString:@"GlobalSearch"] && appWallOn()) {
+        // Not after the next look at the page: it stood black until then.
+        if (!looseBars) looseBars = [PVSurfaceState new];
+        unanimated(^{ [looseBars clearPanel:bar]; });
+        return;
+    }
     if (!state || state.list != table || ![table isDescendantOfView:state.root]) return;
     unanimated(^{ clearBar(state,table,bar); });
 }
@@ -3525,8 +3535,58 @@ static UIControl *wideButton(UIView *v, CGFloat width, int depth) {
     }
     return nil;
 }
+// "Kết bạn", the round phone: Zalo's solid blue turned into blue glass. Only at the end
+// of the row, so a letter on a coloured disc in place of a photo stays what it is.
+static void stainButtons(UIView *v, UIView *row, int depth, int *left) {
+    static char hueKey;
+    for (UIView *sub in v.subviews) {
+        if (--*left < 0) return;
+        if (sub.hidden || [sub isKindOfClass:PVPane.class] || [sub isKindOfClass:UILabel.class] || [sub isKindOfClass:UIImageView.class]) continue;
+        CGSize size = sub.bounds.size;
+        CGFloat x = [sub convertPoint:CGPointZero toView:row].x;
+        if (x > row.bounds.size.width*.55 && size.height >= 24 && size.height <= 48 && size.width >= 24 && size.width <= 140) {
+            UIColor *fill = sub.backgroundColor;
+            if (!fill && sub.layer.backgroundColor) fill = [UIColor colorWithCGColor:sub.layer.backgroundColor];
+            CGFloat r=0,g=0,b=0,a=0;
+            CGFloat radius = MAX(sub.layer.cornerRadius,sub.superview.bounds.size.height == size.height ? sub.superview.layer.cornerRadius : 0);
+            if (fill && [[fill resolvedColorWithTraitCollection:sub.traitCollection] getRed:&r green:&g blue:&b alpha:&a] && a > .5 &&
+                MAX(r,MAX(g,b))-MIN(r,MIN(g,b)) > .15 && radius >= size.height*.25) {
+                objc_setAssociatedObject(sub,&hueKey,[UIColor colorWithRed:r green:g blue:b alpha:.6],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                sub.backgroundColor = UIColor.clearColor; sub.layer.backgroundColor = nil; sub.opaque = NO;
+            }
+            UIColor *hue = objc_getAssociatedObject(sub,&hueKey);
+            if (hue) { [backing(sub,sub.bounds,MAX(radius,size.height*.25),YES) stain:hue]; continue; }
+        }
+        if (depth > 0) stainButtons(sub,row,depth-1,left);
+    }
+}
+// "Link", "File": round chips under the "Tin nhắn" heading.
+void PVXGlassFilter(UIView *chip) {
+    CGSize size = chip.bounds.size;
+    PVPane *pane = objc_getAssociatedObject(chip,&backingKey);
+    if (!chip.window || !liquidOn() || !appWallOn() || size.height < 22 || size.height > 50 || size.width < 40 || size.width > 220) { pane.hidden = YES; return; }
+    unanimated(^{
+        if (greyOrEmpty(chip.layer.backgroundColor)) { chip.backgroundColor = UIColor.clearColor; chip.layer.backgroundColor = nil; chip.opaque = NO; }
+        backing(chip,chip.bounds,size.height/2,YES);
+    });
+}
+// "Của tôi", "Khám phá" on the search page: a see-through grey band across the screen.
+void PVXGlassSearchTabs(UIView *strip) {
+    if (!strip.window || !liquidOn() || !appWallOn()) return;
+    unanimated(^{
+        NSMutableArray<UIView *> *parts = [NSMutableArray arrayWithObject:strip];
+        [parts addObjectsFromArray:strip.subviews];
+        for (UIView *v in parts)
+            if (![v isKindOfClass:PVPane.class] && v.bounds.size.width >= strip.bounds.size.width*.8 && v.bounds.size.height > 20 && greyOrEmpty(v.layer.backgroundColor)) {
+                v.backgroundColor = UIColor.clearColor; v.layer.backgroundColor = nil; v.opaque = NO;
+            }
+        PVXGlassStrip(strip);
+    });
+}
 static void glassRow(UIView *cell, UIViewController *vc) {
     if (glassAddFriend(cell,vc)) return;
+    if ([NSStringFromClass(cell.class) hasSuffix:@"GSAssetFilterCell"]) return;   // its chips have their own
+    if (vc && liquidOn() && [prefs() boolForKey:PVInboxGlassKey] && searchScreen(vc)) { int left = 40; stainButtons(cell,cell,6,&left); }
     if (![prefs() boolForKey:PVInboxGlassKey] || screenEligible(vc) || [chats containsObject:vc] ||
         !objc_getAssociatedObject(vc,&rootKey)) return;
     UIView *content = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
@@ -4143,6 +4203,9 @@ UIColor *PVXFilterViewBgColor(UIView *v, UIColor *color) {
     inFilter = NO;
     return out;
 }
+// A row filled in before it was on screen was passed over, and stayed black until the
+// list moved.
+void PVXRowArrived(UIView *row) { if (row.window && (appWallOn() || chatWallOn())) [row setNeedsLayout]; }
 BOOL PVXShouldKeepCellClear(UIView *cell, UIColor *color) {
     if (!objc_getAssociatedObject(cell, &pvCellClearedKey)) return NO;
     return pvCellWallActive(cell) && neutralFor(color, cell.traitCollection);
@@ -4291,6 +4354,7 @@ void PVXRefreshSurfaces(void) {
     flagsAt = 0;
     showLines();
     [looseState reset]; looseState = nil;
+    [looseBars reset]; looseBars = nil;
     for (PVSurfaceState *state in extras.allObjects) [state reset];
     [extras removeAllObjects];
     appImage = chatImage = nil;

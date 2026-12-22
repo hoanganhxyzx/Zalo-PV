@@ -57,6 +57,9 @@ FOUNDATION_EXPORT void PVXGlassFeed(UIView *footer);
 FOUNDATION_EXPORT void PVXGlassBadge(UIView *badge);
 FOUNDATION_EXPORT void PVXGlassSigns(UIView *line);
 FOUNDATION_EXPORT void PVXGlassSwipe(UIView *button);
+FOUNDATION_EXPORT void PVXGlassFilter(UIView *chip);
+FOUNDATION_EXPORT void PVXGlassSearchTabs(UIView *strip);
+FOUNDATION_EXPORT void PVXRowArrived(UIView *row);
 /// Nothing that was searched for is kept, and what was kept before is not shown.
 FOUNDATION_EXPORT BOOL PVXNoSearchHistory(void);
 FOUNDATION_EXPORT BOOL PVXSearchHistoryKey(NSString *key);

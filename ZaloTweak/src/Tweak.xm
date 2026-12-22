@@ -18,6 +18,7 @@
 #import <CallKit/CallKit.h>
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 #import "PVRecorder.h"
 #import "PVCallUI.h"
 #import "PVAutoReply.h"
@@ -44,18 +45,36 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
 
 // Set while Zalo is about to report a call from a hidden chat.
 static CFTimeInterval gHiddenCallUntil;
-static BOOL PVHiddenCall(long long thread, BOOL group) {
+static BOOL gHiddenCallPushed;
+static NSString *gHiddenCaller;   // how Zalo writes this caller in the report, when that is known
+// Nobody else's call may fall silent: the report has to name the hidden caller. Zalo writes
+// either its own code for the person or a phone number.
+static BOOL PVIsHiddenCaller(CXCallUpdate *update) {
+    if (CACurrentMediaTime() >= gHiddenCallUntil) return NO;
+    NSString *said = update.remoteHandle.value;
+    if (!gHiddenCaller.length || !said.length || [said isEqualToString:gHiddenCaller]) return YES;
+    return [said rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"+0123456789 "] invertedSet]].location == NSNotFound;
+}
+static BOOL PVHiddenCall(long long thread, BOOL group, BOOL pushed) {
     if (!PVXQuietHiddenCalls() || !PVXHiddenThread(thread, group)) return NO;
-    gHiddenCallUntil = CACurrentMediaTime() + 3;
+    gHiddenCallPushed = pushed;
+    gHiddenCaller = nil;
+    Class util = NSClassFromString(@"VoipUtil");
+    SEL encode = NSSelectorFromString(@"encodeAndAddPrefixToUserId:");
+    if (!group && [util respondsToSelector:encode]) {
+        id code = ((id (*)(id, SEL, id))objc_msgSend)(util, encode, [NSString stringWithFormat:@"%lld", thread]);
+        if ([code isKindOfClass:NSString.class]) gHiddenCaller = [code copy];
+    }
+    gHiddenCallUntil = CACurrentMediaTime() + 2;
     return YES;
 }
 %hook CallKitFlowManager
 - (void)reportNewIncomingCallWithId:(long long)call callerId:(long long)caller receiverId:(long long)receiver aliasName:(id)name hasVideo:(BOOL)video isOACall:(BOOL)oa {
-    if (!oa) PVHiddenCall(caller, NO);
+    if (!oa) PVHiddenCall(caller, NO, YES);
     %orig;
 }
 - (void)reportIncomingCallWithId:(long long)call callerId:(long long)caller displayName:(id)name hasVideo:(BOOL)video {
-    PVHiddenCall(caller, NO);
+    PVHiddenCall(caller, NO, NO);
     %orig;
 }
 // Zalo's bubble for a call a Focus held back.
@@ -66,11 +85,11 @@ static BOOL PVHiddenCall(long long thread, BOOL group) {
 %end
 %hook GCCallKitFlowManager
 - (void)reportNewIncomingGroupCallWithId:(long long)call inviterId:(long long)inviter groupId:(long long)group groupName:(id)name receiverId:(long long)receiver hasVideo:(BOOL)video {
-    PVHiddenCall(group, YES);
+    PVHiddenCall(group, YES, YES);
     %orig;
 }
 - (void)reportNewIncomingGroupCallWithId:(long long)call groupId:(long long)group partnerListID:(id)partners groupName:(id)name hasVideo:(BOOL)video {
-    PVHiddenCall(group, YES);
+    PVHiddenCall(group, YES, NO);
     %orig;
 }
 %end
@@ -103,8 +122,16 @@ static BOOL PVHiddenCall(long long thread, BOOL group) {
     %orig;
 }
 - (void)reportNewIncomingCallWithUUID:(NSUUID *)uuid update:(CXCallUpdate *)update completion:(void (^)(NSError *))completion {
-    if (CACurrentMediaTime() < gHiddenCallUntil) {
+    if (PVIsHiddenCaller(update)) {
         gHiddenCallUntil = 0;
+        NSError *held = [NSError errorWithDomain:CXErrorDomainIncomingCall code:CXErrorCodeIncomingCallErrorFilteredByDoNotDisturb userInfo:nil];
+        PVLog(@"hidden chat: call kept quiet pushed=%d", gHiddenCallPushed);
+        if (!gHiddenCallPushed) {
+            // It came over Zalo's own connection: iOS need not hear of it, so nothing at
+            // all shows. Zalo is told what a Focus would tell it.
+            if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(held); });
+            return;
+        }
         // iOS insists that a pushed call is reported, so report it without a name and end
         // it at once. Zalo is told what it hears when a Focus holds a call back, which it
         // already treats as a missed one.
@@ -114,10 +141,12 @@ static BOOL PVHiddenCall(long long thread, BOOL group) {
         __weak CXProvider *weak = self;
         void (^quiet)(NSError *) = ^(NSError *error) {
             if (!error) [weak reportCallWithUUID:uuid endedAtDate:nil reason:CXCallEndedReasonDeclinedElsewhere];
-            if (completion) completion(error ?: [NSError errorWithDomain:CXErrorDomainIncomingCall code:CXErrorCodeIncomingCallErrorFilteredByDoNotDisturb userInfo:nil]);
+            if (completion) completion(error ?: held);
         };
-        PVLog(@"hidden chat: call kept quiet");
         %orig(uuid, plain, quiet);
+        // Ended in the same breath, before the call screen has been put up; once more
+        // when iOS answers, should this one have come too early.
+        [self reportCallWithUUID:uuid endedAtDate:nil reason:CXCallEndedReasonDeclinedElsewhere];
         return;
     }
     [PVRecorder.shared noteCall:uuid name:PVNameFromUpdate(update)];
@@ -847,6 +876,12 @@ static BOOL gPVCallConfirmed;
 %hook _ZSwipeableButtonContainer
 - (void)layoutSubviews { %orig; PVXGlassSwipe((UIView *)self); }
 %end
+%hook FilterView
+- (void)layoutSubviews { %orig; PVXGlassFilter((UIView *)self); }
+%end
+%hook _TtC14ZAGlobalSearch21ZAGlobalSearchTabView
+- (void)layoutSubviews { %orig; PVXGlassSearchTabs((UIView *)self); }
+%end
 %hook MGSwipeButton
 - (void)layoutSubviews { %orig; PVXGlassSwipe((UIView *)self); }
 %end
@@ -965,6 +1000,10 @@ static void PVAttachTabPress(UIView *v) {
 %end
 
 %hook UITableViewCell
+- (void)didMoveToWindow {
+    %orig;
+    PVXRowArrived(self);
+}
 - (void)layoutSubviews {
     %orig;
     PVXMakeCellTransparent(self);

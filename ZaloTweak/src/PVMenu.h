@@ -42,3 +42,8 @@ FOUNDATION_EXPORT UIImage *PVToneTile(NSString *symbol, PVTone tone);
 - (void)refresh;
 - (void)open:(UIViewController *)page;
 @end
+
+/// A page made on the spot, raised from the bottom of the screen: large rows or tiles in
+/// place of the system's action sheet, which iOS 26 squeezes into a corner. Each item
+/// closes the page before it does its work.
+FOUNDATION_EXPORT void PVMenuPresent(UIViewController *from, NSString *title, NSArray<PVMenuSection *> *sections);
