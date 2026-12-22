@@ -12,6 +12,11 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.38
+
+- **Xuất nhật ký lỗi** nay có đủ các bước của cuộc gọi (đổ chuông, bấm nghe, có tiếng, cúp máy), thời gian từng bước, chỗ đang kẹt nếu cuộc gọi bị đơ, và mã lỗi khi gửi giọng nói. Bản 3.35.35 đến 3.35.37 có ghi nhưng bộ lọc lúc xuất bỏ mất các dòng này. Không có tên, số điện thoại hay nội dung.
+- Nhật ký vẫn đọc được khi ứng dụng bị tắt giữa chừng, và khi đầy thì giữ lại phần cũ thay vì xoá hết.
+
 ## Bản 3.35.37
 
 - **Bảng thả cảm xúc** (hàng mặt cười, nút tim gạch) là kính. Trước đó Zalo xếp bảng này xong trước khi hiện lên nên phần kính bị bỏ qua.
