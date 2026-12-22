@@ -149,9 +149,12 @@ void PVUWarmNotices(void) {
         @try {
             extension = [kind extensionWithIdentifier:name error:nil];
             if (![extension respondsToSelector:@selector(beginExtensionRequestWithInputItems:completion:)]) { PVLog(@"push: warm none"); return; }
+            double now = NSDate.date.timeIntervalSince1970;
+            tellExtension(^(NSMutableDictionary *told) { told[@"warm"] = @(now); });   // it closes itself again
+            [NSThread sleepForTimeInterval:.4];
             [extension beginExtensionRequestWithInputItems:@[] completion:^(id number) {
                 PVLog(@"push: warm started=%d", number != nil);
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                     @try {
                         if (number && [extension respondsToSelector:@selector(cancelExtensionRequestWithIdentifier:)]) [extension cancelExtensionRequestWithIdentifier:number];
                     } @catch (NSException *e) {}

@@ -12,6 +12,11 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.53
+
+- **Thông báo đầu tiên sau khi cài:** phần thông báo có thêm cách thứ hai để tìm dữ liệu dùng chung với Zalo khi iOS chưa trả lời, và tiến trình khởi động trước được đóng hẳn để tin đầu tiên không gặp nó đang ngủ.
+- Log ghi phần thông báo đã đi tới bước nào trước lần chạy hiện tại.
+
 ## Bản 3.35.52
 
 - **Sticker và GIF trong bảng sticker bấm là gửi:** nút của chúng bị một lớp trong suốt nằm đè lên.

@@ -14,6 +14,8 @@
 //
 // Adapted from Facebook PV's FBPNotifyBridge (GPL-3.0) by iOSVN, 2026.
 
+#include <atomic>
+#include <signal.h>
 #import <Foundation/Foundation.h>
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
@@ -67,6 +69,52 @@ void ZCLog(NSString *format, ...) {
 			return;
 		}
 		[h closeFile];
+	}
+}
+
+#pragma mark - How far the extension came
+
+// The line "loaded" needs the shared folder. When the extension is started and stops before
+// it has one, nothing told of it. One letter for each step goes to its own folder instead,
+// and the next start writes down the last ones: b began, g shared folder found, n not found,
+// r a push came in, o it was handed back, e an error Zalo did not catch, s stopped by a
+// signal, x closed by itself after the start from the app.
+static int gSteps = -1;
+static char gLast;
+static NSString *gBefore;
+static long gBeforeAge;
+static void ZCStep(char c) {
+	if (gSteps < 0 || (c == gLast && c != 'b')) return;
+	gLast = c;
+	write(gSteps, &c, 1);
+}
+static void ZCSignal(int number) {   // only what may be done in a signal: one write
+	char c = 's';
+	if (gSteps >= 0) write(gSteps, &c, 1);
+	signal(number, SIG_DFL);
+	raise(number);
+}
+static NSUncaughtExceptionHandler *gNextHandler;
+static void ZCUncaught(NSException *e) {
+	ZCStep('e');
+	if (gNextHandler) gNextHandler(e);
+}
+__attribute__((constructor(102))) static void ZCBegan(void) {
+	@autoreleasepool {
+		if (![NSBundle.mainBundle.bundlePath.lastPathComponent isEqualToString:@"NotificationServiceExtension.appex"]) return;
+		NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches"];
+		[NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+		NSString *path = [dir stringByAppendingPathComponent:@"zpv-steps"];
+		NSString *all = [NSString stringWithContentsOfFile:path encoding:NSASCIIStringEncoding error:nil];
+		gBefore = all.length > 12 ? [all substringFromIndex:all.length - 12] : all;
+		NSDate *at = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil].fileModificationDate;
+		gBeforeAge = at ? (long)MIN(999999, MAX(0, -at.timeIntervalSinceNow)) : -1;
+		gSteps = open(path.fileSystemRepresentation, O_CREAT | O_WRONLY | O_TRUNC | O_APPEND, 0644);
+		ZCStep('b');
+		gNextHandler = NSGetUncaughtExceptionHandler();
+		NSSetUncaughtExceptionHandler(ZCUncaught);
+		static const int numbers[] = { SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGTRAP };
+		for (int number : numbers) signal(number, ZCSignal);
 	}
 }
 
@@ -574,11 +622,15 @@ static void ZCReadMissed(Class service, NSString *own) {
 - (void)zpv_suppressNotificationWithError:(NSError *)why;
 @end
 
+static std::atomic<bool> gGotPush(false);
+
 @implementation ZPVNotificationService
 - (void)zpv_didReceiveNotificationRequest:(UNNotificationRequest *)request
                        withContentHandler:(void (^)(UNNotificationContent *))handler {
 	UNNotificationContent *incoming = request.content;
 	NSDate *start = NSDate.date;
+	gGotPush = true;
+	ZCStep('r');
 	NSString *msgId = ZCMsgIDFromRequest(request);
 	BOOL inHasText = incoming.title.length || incoming.body.length;
 	ZCUpdateStatus(^(NSMutableDictionary *d) {
@@ -694,6 +746,7 @@ static void ZCReadMissed(Class service, NSString *own) {
 		void (^hand)(void) = ^{
 			void (^now)(void) = ^{
 				if (quiet && !drop) ZCRemoveAfterDelivery(request.identifier);
+				ZCStep('o');
 				if (handler) handler(give);
 			};
 			if (second) { now(); return; }
@@ -810,7 +863,7 @@ __attribute__((constructor)) static void ZPVCompatInit(void) {
 			if (isNSE) {
 				d[@"nseLoaded"] = @([d[@"nseLoaded"] unsignedLongValue] + 1);
 				d[@"nseLoadedAt"] = @(now);
-				d[@"nseBuild"] = @"3.35.52";
+				d[@"nseBuild"] = @"3.35.53";
 			} else if (!fbpIsAppExtensionProcess()) {
 				d[@"appLaunchedAt"] = @(now);
 			}
@@ -822,6 +875,21 @@ __attribute__((constructor)) static void ZPVCompatInit(void) {
 		      [status[@"nseReceived"] unsignedLongValue],
 		      [status[@"nseCallbacks"] unsignedLongValue],
 		      [status[@"savedWithText"] unsignedLongValue]);
+		if (isNSE) {
+			ZCStep(group ? 'g' : 'n');
+			if (gBefore.length) ZCLog(@"push before: steps=%@ ago=%ld", gBefore, gBeforeAge);
+			// Started by the app only to be checked by iOS: gone again, so that the first
+			// push starts it afresh and does not meet one that is half asleep.
+			double asked = [ZCAppNotices()[@"warm"] doubleValue], age = NSDate.date.timeIntervalSince1970 - asked;
+			if (asked > 0 && age >= -2 && age < 8) {
+				dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+					if (gGotPush) return;
+					ZCLog(@"push warm: closed");
+					ZCStep('x');
+					_exit(0);
+				});
+			}
+		}
 		ZPVInstallCloudProtection();
 		if (!group) NSLog(@"[Zalo PV] this certificate grants no App Group: extensions cannot share Zalo's data");
 	}
