@@ -1,0 +1,132 @@
+name: Build Zalo-PV IPA
+
+'on':
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: Máy Mac để build
+        type: choice
+        options:
+          - macos-15
+          - macos-15-intel
+        default: macos-15
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  ipa:
+    runs-on: ${{ inputs.mac }}
+    timeout-minutes: 45
+    steps:
+      - name: Lấy mã nguồn của nhánh đã chọn
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Kiểm tra công cụ iOS
+        run: |
+          set -euo pipefail
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          test -f ZaloTweak/Makefile
+          test -f ZaloCompat/Makefile
+          test -f Packaging/liquidglass.plist
+
+      - name: Lấy Theos theo phiên bản của dự án
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: theos/theos
+          ref: bdd2cd1d2fb7b749d43e4bd97df2e36fa2343bdd
+          path: build/theos
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Biên dịch thư viện xử lý video cho iPhone
+        run: bash AlbumTests/media.sh iphoneos
+
+      - name: Biên dịch hai thư viện của Zalo-PV
+        shell: bash
+        run: |
+          set -euo pipefail
+          for module in ZaloTweak ZaloCompat; do
+            make -C "$module" -j3 THEOS="$PWD/build/theos" FINALPACKAGE=1 \
+              TARGET_CODESIGN=/usr/bin/codesign \
+              TARGET_CODESIGN_FLAGS="--force --sign - --timestamp=none"
+          done
+          cp ZaloTweak/.theos/obj/ZaloPV.dylib build/
+          cp ZaloCompat/.theos/obj/ZaloPVCompat.dylib build/
+          for lib in build/ZaloPV.dylib build/ZaloPVCompat.dylib; do
+            codesign --verify --strict "$lib"
+            lipo "$lib" -verify_arch arm64
+          done
+
+      - name: Tải bản nền v3.35.1 từ kho gốc iOSVNNews
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error --retry 3 --max-time 300 \
+            --output build/base.ipa \
+            'https://github.com/iOSVNNews/Zalo-PV/releases/download/v3.35.1/Zalo-3.35.1.ipa'
+
+      - name: Xác minh bản nền và đóng gói IPA cần ký lại
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import copy
+          import hashlib
+          import plistlib
+          import shutil
+          import zipfile
+          from pathlib import Path
+
+          root = Path("build")
+          base = root / "base.ipa"
+          out = root / "Zalo-PV-resign.ipa"
+          expected = "93ff1c75d15e4a6311c02b3a06258371d1310c20c62ab7933c5aa13aa6584875"
+          def digest(path):
+              sha = hashlib.sha256()
+              with path.open("rb") as source:
+                  for chunk in iter(lambda: source.read(1024*1024), b""):
+                      sha.update(chunk)
+              return sha.hexdigest()
+          if digest(base) != expected:
+              raise SystemExit("SHA-256 của IPA nền không khớp với bản v3.35.1.")
+
+          app = "Payload/Zalo.app/"
+          plist = app + "Info.plist"
+          updates = {app + "Frameworks/" + name: (root / name).read_bytes()
+                     for name in ("ZaloPV.dylib", "ZaloPVCompat.dylib")}
+          with zipfile.ZipFile(base) as src:
+              names = src.namelist()
+              for key in [*updates, plist, app + "Zalo"]:
+                  if names.count(key) != 1:
+                      raise SystemExit("Tệp bị thiếu hoặc trùng trong bản nền: " + key)
+              info = plistlib.loads(src.read(plist))
+              info.update(plistlib.loads(Path("Packaging/liquidglass.plist").read_bytes()))
+              updates[plist] = plistlib.dumps(info, fmt=plistlib.FMT_BINARY, sort_keys=False)
+              with zipfile.ZipFile(out, "w") as dest:
+                  for item in src.infolist():
+                      if item.filename in updates:
+                          dest.writestr(copy.copy(item), updates[item.filename])
+                      else:
+                          with src.open(item) as old, dest.open(copy.copy(item), "w") as new:
+                              shutil.copyfileobj(old, new, 1024*1024)
+          with zipfile.ZipFile(out) as package:
+              if package.namelist() != names or package.testzip() is not None:
+                  raise SystemExit("Cấu trúc hoặc dữ liệu IPA bị lỗi.")
+              for key, data in updates.items():
+                  if package.read(key) != data:
+                      raise SystemExit("Tệp đóng gói không đúng: " + key)
+          print("SHA-256", digest(out), out.name)
+          PY
+
+      - name: Lưu IPA trong một ngày
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          path: build/Zalo-PV-resign.ipa
+          archive: false
+          if-no-files-found: error
+          retention-days: 1
