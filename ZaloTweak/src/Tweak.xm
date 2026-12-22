@@ -29,6 +29,7 @@
 #import "PVFont.h"
 #import "PVExtras.h"
 #import "PVInk.h"
+#import "PVHidden.h"
 #import "PVGlass.h"
 #import "PVVoice.h"
 #import "PVUtility.h"
@@ -847,6 +848,23 @@ static BOOL gPVCallConfirmed;
 %end
 %hook SearchGlobalFlowManager
 - (void)addTopHit:(id)hit withKeyword:(id)word displayName:(id)name withType:(long long)type WithHandler:(id)done failure:(id)failed { if (!PVXNoSearchHistory()) %orig; }
+%end
+
+// "Giấu hẳn khỏi tìm kiếm": every result passes through this one class on its way to the
+// search page, found on the phone or by the server, by name, number or PIN.
+%hook ZAGlobalSearchDataConverter
++ (id)getContactEntitiesWithRawData:(id)raw { return PVHiddenLeftOut(%orig); }
++ (id)getContactEntitiesWithRawData:(id)raw withListRangeSearch:(id)ranges { return PVHiddenLeftOut(%orig); }
++ (id)getContactEntitiesWithMatchedItems:(id)items { return PVHiddenLeftOut(%orig); }
++ (id)getContactEntitiesWithOnlineSearchData:(id)data { return PVHiddenLeftOut(%orig); }
++ (id)getMessageEntitiesWithRawData:(id)raw { return PVHiddenLeftOut(%orig); }
+%end
+%hook ZAGlobalSearchContactModule
+- (id)getContactEntitiesWithUserIds:(id)ids { return PVHiddenLeftOut(%orig); }   // searched for lately
+%end
+// The older search, still used when choosing whom to send something to.
+%hook SearchControl
+- (id)createTableContentForHiddenChat:(id)chats isSearchGlobal:(BOOL)global { return PVHiddenGone() ? [NSMutableArray array] : %orig; }
 %end
 
 // The red magnifier says that a hidden chat has unread messages.

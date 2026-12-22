@@ -12,6 +12,11 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.31
+
+- **Trò chuyện ẩn** có trang riêng trong Riêng tư, mở bằng Face ID hoặc mật mã iPhone. Trang này liệt kê người và nhóm đang ẩn, để mở trò chuyện hoặc bỏ ẩn.
+- **Giấu hẳn khỏi tìm kiếm:** gõ tên, số điện thoại hay mã PIN đều không ra người đang ẩn, kể cả tin nhắn của họ. Muốn thấy lại thì bỏ ẩn hoặc tắt công tắc trong trang này.
+
 ## Bản 3.35.30
 
 - **Trang kết quả tìm kiếm:** hết nền đen lúc vừa gõ. Dòng tiêu đề, "Link", "File", "Kết bạn", nút gọi và hàng "Của tôi / Khám phá" đều có kính.

@@ -11,6 +11,7 @@
 #import "PVComposer.h"
 #import "PVStyle.h"
 #import "PVExtras.h"
+#import "PVHidden.h"
 #import "PVInk.h"
 #import "PVMenu.h"
 #import "PVUtility.h"
@@ -687,7 +688,6 @@ static void PVXSet(NSString *key, BOOL on) {
         noHistory = on;
         [PVBookUI toast:on ? @"Đã tắt lưu. Mở lại Zalỏ để ẩn hết mục cũ" : @"Mở lại Zalỏ để hiện lại lịch sử"];
     }
-    if ([key isEqualToString:kCalmLens]) [NSNotificationCenter.defaultCenter postNotificationName:PVXLensNote object:nil];
     if ([key isEqualToString:PVUKeyHideList]) [PVBookUI toast:@"Cuộn danh sách để áp dụng"];
     if ([key hasPrefix:@"pvx.hidetab"]) [PVBookUI toast:@"Thoát hẳn Zalỏ rồi mở lại để áp dụng"];
     if ([@[ kChatFollows, PVInboxGlassKey, PVInkKey ] containsObject:key]) { PVXRefreshSurfaces(); return; }
@@ -731,6 +731,8 @@ static PVMenuItem *PVXShade(BOOL chat) {
     NSArray *names = @[ @"Danh bạ", @"Khám phá", @"Nhật ký" ], *signs = @[ @"person.2.fill", @"square.grid.2x2.fill", @"clock.fill" ];
     for (NSUInteger i = 0; i < 3; i++)
         [tabs addObject:PVXSwitch([@"Ẩn tab " stringByAppendingString:names[i]], signs[i], PVToneGray, nil, [NSString stringWithFormat:kHideTab, (unsigned long)i + 1])];
+    __weak typeof(self) weak = self;
+    PVMenuItem *hidden = [PVMenuItem row:@"Trò chuyện ẩn" symbol:@"lock.fill" tone:PVTonePurple value:nil tap:^(UIView *from) { PVHiddenOpenPage(weak); }];
     return @[
         [PVMenuSection title:@"Với người khác" style:PVMenuRows items:@[
             PVXSwitch(@"Ẩn \"Đã xem\" và \"Đang nhập\"", @"eye.slash.fill", PVTonePurple, nil, kGhost),
@@ -744,11 +746,7 @@ static PVMenuItem *PVXShade(BOOL chat) {
         [PVMenuSection title:@"Tìm kiếm" style:PVMenuRows items:@[
             PVXSwitch(@"Không lưu lịch sử tìm kiếm", @"clock.arrow.circlepath", PVToneOrange, @"Ẩn cả những mục đã tìm trước đó", kNoHistory),
         ] footer:nil],
-        [PVMenuSection title:@"Trò chuyện ẩn" style:PVMenuRows items:@[
-            PVXSwitch(@"Không báo tin nhắn", @"bell.slash.fill", PVTonePurple, @"Không hiện thông báo, không kêu", kQuietHidden),
-            PVXSwitch(@"Không báo cuộc gọi", @"phone.down.fill", PVTonePurple, @"Không đổ chuông, không hiện màn hình gọi", kQuietCalls),
-            PVXSwitch(@"Tắt kính lúp đỏ", @"magnifyingglass", PVTonePurple, @"Giữ màu bình thường khi có tin mới", kCalmLens),
-        ] footer:@"Tin nhắn và cuộc gọi nhỡ vẫn nằm đủ trong trò chuyện ẩn. Người gọi vẫn nghe chuông như thường, chỉ máy bạn im. Muốn xem, tìm tên hoặc mã PIN."],
+        [PVMenuSection title:@"Trò chuyện ẩn" style:PVMenuRows items:@[ hidden ] footer:@"Giấu hẳn khỏi tìm kiếm, tắt thông báo và cuộc gọi, mở hoặc bỏ ẩn. Cần Face ID hoặc mật mã iPhone."],
         [PVMenuSection title:@"Thanh tab dưới" style:PVMenuRows items:tabs footer:@"Thử nghiệm. Đổi xong thoát hẳn Zalỏ rồi mở lại."],
     ];
 }
