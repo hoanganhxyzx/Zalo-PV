@@ -2,6 +2,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>UIDesignRequiresCompatibility</key><false/>
+<key>CADisableMinimumFrameDurationOnPhone</key><true/>
 <key>NSPhotoLibraryAddUsageDescription</key><string>Zalỏ lưu ảnh và video bạn tải về vào thư viện Ảnh.</string>
 <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>com.zalo.background.refresh</string><string>com.zalo.background.processing</string><string>vn.com.vng.zingalo.pvbackup.*</string></array>
 </dict></plist>

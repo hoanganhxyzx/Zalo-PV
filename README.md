@@ -12,6 +12,15 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.24
+
+- **Nhạc chuông đến** đã chọn được đăng ký với iPhone, để đổ chuông cả khi Zalỏ ở nền và khi khoá máy (30 giây đầu của bài). **Nhạc chờ** phát ngay, không nhường chỗ cho lúc im lặng.
+- **Khôi phục zCloud bằng Apple** không còn làm văng ứng dụng; xem giới hạn ở mục [Khôi phục zCloud](#khôi-phục-zcloud).
+- **Kính cụm tìm kiếm** giữ nguyên khi kéo danh sách, đổi tab và khi Zalo đổi chữ gợi ý.
+- **Nhẹ hơn:** đọc kho tin chống thu hồi song song lúc mở ứng dụng, bớt việc trên mỗi khung hình khi cuộn, gõ và đổi màn; cho phép hiệu ứng 120 Hz trên iPhone có màn hình ProMotion.
+- **Viên báo ghi âm** nhỏ gọn; biểu tượng trong menu Zalỏ Business cùng một kiểu và một cỡ.
+- Khôi phục sao lưu xoá nhật ký SQLite cũ cạnh cơ sở dữ liệu; ghi âm vẫn giữ từng phía nếu ghép tệp lỗi.
+
 ## Tính năng
 
 Hầu hết tính năng bật/tắt được trong menu **Zalỏ Business**.
@@ -33,7 +42,7 @@ Hầu hết tính năng bật/tắt được trong menu **Zalỏ Business**.
 
 ### Cuộc gọi
 - **Ghi âm cuộc gọi:** tự ghi khi cuộc gọi kết nối, có 2 tiếng bíp báo cho đầu bên kia; nghe lại (phát, tạm dừng, tua 10 giây), chia sẻ, vuốt để xoá.
-- **Phong cách cuộc gọi trên máy này:** ảnh/video nền khi đổ chuông và khi kết nối, nhạc chuông, nhạc chờ, thẻ cá nhân.
+- **Phong cách cuộc gọi trên máy này:** ảnh/video nền khi đổ chuông và khi kết nối, nhạc chuông (cả khi ứng dụng ở nền), nhạc chờ, thẻ cá nhân.
 
 ### Giao diện
 - **Liquid Glass của iOS 26:** thanh tab kính, dải kính trên thanh tiêu đề chat, viên kính sau các nút trên thanh tiêu đề, bong bóng tin nhắn kính, kính ô nhập tin nhắn. Ý tưởng từ ZaloLiquidGlass của LSNguyen; mã trong Zalỏ được viết riêng (`PVGlass.m`).
@@ -44,11 +53,14 @@ Hầu hết tính năng bật/tắt được trong menu **Zalỏ Business**.
 ### Sao lưu
 - **Sao lưu và khôi phục** tin nhắn, ảnh, video và cài đặt của Zalo thành một tệp .zip, lưu vào Tệp, iCloud Drive hoặc nơi khác. Từ iOS 26 việc sao lưu vẫn chạy khi bạn thoát Zalỏ.
 
+### Khôi phục zCloud
+Khoá bảo vệ lưu bằng Apple nằm trong iCloud Keychain của riêng VNG, chỉ Zalo tải từ App Store đọc được. Trên bản ký lại, hãy khôi phục bằng **mã bảo vệ** hoặc **Google Drive**. Nếu chưa có mã, mở Zalo gốc để tạo hoặc đổi mã trước khi chuyển sang Zalỏ.
+
 **Lưu ý:** tự trả lời, gửi tin theo nhãn, chống thu hồi và xem Story ẩn danh có thể trái điều khoản sử dụng của Zalo; bạn tự chịu rủi ro với tài khoản của mình. Chỉ ghi âm cuộc gọi khi các bên đồng ý. Kho mã không chứa mã nguồn của Zalo.
 
 ## Thông báo và chia sẻ tệp trên bản cài lại (ZaloCompat)
 
-Tin nhắn Zalo được mã hoá đầu cuối: phần xử lý thông báo của Zalo (NotificationServiceExtension) giải mã bằng khoá lưu trong App Group và keychain dùng chung. Bản cài lại mất các nhóm này nên thông báo bị mất, phần chia sẻ tệp vào Zalo cũng lỗi. `ZaloCompat/` (`ZaloPVCompat.dylib`) được gắn vào Zalỏ **và mọi extension**, chuyển App Group, NSUserDefaults nhóm và keychain sang nhóm mà chứng chỉ ký cấp.
+Tin nhắn Zalo được mã hoá đầu cuối: phần xử lý thông báo của Zalo (NotificationServiceExtension) giải mã bằng khoá lưu trong App Group và keychain dùng chung. Bản cài lại mất các nhóm này nên thông báo bị mất, phần chia sẻ tệp vào Zalo cũng lỗi. `ZaloCompat/` (`ZaloPVCompat.dylib`) được gắn vào Zalỏ **và mọi extension**, chuyển App Group, NSUserDefaults nhóm và keychain sang nhóm mà chứng chỉ ký cấp. Cần chứng chỉ có ít nhất một App Group.
 
 Nguồn gốc: lớp tương thích lấy từ [zxPluginsInject](https://github.com/asdfzxcvbn/zxPluginsInject) (asdfzxcvbn) qua Facebook PV (GPL-3.0), iOSVN chỉnh cho Zalo.
 
@@ -78,9 +90,3 @@ Tóm tắt nghĩa vụ khi dùng lại mã:
 - Chuyển hướng hàm C (`PVRebind.c`) do iOSVN tự viết, không dùng thư viện ngoài.
 
 **Thương hiệu:** Zalo là thương hiệu của Công ty Cổ phần VNG. Dự án này độc lập, không liên kết, không được VNG tài trợ hay xác nhận.
-
-## Thông báo và chia sẻ tệp trên bản cài lại (ZaloCompat)
-
-Tin nhắn Zalo được mã hoá đầu cuối: phần xử lý thông báo của Zalo (NotificationServiceExtension) giải mã bằng khoá lưu trong App Group và keychain dùng chung. Bản cài lại mất các nhóm này nên thông báo bị mất, phần chia sẻ tệp vào Zalo cũng lỗi. `ZaloCompat/` (ZaloPVCompat.dylib) được gắn vào Zalo **và mọi extension**, chuyển App Group, NSUserDefaults nhóm và keychain sang nhóm mà chứng chỉ ký cấp. Cần chứng chỉ có ít nhất một App Group. Đóng gói bằng `Packaging/build-ipa.sh`.
-
-Nguồn gốc: lớp tương thích lấy từ [zxPluginsInject](https://github.com/asdfzxcvbn/zxPluginsInject) (asdfzxcvbn) qua Facebook PV (GPL-3.0), iOSVN chỉnh cho Zalo.
