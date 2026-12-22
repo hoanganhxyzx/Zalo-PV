@@ -6,6 +6,7 @@
 #import "PVLog.h"
 #import "PVMenu.h"
 #import "PVCallGuard.h"
+#import "PVAdts.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <PhotosUI/PhotosUI.h>
@@ -14,15 +15,21 @@
 
 extern UIViewController *PVBizTop(void);
 
-// The same shape Zalo's own recorder makes: mono AAC, 44.1 kHz, 64 kbit/s.
-static const double kRate = 44100, kLongest = 300;   // five minutes at most
-static const UInt32 kBits = 64000;
+// AAC, the kind Zalo records, but not as thin: its own recorder makes one channel with 64
+// kbit/s, enough for a voice and not for the music in a video.
+static const double kLongest = 300;              // five minutes at most
+static const UInt32 kBits = 192000;
 // Zalo sends its own recordings in small pieces while they are made. A finished file goes
 // up in one piece instead, and there 312 891 bytes passed while 321 910 were refused at
 // once, every time. So each message stays below this, and a long clip becomes several.
-static const double kMostBytes = 290000, kPart = 95;
+static const double kMostBytes = 280000;
+// Close to the original: 24 seconds a message keep both channels at 96 kbit/s and more.
+// The other choice: fewer messages, one channel at 50.
+static NSString *const kBest = @"pvvoice.best";
+static BOOL best(void) { id v = [NSUserDefaults.standardUserDefaults objectForKey:kBest]; return !v || [v boolValue]; }
+static double partLength(void) { return best() ? 24 : 45; }
 static UInt32 bitsFor(double seconds) { return (UInt32)MIN(kBits, kMostBytes * 8 / MAX(1, seconds)); }
-static double rateFor(UInt32 bits) { return bits >= 48000 ? kRate : bits >= 32000 ? 32000 : bits >= 24000 ? 22050 : 16000; }
+static double rateFor(UInt32 bits) { return bits >= 48000 ? 44100 : bits >= 32000 ? 32000 : bits >= 24000 ? 22050 : 16000; }
 
 // Zalo's own classes, declared only so the compiler knows the shapes (never
 // linked or messaged by these names).
@@ -65,56 +72,155 @@ NSString *PVXVoiceFile(id chat) {
 
 // The sound of any video or audio file as AAC, the kind Zalo records.
 // Returns the length in seconds, 0 when nothing usable came out.
-static double makeVoice(NSURL *source, NSURL *target, double rate, UInt32 bits, double from, double length) {
-    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:source options:nil];
-    NSArray<AVAssetTrack *> *tracks = [asset tracksWithMediaType:AVMediaTypeAudio];
-    if (!tracks.count) return 0;
-    AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
-    if (!reader) return 0;
-    NSDictionary *pcm = @{ AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @(rate), AVNumberOfChannelsKey: @1,
+static double encode(AVURLAsset *asset, AVAssetTrack *track, NSURL *target, double rate, UInt32 channels, UInt32 bits, double from, double length, BOOL plain) {
+    NSError *trouble = nil;
+    AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:&trouble];
+    if (!reader) { PVLog(@"voice: read way=%d status=-1 code=%ld write=0 close=0 ms=0 of=%d", plain, (long)trouble.code, (int)(length * 1000)); return 0; }
+    NSDictionary *pcm = @{ AVFormatIDKey: @(kAudioFormatLinearPCM), AVSampleRateKey: @(rate), AVNumberOfChannelsKey: @(channels),
         AVLinearPCMBitDepthKey: @16, AVLinearPCMIsFloatKey: @NO, AVLinearPCMIsBigEndianKey: @NO, AVLinearPCMIsNonInterleaved: @NO };
-    AVAssetReaderAudioMixOutput *output = [AVAssetReaderAudioMixOutput assetReaderAudioMixOutputWithAudioTracks:tracks audioSettings:pcm];
+    AVAssetReaderOutput *output = plain ? [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:pcm]
+                                        : [AVAssetReaderAudioMixOutput assetReaderAudioMixOutputWithAudioTracks:@[ track ] audioSettings:pcm];
     if (![reader canAddOutput:output]) return 0;
     [reader addOutput:output];
-    reader.timeRange = CMTimeRangeMake(CMTimeMakeWithSeconds(from, 600), CMTimeMakeWithSeconds(length, 600));
+    // The whole sound is asked for without naming its length: a range that ended a few
+    // hundredths beside the last packet ended in an error.
+    if (from > 0 || CMTimeGetSeconds(CMTimeRangeGetEnd(track.timeRange)) > length + .3)
+        reader.timeRange = CMTimeRangeMake(CMTimeMakeWithSeconds(from, 44100), CMTimeMakeWithSeconds(length, 44100));
 
     AudioStreamBasicDescription aac = { .mSampleRate = rate, .mFormatID = kAudioFormatMPEG4AAC,
-        .mChannelsPerFrame = 1, .mFramesPerPacket = 1024 };
+        .mChannelsPerFrame = channels, .mFramesPerPacket = 1024 };
     AudioStreamBasicDescription raw = { .mSampleRate = rate, .mFormatID = kAudioFormatLinearPCM,
-        .mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, .mChannelsPerFrame = 1,
-        .mBitsPerChannel = 16, .mBytesPerFrame = 2, .mFramesPerPacket = 1, .mBytesPerPacket = 2 };
+        .mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, .mChannelsPerFrame = channels,
+        .mBitsPerChannel = 16, .mBytesPerFrame = 2 * channels, .mFramesPerPacket = 1, .mBytesPerPacket = 2 * channels };
+    const size_t frame = 2 * channels;
     ExtAudioFileRef file = NULL;
-    if (ExtAudioFileCreateWithURL((__bridge CFURLRef)target, kAudioFileAAC_ADTSType, &aac, NULL,
-                                  kAudioFileFlags_EraseFile, &file) != noErr) return 0;
-    BOOL good = ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientDataFormat, sizeof raw, &raw) == noErr;
+    OSStatus wrote = ExtAudioFileCreateWithURL((__bridge CFURLRef)target, kAudioFileAAC_ADTSType, &aac, NULL, kAudioFileFlags_EraseFile, &file);
+    if (wrote != noErr) { PVLog(@"voice: read way=%d status=-2 code=0 write=%d close=0 ms=0 of=%d", plain, (int)wrote, (int)(length * 1000)); return 0; }
+    wrote = ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientDataFormat, sizeof raw, &raw);
     AudioConverterRef converter = NULL;
     UInt32 size = sizeof converter;
-    if (good && ExtAudioFileGetProperty(file, kExtAudioFileProperty_AudioConverter, &size, &converter) == noErr && converter &&
-        AudioConverterSetProperty(converter, kAudioConverterEncodeBitRate, sizeof bits, &bits) == noErr) {
+    if (wrote == noErr && ExtAudioFileGetProperty(file, kExtAudioFileProperty_AudioConverter, &size, &converter) == noErr && converter) {
+        UInt32 best = kAudioConverterQuality_Max;
+        AudioConverterSetProperty(converter, kAudioConverterCodecQuality, sizeof best, &best);
+        // Not every rate is taken by every phone: the nearest below.
+        for (UInt32 try = bits; try >= 12000; try = try * 7 / 8)
+            if (AudioConverterSetProperty(converter, kAudioConverterEncodeBitRate, sizeof try, &try) == noErr) break;
         CFArrayRef none = NULL;   // tells the file that the converter changed
         ExtAudioFileSetProperty(file, kExtAudioFileProperty_ConverterConfig, sizeof none, &none);
     }
-    good = good && [reader startReading];
     unsigned long long frames = 0;
+    if (wrote == noErr) [reader startReading];
+    while (wrote == noErr) {
+        @autoreleasepool {
+            CMSampleBufferRef sample = [output copyNextSampleBuffer];
+            if (!sample) break;
+            CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sample);
+            size_t bytes = block ? CMBlockBufferGetDataLength(block) / frame * frame : 0;
+            if (bytes) {
+                NSMutableData *data = [NSMutableData dataWithLength:bytes];
+                if (CMBlockBufferCopyDataBytes(block, 0, bytes, data.mutableBytes) == kCMBlockBufferNoErr) {
+                    AudioBufferList list = { 1, { { channels, (UInt32)bytes, data.mutableBytes } } };
+                    wrote = ExtAudioFileWrite(file, (UInt32)(bytes / frame), &list);
+                    if (wrote == noErr) frames += bytes / frame;
+                }
+            }
+            CFRelease(sample);
+        }
+    }
+    AVAssetReaderStatus status = reader.status;
+    long code = (long)reader.error.code;
+    if (status == AVAssetReaderStatusReading) [reader cancelReading];
+    OSStatus closed = ExtAudioFileDispose(file);
+    double made = frames / rate;
+    if (status != AVAssetReaderStatusCompleted || wrote != noErr || closed != noErr || made < length * .9)
+        PVLog(@"voice: read way=%d status=%d code=%ld write=%d close=%d ms=%d of=%d", plain, (int)status, code, (int)wrote, (int)closed, (int)(made * 1000), (int)(length * 1000));
+    return made;
+}
+// A sound that was read to its last second but whose reader then reported an error used to be
+// thrown away whole ("Không lấy được tiếng"). An AAC file of this kind needs no closing words:
+// what has been written can be played. Only when much is missing the other way is tried.
+// A video of a newer iPhone has its sound twice, plain and spatial. The two mixed together
+// sounded unlike the video; only the plain one is taken, which is what the phone itself plays.
+static AVAssetTrack *soundOf(AVURLAsset *asset, UInt32 *channels, double *rate) {
+    AVAssetTrack *pick = nil;
+    int bestMark = -1;
+    for (AVAssetTrack *t in [asset tracksWithMediaType:AVMediaTypeAudio]) {
+        const AudioStreamBasicDescription *d = t.formatDescriptions.count ? CMAudioFormatDescriptionGetStreamBasicDescription((__bridge CMAudioFormatDescriptionRef)t.formatDescriptions.firstObject) : NULL;
+        int mark = (t.isDecodable ? 4 : 0) + (t.isEnabled ? 2 : 0) + (d && d->mChannelsPerFrame <= 2 ? 1 : 0);
+        if (mark <= bestMark) continue;
+        bestMark = mark; pick = t;
+        *channels = d ? d->mChannelsPerFrame : 2; *rate = d ? d->mSampleRate : 44100;
+    }
+    return pick;
+}
+// The sound of most videos is what a voice message is made of already. Where it fits, its
+// packets are taken over as they are: nothing is pressed a second time, nothing sounds different.
+static double takeOver(AVURLAsset *asset, AVAssetTrack *track, NSURL *target, double from, double length) {
+    if (track.formatDescriptions.count != 1) return 0;
+    const AudioStreamBasicDescription *d = CMAudioFormatDescriptionGetStreamBasicDescription((__bridge CMAudioFormatDescriptionRef)track.formatDescriptions.firstObject);
+    int rate = d ? PVAdtsRate(d->mSampleRate) : -1;
+    if (!d || d->mFormatID != kAudioFormatMPEG4AAC || (d->mFormatFlags && d->mFormatFlags != kMPEG4Object_AAC_LC) || d->mFramesPerPacket != 1024 || rate < 0 || d->mChannelsPerFrame > 2) return 0;
+    if (!(track.estimatedDataRate > 0) || track.estimatedDataRate / 8 * length > kMostBytes) return 0;
+    AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:nil];
+    AVAssetReaderTrackOutput *output = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:nil];
+    if (!reader || ![reader canAddOutput:output]) return 0;
+    [reader addOutput:output];
+    BOOL whole = from <= 0 && CMTimeGetSeconds(CMTimeRangeGetEnd(track.timeRange)) <= length + .3;
+    if (!whole) reader.timeRange = CMTimeRangeMake(CMTimeMakeWithSeconds(from, 44100), CMTimeMakeWithSeconds(length, 44100));
+    if (![reader startReading]) return 0;
+    NSMutableData *all = [NSMutableData data];
+    unsigned long long packets = 0;
+    BOOL good = YES;
     while (good) {
         @autoreleasepool {
             CMSampleBufferRef sample = [output copyNextSampleBuffer];
             if (!sample) break;
             CMBlockBufferRef block = CMSampleBufferGetDataBuffer(sample);
-            size_t length = block ? CMBlockBufferGetDataLength(block) : 0;
-            if (length >= 2) {
-                NSMutableData *data = [NSMutableData dataWithLength:length];
-                good = CMBlockBufferCopyDataBytes(block, 0, length, data.mutableBytes) == kCMBlockBufferNoErr;
-                AudioBufferList list = { 1, { { 1, (UInt32)length, data.mutableBytes } } };
-                if (good) good = ExtAudioFileWrite(file, (UInt32)(length / 2), &list) == noErr;
-                frames += length / 2;
+            size_t at = 0, there = block ? CMBlockBufferGetDataLength(block) : 0;
+            for (CMItemCount i = 0; good && there && i < CMSampleBufferGetNumSamples(sample); i++) {
+                size_t n = CMSampleBufferGetSampleSize(sample, i);
+                uint8_t head[7];
+                good = n && at + n <= there && PVAdtsHead(head, rate, (int)d->mChannelsPerFrame, n);
+                if (!good) break;
+                [all appendBytes:head length:7];
+                NSUInteger end = all.length;
+                [all increaseLengthBy:n];
+                good = CMBlockBufferCopyDataBytes(block, at, n, (uint8_t *)all.mutableBytes + end) == kCMBlockBufferNoErr;
+                at += n; packets++;
             }
             CFRelease(sample);
         }
     }
-    good = good && reader.status == AVAssetReaderStatusCompleted;
-    if (ExtAudioFileDispose(file) != noErr) good = NO;
-    return good ? frames / rate : 0;
+    if (reader.status == AVAssetReaderStatusReading) [reader cancelReading];
+    double made = packets * 1024.0 / d->mSampleRate;
+    if (!good || made < length * .9 || all.length > kMostBytes * 1.03 || ![all writeToURL:target atomically:YES]) return 0;
+    PVLog(@"voice: sound as it was channels=%d rate=%d", (int)d->mChannelsPerFrame, (int)d->mSampleRate);
+    return made;
+}
+static double makeVoice(NSURL *source, NSURL *target, double rate, UInt32 bits, double from, double length) {
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:source options:@{ AVURLAssetPreferPreciseDurationAndTimingKey: @YES }];
+    UInt32 had = 0; double own = 0;
+    AVAssetTrack *track = soundOf(asset, &had, &own);
+    if (!track) { PVLog(@"voice: no sound track"); return 0; }
+    double there = CMTimeGetSeconds(CMTimeRangeGetEnd(track.timeRange)) - from;
+    double want = there > 0 && there < length ? there : length;   // the sound may be shorter than the picture
+    if (best() && rate == 44100) {
+        double same = takeOver(asset, track, target, from, want);
+        if (same > 0) return MIN(same, length);
+    }
+    // Both channels where there is room for them, and the video's own 48 kHz left as they are.
+    UInt32 channels = had >= 2 && bits >= 80000 ? 2 : 1;
+    if (rate == 44100 && own == 48000 && bits >= 64000) rate = 48000;
+    if (channels == 1) bits = MIN(bits, 128000);
+    double made = encode(asset, track, target, rate, channels, bits, from, length, NO);
+    NSURL *second = [target URLByAppendingPathExtension:@"2"];
+    if (made < want * .9) {
+        double again = encode(asset, track, second, rate, channels, bits, from, length, YES);
+        if (again > made && rename(second.fileSystemRepresentation, target.fileSystemRepresentation) == 0) made = again;
+        [NSFileManager.defaultManager removeItemAtURL:second error:nil];
+    }
+    PVLog(@"voice: sound channels=%d of=%d rate=%d kbps=%d", (int)channels, (int)had, (int)rate, (int)(bits / 1000));
+    return made;
 }
 
 @interface NSObject (PVZaloResend)
@@ -178,8 +284,8 @@ void PVXVoiceRefused(NSString *path, id info) {
         NSURL *small = [file.URLByDeletingLastPathComponent URLByAppendingPathComponent:[@"nhe-" stringByAppendingString:name]];
         double length = CMTimeGetSeconds([AVURLAsset URLAssetWithURL:file options:nil].duration);
         if (!(length > 0)) length = kLongest;
-        UInt32 bits = (UInt32)MAX(12000, MIN(24000, 140000 * 8 / length));
-        double seconds = makeVoice(file, small, 16000, bits, 0, kLongest);
+        UInt32 bits = (UInt32)MAX(12000, MIN(64000, 140000 * 8 / length));
+        double seconds = makeVoice(file, small, rateFor(bits), bits, 0, kLongest);
         long long bytes = [[NSFileManager.defaultManager attributesOfItemAtPath:small.path error:nil][NSFileSize] longLongValue];
         BOOL placed = seconds >= 1 && bytes > 0 && rename(small.fileSystemRepresentation, file.fileSystemRepresentation) == 0;
         if (!placed) [NSFileManager.defaultManager removeItemAtURL:small error:nil];
@@ -358,8 +464,11 @@ static PVVoice *gPicking;   // the pickers hold their delegate weakly
         [PVBizTop() presentViewController:picker animated:YES completion:nil];
     }];
     file.detail = @"MP3, M4A, WAV, MP4… trong ứng dụng Tệp";
+    PVMenuItem *good = [PVMenuItem toggle:@"Tiếng sát bản gốc" symbol:@"waveform.badge.plus" tone:PVToneOrange detail:@"Stereo. Clip dài hơn 24 giây chia thành nhiều tin"
+        isOn:^BOOL { return best(); } flip:^(BOOL on) { [NSUserDefaults.standardUserDefaults setBool:on forKey:kBest]; }];
     PVMenuPresent(PVBizTop(), @"Gửi giọng nói", @[
-        [PVMenuSection title:@"Lấy tiếng từ" style:PVMenuRows items:@[ video, file ] footer:@"Người nhận thấy như một tin thoại bình thường. Lấy tối đa 5 phút đầu, clip dài hơn một phút rưỡi được chia thành nhiều tin. Zalỏ hỏi lại trước khi gửi."] ]);
+        [PVMenuSection title:@"Lấy tiếng từ" style:PVMenuRows items:@[ video, file ] footer:@"Người nhận thấy như một tin thoại bình thường. Lấy tối đa 5 phút đầu. Zalỏ cho nghe thử trước khi gửi."],
+        [PVMenuSection title:@"Chất lượng" style:PVMenuRows items:@[ good ] footer:@"Tắt thì ít tin hơn (mỗi tin 45 giây) nhưng tiếng kém hơn. Zalo giới hạn dung lượng mỗi tin thoại nên không thể vừa dài vừa hay."] ]);
 }
 
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
@@ -388,7 +497,7 @@ static PVVoice *gPicking;   // the pickers hold their delegate weakly
     if (!(whole > 0)) whole = 0;   // also not-a-number
     BOOL shortened = whole > kLongest + .5;
     double total = MIN(whole, kLongest);
-    int count = MAX(1, (int)ceil(total / kPart));
+    int count = MAX(1, (int)ceil(total / partLength() - .02));
     double each = total / count;
     UInt32 bits = bitsFor(each);
     NSMutableArray<NSDictionary *> *parts = [NSMutableArray array];

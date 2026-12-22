@@ -27,7 +27,7 @@ static NSString *const PVCallLine =
     @"|recording shorter than 1 s, discarded|nothing captured, no file saved|saved recording \\([0-9]{1,6} s\\)|ready, auto-record (on|off)"
     @"|stream [01]: (part [0-9]{1,4} at [0-9]{1,6} Hz|cannot create AAC part \\(-?[0-9]{1,12}\\) at [0-9]{1,6} Hz|client format refused \\(-?[0-9]{1,12}\\)|write failed \\(-?[0-9]{1,12}\\)))$";
 static NSString *const PVVoiceLine =
-    @"^voice: (converted (part=[0-9]{1,2}/[0-9]{1,2} )?sec=[0-9]{1,4} bytes=[0-9]{1,10}|queued|cancelled|main silent|picked n=[0-9]{1,3}|sent again|upload path (used|found by zalo)|named by zalo=[01] placed=[01]|export ok=[01]"
+    @"^voice: (converted (part=[0-9]{1,2}/[0-9]{1,2} )?sec=[0-9]{1,4} bytes=[0-9]{1,10}|queued|cancelled|main silent|picked n=[0-9]{1,3}|sent again|upload path (used|found by zalo)|named by zalo=[01] placed=[01]|export ok=[01]|no sound track|sound as it was channels=[12] rate=[0-9]{4,6}|sound channels=[12] of=[0-9]{1,2} rate=[0-9]{4,6} kbps=[0-9]{1,3}|read way=[01] status=-?[0-9] code=-?[0-9]{1,10} write=-?[0-9]{1,10} close=-?[0-9]{1,10} ms=[0-9]{1,8} of=[0-9]{1,8}"
     @"|asking (on=[A-Za-z0-9_.()]{1,90}|window=[01] left=[0-9]{1,3})|lighter copy sec=[0-9]{1,4} bytes=[0-9]{1,10} placed=[01]|failed step=(item|send|again|closed)"
     @"|upload failed error=[A-Za-z0-9_.:/< -]{1,160}|message sent=[01] error=[A-Za-z0-9_.:/< -]{1,160})$";
 

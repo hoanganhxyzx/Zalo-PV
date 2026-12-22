@@ -12,6 +12,12 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.65
+
+- **"Không lấy được tiếng từ file này" dù video có tiếng:** tiếng đã tách gần đủ nhưng bị bỏ cả đoạn vì bước đọc cuối báo lỗi. Giờ giữ phần đã tách, thiếu nhiều thì đọc lại bằng cách khác. Nhật ký ghi mã lỗi của bước đó.
+- **Giọng nói giữ nguyên tiếng gốc:** video có tiếng AAC và vừa dung lượng (khoảng 17 giây ở 128 kbps) thì tiếng được chép nguyên, không nén lại.
+- **Clip dài hơn hoặc tiếng kiểu khác nghe sát bản gốc:** giữ stereo và 48 kHz, 96 đến 192 kbps (trước là một kênh, 64 kbps, clip dài chỉ còn 24). Video iPhone mới có hai đường tiếng thì chỉ lấy đường thường, không trộn cả hai. Clip dài hơn 24 giây chia thành nhiều tin; tắt "Tiếng sát bản gốc" thì mỗi tin 45 giây.
+
 ## Bản 3.35.64
 
 - **App đơ khi chọn video để gửi giọng nói, và khi thoát ra một lúc rồi quay lại chat:** có từ bản 3.35.33. "Tự phối màu biểu tượng" đổi ảnh của nút trong khung chat đúng lúc nút đang xếp giao diện, nút xếp lại, cứ thế lặp không dừng. Giờ ảnh đã đổi màu được giao cho nút một lần, và có chốt chặn nếu hai bên giành nhau.
