@@ -1329,6 +1329,8 @@ static PVWallSlice *coverIn(UIView *host);
 static UIView *ivarView(UIView *host, NSString *name);
 static UIViewController *pvOwningVC(UIView *view);
 static void dropRings(UIView *v, int depth);
+static BOOL friendAsk(UIView *cell);
+static void glassButton(UIView *button);
 static PVPane *paneUnder(UIView *v, CGFloat radius);
 extern void PVGlassChatBar(UIViewController *vc);
 // Zalo parks or slides some tab strips (Nhật Ký / Zalo Video, Của tôi / Khám phá,
@@ -2811,8 +2813,9 @@ static void glassPosts(UIScrollView *sv) {
         UIView *content = cell.contentView;
         PVPane *pane = objc_getAssociatedObject(content,&backingKey);
         CGSize size = content.bounds.size;
-        BOOL post = size.height > 135 && size.width >= sv.bounds.size.width*.95 &&
-            !named(content,@"ProfileBAHeaderView",2);   // the cover photo block stays as it is
+        // The cover photo block stays as it is: glass there turned the photo into a blur.
+        BOOL post = size.height > 135 && size.width >= sv.bounds.size.width*.95 && !named(content,@"ProfileBAHeaderView",3) &&
+            !named(content,@"ProfileBasicHeaderView",3) && !named(content,@"ProfileZStyleHeaderView",3);
         // Only undo our own: short rows may carry glass put there by other code.
         BOOL mine = objc_getAssociatedObject(content,&postKey) != nil;
         if (post) backing(content,CGRectInset(content.bounds,7,2.5),16,YES);
@@ -3762,11 +3765,8 @@ void PVXGlassStranger(UIView *bar) {
         if (box.bounds.size.height <= size.height+12 && flatFill(box)) dropFill(box);
         for (NSString *name in @[ @"_button1", @"_button2", @"_button3" ]) {
             UIView *button = ivarView(bar,name);
-            if (!button || button.hidden || button.bounds.size.height < 20) continue;
-            if ([button isKindOfClass:UIButton.class] && [(UIButton *)button currentBackgroundImage]) [(UIButton *)button setBackgroundImage:nil forState:UIControlStateNormal];
-            dropFill(button);
             button.layer.borderWidth = 0;
-            backing(button,button.bounds,button.bounds.size.height/2,YES);
+            glassButton(button);
         }
         // Messages pass under it.
         [backing(bar,CGRectInset(bar.bounds,4,3),20,YES) dense];
@@ -3831,6 +3831,81 @@ void PVXGlassShareBar(UIView *bar) {
     });
     if (!sheets) sheets = NSHashTable.weakObjectsHashTable;
     [sheets addObject:bar];
+}
+// One of Zalo's own round-ended buttons, made of glass whatever it was painted with.
+static void glassButton(UIView *button) {
+    CGSize size = button.bounds.size;
+    if (!button || button.hidden || size.height < 20 || size.height > 60 || size.width < 40) return;
+    if ([button isKindOfClass:UIButton.class] && [(UIButton *)button currentBackgroundImage]) [(UIButton *)button setBackgroundImage:nil forState:UIControlStateNormal];
+    dropFill(button);
+    backing(button,button.bounds,size.height/2,YES);
+}
+// A row of "Lời mời kết bạn". A new one was a blue band from edge to edge: now its glass is
+// blue. `fresh`: Zalo has just decided the colour again.
+void PVXGlassAsk(UIView *cell, BOOL fresh) {
+    static char hueKey;
+    UIView *content = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
+    if (!content || !liquidOn() || !appWallOn() || ![prefs() boolForKey:PVInboxGlassKey] || PVXPlainLook(cell,NO)) return;
+    if (fresh) objc_setAssociatedObject(cell,&hueKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    unanimated(^{
+        for (UIView *v in @[ cell, content ]) {
+            CGFloat r=0,g=0,b=0,a=0;
+            if (![[v.backgroundColor resolvedColorWithTraitCollection:v.traitCollection] getRed:&r green:&g blue:&b alpha:&a] || a < .05 || b-r < .1) continue;
+            objc_setAssociatedObject(cell,&hueKey,[UIColor colorWithRed:r green:g blue:b alpha:.45],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            dropFill(v);
+        }
+        if (!cell.window || content.bounds.size.height < 40 || content.bounds.size.height > 320) return;
+        glassButton(ivarView(cell,@"_denyButton"));
+        glassButton(ivarView(cell,@"_addFriendButton"));
+        UIView *words = ivarView(cell,@"_messageContainButton");
+        if (words.layer.borderWidth > 0) words.layer.borderColor = [UIColor colorWithWhite:1 alpha:.22].CGColor;
+        [backing(content,CGRectInset(content.bounds,7,2.5),16,YES) stain:objc_getAssociatedObject(cell,&hueKey)];
+    });
+}
+// "Đã nhận | Đã gửi": a solid band under the header. Rows go under it, so it carries a
+// piece of the wallpaper below its glass.
+void PVXGlassMenuBar(UIView *bar) {
+    CGSize size = bar.bounds.size;
+    if (!bar.window || !liquidOn() || !appWallOn() || PVXPlainLook(bar,NO) || size.height < 28 || size.height > 56 || size.width < bar.window.bounds.size.width*.8) return;
+    unanimated(^{
+        dropFill(bar);
+        for (UIView *v in bar.subviews) if (![v isKindOfClass:PVPane.class] && ![v isKindOfClass:PVWallSlice.class] && v.bounds.size.height > 20 && greyFill(v)) dropFill(v);
+        rowLines(bar,size.width,1);
+        headerCover(bar,1);
+        coverIn(bar).layer.zPosition = -3;
+        PVPane *pane = backing(bar,CGRectInset(bar.bounds,8,2),(size.height-4)/2,YES);
+        pane.layer.zPosition = -2;
+        if (coverIn(bar)) [bar insertSubview:pane aboveSubview:coverIn(bar)];
+        PVInkTree(bar);
+    });
+}
+// The black ring between a profile picture and the page.
+void PVXProfileFace(UIView *face) {
+    if (!face.window || !liquidOn() || !appWallOn()) return;
+    unanimated(^{
+        UIView *plate = ivarView(face,@"avatarBackgroundView");
+        if (plate && greyFill(plate)) dropFill(plate);
+        dropRings(face,2);
+    });
+}
+// The song of a profile, in the header.
+void PVXGlassSong(UIView *badge) {
+    CGSize size = badge.bounds.size;
+    PVPane *pane = objc_getAssociatedObject(badge,&backingKey);
+    if (!badge.window || !liquidOn() || size.height < 20 || size.height > 60 || size.width < 20) { pane.hidden = YES; return; }
+    unanimated(^{
+        CGRect plate = pane ? badge.bounds : CGRectNull;
+        if (greyFill(badge)) { dropFill(badge); plate = badge.bounds; }
+        for (UIView *v in badge.subviews) {
+            if ([v isKindOfClass:PVPane.class] || [v isKindOfClass:UIControl.class] || [v isKindOfClass:UILabel.class] || v.hidden ||
+                v.bounds.size.width < size.width*.7 || v.bounds.size.height < size.height*.7) continue;
+            BOOL blur = [v isKindOfClass:UIVisualEffectView.class];
+            if (!blur && !greyFill(v)) continue;
+            plate = v.frame;
+            if (blur) v.alpha = 0; else dropFill(v);
+        }
+        if (!CGRectIsNull(plate)) backing(badge,plate,plate.size.height/2,YES);
+    });
 }
 // "Đăng bài", floating over a profile.
 void PVXGlassFloat(UIView *button) {
@@ -4262,6 +4337,12 @@ void PVXGlassSearchTabs(UIView *strip) {
     });
 }
 static void glassPlate(UIView *v, CGFloat radius);
+// "Lời mời kết bạn": with a greeting in it such a row is taller than the others.
+static BOOL friendAsk(UIView *cell) {
+    static Class type; static dispatch_once_t once;
+    dispatch_once(&once,^{ type = NSClassFromString(@"IncommingFriendRequestCell"); });
+    return type && [cell isKindOfClass:type];
+}
 static UIView *borderedCard(UIView *v, CGFloat width, int depth) {
     static char cardKey;
     for (UIView *sub in v.subviews) {
@@ -4296,7 +4377,7 @@ static void glassRow(UIView *cell, UIViewController *vc) {
     rowLines(cell,size.width,2);
     // A row inside a row ("Ảnh, file, link"): the outer one has the glass for both.
     if (insideCell(cell)) { if (pane) pane.hidden = YES; return; }
-    CGFloat tallest = [NSStringFromClass(cell.class) hasSuffix:@"RMArchiveCollectionViewCell"] ? 260 : 135;
+    CGFloat tallest = [NSStringFromClass(cell.class) hasSuffix:@"RMArchiveCollectionViewCell"] ? 260 : friendAsk(cell) ? 320 : 135;
     int left = 60;
     // The first block of "Thông tin" (picture, name, three buttons) is taller than a row.
     CGFloat discs = [NSStringFromClass(vc.class) containsString:@"RightMenu"] ? 340 : 170;

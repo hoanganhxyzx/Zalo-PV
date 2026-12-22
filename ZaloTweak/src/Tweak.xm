@@ -1018,6 +1018,28 @@ static BOOL gMenuOpening;
 }
 %end
 
+%hook IncommingFriendRequestCell
+- (void)layoutSubviews { %orig; PVXGlassAsk((UIView *)self, NO); }
+- (void)updateBackGroundCellWithEntity:(id)entity { %orig; PVXGlassAsk((UIView *)self, YES); }
+%end
+%hook NewFriendRequestTableViewCell
+- (void)layoutSubviews { %orig; PVXGlassAsk((UIView *)self, NO); }
+- (void)updateBackGroundCellWithEntity:(id)entity { %orig; PVXGlassAsk((UIView *)self, YES); }
+%end
+%hook NewSuggestionFriendRequestCell
+- (void)layoutSubviews { %orig; PVXGlassAsk((UIView *)self, NO); }
+- (void)updateBackGroundCellWithEntity:(id)entity { %orig; PVXGlassAsk((UIView *)self, YES); }
+%end
+%hook ContactMenuBar
+- (void)layoutSubviews { %orig; PVXGlassMenuBar((UIView *)self); }
+%end
+%hook _TtC9ProfileUI17ProfileAvatarView
+- (void)layoutSubviews { %orig; PVXProfileFace((UIView *)self); }
+%end
+%hook _TtC12ProfileMusic19ProfileMusicBadgeV2
+- (void)layoutSubviews { %orig; PVXGlassSong((UIView *)self); }
+%end
+
 // The pages that ask whom to send something to.
 %hook BMFullShareSearchView
 - (void)layoutSubviews { %orig; PVXGlassShareSearch((UIView *)self); }

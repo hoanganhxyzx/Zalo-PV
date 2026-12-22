@@ -7,6 +7,9 @@ UIViewController *PVBizTop(void) { return testWindow.rootViewController; }
 void PVLog(NSString *fmt, ...) {}
 BOOL PVUHasMessageSound(void) { return NO; }
 void PVUChooseMessageSound(UIViewController *vc, void (^done)(void)) {}
+dispatch_queue_t PVAudioQueue(void) { return dispatch_get_main_queue(); }
+BOOL PVCallNear(void) { return NO; }
+CGFloat PVPageInset(UITableView *table) { return 0; }
 @implementation PVBookUI
 + (void)toast:(NSString *)message {}
 @end
@@ -22,6 +25,63 @@ BOX(MyTextView,UIView)
 BOX(HPTextViewInternal,UITextView)
 BOX(ZaloCallViewController,UIViewController)
 BOX(ZACallbackgroundView,UIView)
+// Chat rows as Zalo builds them: the row owns the button, the button gets the picture.
+@interface MenuButton : UIButton @end
+@implementation MenuButton
+- (void)setBackgroundImage:(UIImage *)image forState:(UIControlState)state { [super setBackgroundImage:PVGlassBubbleImage(self,image,state) forState:state]; }
+@end
+@interface ALMessageTableItemCell : UIView
+@property(nonatomic,strong) MenuButton *menuButton;
+@end
+@implementation ALMessageTableItemCell
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) { _menuButton = [[MenuButton alloc] initWithFrame:CGRectMake(120,4,200,60)]; [self addSubview:_menuButton]; }
+    return self;
+}
+@end
+BOX(ALGroupStickerTableItemCell,ALMessageTableItemCell)
+@interface BubbleSettings : NSObject
+@property(nonatomic) UIEdgeInsets edgeInsets;
+@end
+@implementation BubbleSettings @end
+static UIView *glassOf(UIView *button) {
+    for (UIView *v in button.subviews) if ([NSStringFromClass(v.class) isEqualToString:@"PVGlassLook"]) return v;
+    return nil;
+}
+static NSString *bubbles(UIWindow *w, UIImage *picture) {
+    UIView *page = [[UIView alloc] initWithFrame:CGRectMake(0,0,340,300)];
+    page.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    [w addSubview:page];
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:PVGlassBubbleKey];
+    BubbleSettings *settings = [BubbleSettings new];
+    settings.edgeInsets = UIEdgeInsetsMake(0,0,0,6);
+    ALMessageTableItemCell *text = [[ALMessageTableItemCell alloc] initWithFrame:CGRectMake(0,0,340,70)];
+    ALGroupStickerTableItemCell *sticker = [[ALGroupStickerTableItemCell alloc] initWithFrame:CGRectMake(0,80,340,70)];
+    [page addSubview:text]; [page addSubview:sticker];
+    PVGlassBubblePlan(settings);
+    [text.menuButton setBackgroundImage:picture forState:UIControlStateNormal];
+    PVGlassBubblePlan(nil);
+    PVGlassBubbleCell(text); PVGlassBubbleCell(sticker);
+    NSString *wrong = nil;
+    UIView *glass = glassOf(text.menuButton);
+    if (!glass || fabs(glass.frame.size.width-194) > .5) wrong = @"text bubble";
+    else if (glassOf(sticker.menuButton)) wrong = @"glass around a sticker";
+    // A sticker that answers a message does have a bubble; reused without one, it loses it.
+    [sticker.menuButton setBackgroundImage:picture forState:UIControlStateNormal];
+    PVGlassBubbleCell(sticker);
+    if (!wrong && !glassOf(sticker.menuButton)) wrong = @"answering sticker";
+    [sticker.menuButton setBackgroundImage:nil forState:UIControlStateNormal];
+    PVGlassBubbleReuse(sticker); PVGlassBubbleCell(sticker);
+    if (!wrong && glassOf(sticker.menuButton)) wrong = @"reused sticker";
+    UIView *heart = [[UIView alloc] initWithFrame:CGRectMake(0,0,24,24)];
+    heart.layer.borderWidth = 2; heart.layer.borderColor = UIColor.blackColor.CGColor;
+    UIView *story = [[UIView alloc] initWithFrame:CGRectMake(0,0,24,24)];
+    story.layer.borderWidth = 2; story.layer.borderColor = UIColor.systemBlueColor.CGColor;
+    dropRings(heart,1); dropRings(story,1);
+    if (!wrong && (heart.layer.borderWidth > 0 || story.layer.borderWidth < 2)) wrong = @"rings";
+    [page removeFromSuperview];
+    return wrong;
+}
 static void result(NSString *s) {
     NSString *path = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/result"];
     [s writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
@@ -43,6 +103,8 @@ static void calls(UIWindow *w, UIImage *picture) {
     e.phase = PVIncoming; e.pendingPicture = picture;
     [e placePicture];
     EXPECT(!e.wall && e.pendingPicture);
+    NSString *wrong = bubbles(w,picture);
+    if (wrong) { result([@"FAIL bubbles: " stringByAppendingString:wrong]); return; }
     ZaloCallViewController *call = [ZaloCallViewController new];
     UIViewController *container = [UIViewController new];
     w.rootViewController = container;

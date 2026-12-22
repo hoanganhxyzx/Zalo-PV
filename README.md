@@ -20,7 +20,8 @@ Trên màn hình chính ứng dụng tên **Zalỏ**.
 - **Gửi danh thiếp:** ô tìm kiếm còn một lớp kính, thanh gửi phía dưới có nền kính, bỏ ô vuông đen quanh nút gửi.
 - **Trang Thông tin:** kính cho ba nút tròn và nhãn "Mới".
 - **Đăng nhật ký:** bỏ khung kính đè lên ảnh nền, bỏ vòng tròn thừa sau nút "Aa", sửa nút "Với bạn bè"; trang chọn ảnh không còn nhìn xuyên xuống bài đang viết; "Ai được xem bài đăng này?" có hình nền và kính.
-- **Trang cá nhân:** bỏ vòng đen quanh tim, bài viết không còn chạy lồng vào tên và đồng hồ, nút "Đăng bài" bằng kính.
+- **Trang cá nhân:** bỏ vòng đen quanh tim và quanh ảnh đại diện, ảnh bìa không còn bị kính làm mờ, bài viết không chạy lồng vào tên và đồng hồ, nút "Đăng bài" / "Nhắn tin" và viên nhạc bằng kính.
+- **Lời mời kết bạn:** kính cho thanh "Đã nhận / Đã gửi", mọi dòng (dòng mới là kính xanh thay cho dải xanh đặc) và nút Từ chối / Đồng ý.
 
 ## Bản 3.35.43
 
