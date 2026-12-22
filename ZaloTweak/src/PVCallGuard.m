@@ -158,6 +158,34 @@ static void watch(void) {
     }
     atomic_store(&gWatching, false);
 }
+
+#pragma mark - The main thread does not wait for ever
+
+// Zalo's main thread waits for the call queue with no limit. While it waits, iOS gets no
+// answer to "answer" or "end", so the call screen shows "connecting" and then "ending"
+// until iOS gives up on the call by itself.
+static dispatch_semaphore_t gOwed;               // main thread only: a question still unanswered
+static _Atomic double gEnding;
+
+BOOL PVCallQueueAnswers(dispatch_queue_t queue) {
+    if (!queue || !NSThread.isMainThread) return YES;
+    if (gOwed) {
+        if (dispatch_semaphore_wait(gOwed, DISPATCH_TIME_NOW) != 0) return NO;
+        gOwed = nil;
+        PVLog(@"callguard: call queue answers again");
+    }
+    dispatch_semaphore_t here = dispatch_semaphore_create(0);
+    dispatch_async(queue, ^{ dispatch_semaphore_signal(here); });
+    if (dispatch_semaphore_wait(here, dispatch_time(DISPATCH_TIME_NOW, 1200 * NSEC_PER_MSEC)) == 0) return YES;
+    gOwed = here;
+    PVLog(@"callguard: call queue held up, not waiting for it");
+    return NO;
+}
+BOOL PVCallQueueInDoubt(void) {
+    return gOwed != nil || atomic_load(&gWatching) || CACurrentMediaTime() - atomic_load(&gEnding) < 20;
+}
+void PVCallEnding(void) { atomic_store(&gEnding, CACurrentMediaTime()); }
+
 void PVCallComing(void) {
     atomic_store(&gComing, CACurrentMediaTime());
     if (atomic_exchange(&gWatching, true)) return;
@@ -169,6 +197,6 @@ void PVCallComing(void) {
 void PVCallListed(void) { atomic_store(&gComing, -1000.0); }
 void PVCallGuardStart(CXCallObserver *calls) {
     gCalls = calls;
-    atomic_store(&gComing, -1000.0);
+    atomic_store(&gComing, -1000.0); atomic_store(&gEnding, -1000.0);
     gMain = pthread_mach_thread_np(pthread_self());   // called on the main thread, at launch
 }

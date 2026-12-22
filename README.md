@@ -12,6 +12,10 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.41
+
+- **Cuộc gọi không còn đứng ở "đang kết nối" / "đang kết thúc":** khi phần xử lý cuộc gọi của Zalo bị giữ lại, bấm Nghe hay Kết thúc chỉ chờ tối đa khoảng 1 giây rồi chạy tiếp, thay vì chờ mãi làm mọi nút đều đơ. Cuộc gọi bình thường không đổi gì. Nhật ký ghi lại lúc bị giữ và chỗ đang giữ.
+
 ## Bản 3.35.40
 
 - **Xuất nhật ký lỗi** không còn trống trên máy để giờ 12 tiếng. Trên các máy đó giờ trong nhật ký có chữ "SA/CH", bộ lọc lúc xuất không nhận ra nên bỏ hết. Các dòng cũ đã ghi trên máy cũng đọc lại được, chỉ cần cài đè, không gỡ ứng dụng.

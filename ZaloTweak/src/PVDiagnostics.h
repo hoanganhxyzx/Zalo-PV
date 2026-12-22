@@ -15,7 +15,7 @@ static BOOL PVCompatLineOK(NSString *body) {
 }
 
 static NSString *const PVCallLine =
-    @"^(callguard: (call stuck main=[0-9]{1,4} s queue=[0-9]{1,4} s|call goes on again|(main|t[0-9]{1,3})[A-Za-z0-9_.+:$<>\\[\\]() ,~*&?-]+)"
+    @"^(callguard: (call stuck main=[0-9]{1,4} s queue=[0-9]{1,4} s|call goes on again|call queue held up, not waiting for it|call queue answers again|(main|t[0-9]{1,3})[A-Za-z0-9_.+:$<>\\[\\]() ,~*&?-]+)"
     @"|call: (coming|placing|answer|answered in [0-9]{1,6} ms|end|ended in [0-9]{1,6} ms|audio on|audio off|connected|over|engine=(main|queue|other))( rec=[01])?( app=[0-2])?"
     @"|call ended: mic parts [0-9]{1,4} \\(dropped [0-9]{1,12}\\), remote parts [0-9]{1,4} \\(dropped [0-9]{1,12}\\)"
     @"|recording (incoming|outgoing) call \\(unit seen: [01]\\)"

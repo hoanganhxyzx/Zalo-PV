@@ -431,6 +431,8 @@ static NSString *const kPVParserEntity = @"pv.parserEntity";
 
 // Hỏi lại trước khi gọi.
 @interface ZrtpVoipService : NSObject
+@property (nonatomic, readonly) dispatch_queue_t voipServiceQueue;
+@property (nonatomic, readonly) void *moduleQueueTag;
 - (void)makeCallToUserId:(long long)uid withCallType:(long long)type fromSource:(long long)src withParams:(id)params;
 - (void)makeCallGroupToGroupID:(long long)gid partners:(id)partners withCallType:(long long)type groupName:(id)name groupAvatar:(id)avatar useCallKit:(BOOL)ck fromSource:(long long)src withParams:(id)params;
 @end
@@ -1739,12 +1741,44 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 }
 - (void)provider:(id)provider performEndCallAction:(id)action {
     CFTimeInterval began = CACurrentMediaTime();
+    PVCallEnding();
     PVCallStep(@"end");
     %orig;
     PVCallStep([NSString stringWithFormat:@"ended in %d ms", (int)MIN(999999, (CACurrentMediaTime() - began) * 1000)]);
 }
 - (void)provider:(id)provider didActivateAudioSession:(id)session { PVCallStep(@"audio on"); %orig; }
 - (void)provider:(id)provider didDeactivateAudioSession:(id)session { PVCallStep(@"audio off"); %orig; }
+%end
+
+// Zalo can do these steps without waiting (its own zrtcAsync switch, set by its server). It
+// is turned on for the one step that finds the call queue held up; all others stay as they
+// are. A step already running on the queue is left alone.
+static BOOL gCallNoWait;                         // main thread only
+static BOOL PVCallMustNotWait(ZrtpVoipService *service, BOOL always) {
+    if (!NSThread.isMainThread || (!always && !PVCallQueueInDoubt())) return NO;
+    if (![service respondsToSelector:@selector(moduleQueueTag)] || ![service respondsToSelector:@selector(voipServiceQueue)]) return NO;
+    void *tag = service.moduleQueueTag;
+    if (!tag || dispatch_get_specific(tag)) return NO;
+    return !PVCallQueueAnswers(service.voipServiceQueue);
+}
+%hook ZrtpVoipService
+- (void)runSyncInModuleQueue:(id)block {
+    if (!PVCallMustNotWait(self, YES)) { %orig; return; }
+    BOOL before = gCallNoWait;
+    gCallNoWait = YES;
+    %orig;
+    gCallNoWait = before;
+}
+- (void)getSyncInModuleQueue:(id)block {
+    if (!PVCallMustNotWait(self, NO)) { %orig; return; }
+    BOOL before = gCallNoWait;
+    gCallNoWait = YES;
+    %orig;
+    gCallNoWait = before;
+}
+%end
+%hook ZCallFeatureConfiguration
+- (BOOL)zrtcAsync { return (NSThread.isMainThread && gCallNoWait) ? YES : %orig; }
 %end
 
 %hook CXCallController
