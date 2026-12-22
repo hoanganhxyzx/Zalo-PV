@@ -154,6 +154,15 @@ static BOOL talking(void) {
     id me = zaloCalls();
     return me && (stateOf(asked(me, @"callEntity"), @"callState") == 5 || stateOf(asked(me, @"groupCallEntity"), @"groupCallState") == 5);
 }
+BOOL PVCallHasVideo(void) {
+    id me = zaloCalls();
+    SEL video = NSSelectorFromString(@"isVideoCall");
+    for (NSArray *one in @[ @[ @"callEntity", @"callState" ], @[ @"groupCallEntity", @"groupCallState" ] ]) {
+        id call = me ? asked(me, one[0]) : nil;
+        if (stateOf(call, one[1]) == 5 && [call respondsToSelector:video] && ((BOOL (*)(id, SEL))objc_msgSend)(call, video)) return YES;
+    }
+    return NO;
+}
 // Another app that starts to play takes the sound away from a session that does not mix,
 // and iOS lets an app in the background have it back only if it does. So the call mixes
 // from the moment Zalo is left, and whenever its sound has to be started again.
@@ -226,31 +235,94 @@ static void listenForHurt(void) {
 }
 
 // A call that was over in Zalo stayed on the Dynamic Island: Zalo had closed its own screen
-// and never told iOS. Looked at every second on the main thread while iOS lists a call.
-static BOOL gTalked;                             // main thread only, like the next one
-static int gQuietFor;
+// and iOS still listed it, by then as a "Messenger video" call. Two apps signed with one
+// certificate can go by one name for iOS's call service; the one that registers last owns
+// the calls of both, and what the other says about its own call is no longer heard. So Zalo
+// registers again, which makes it the owner, and then ends the call: first with the provider
+// it has, then with a new one, and last with the request iOS's own red button makes.
+// Looked at every second on the main thread while iOS lists a call.
+static BOOL gTalked;                             // main thread only, like the next ones
+static int gQuietFor, gWay;
+static UIBackgroundTaskIdentifier gCloseTask;
+static void closeTask(BOOL on) {                 // time to finish it when Zalo is left at once
+    UIApplication *app = UIApplication.sharedApplication;
+    if (on && !gCloseTask) gCloseTask = [app beginBackgroundTaskWithName:@"pv.call" expirationHandler:^{ closeTask(NO); }];
+    else if (!on && gCloseTask) { UIBackgroundTaskIdentifier old = gCloseTask; gCloseTask = 0; [app endBackgroundTask:old]; }
+}
 static void closeForgotten(void) {
-    if (talking()) { gTalked = YES; gQuietFor = 0; return; }
-    if (!gTalked || !liveCall()) { gQuietFor = 0; return; }
+    if (talking()) { gTalked = YES; gQuietFor = gWay = 0; closeTask(NO); return; }
+    if (!gTalked || !liveCall()) {
+        if (gWay) PVCallNote(@"the system let the call go, way", gWay);
+        gQuietFor = gWay = 0; closeTask(NO);
+        return;
+    }
+    if (gWay > 3) return;                        // all three tried
     BOOL screen = NO;                            // Zalo's call screen, also when made small
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
         if ([scene isKindOfClass:UIWindowScene.class])
             for (UIWindow *w in ((UIWindowScene *)scene).windows)
                 if (!w.hidden && [NSStringFromClass(w.class) isEqualToString:@"ZaloCallWindow"]) screen = YES;
-    gQuietFor++;
-    if (gQuietFor < (screen ? 8 : 3)) return;
+    closeTask(YES);
+    if (++gQuietFor < (screen ? 8 : 2) + gWay * 2) return;
     id flow = asked(NSClassFromString(@"CallKitFlowManager"), @"sharedCallKitFlowManager");
     SEL ours = NSSelectorFromString(@"_isZaloCallWithCXCall:"), end = NSSelectorFromString(@"_reportEndCallWithUUID:");
-    if (![flow respondsToSelector:ours] || ![flow respondsToSelector:end]) return;
-    int closed = 0;
+    if (![flow respondsToSelector:ours] || ![flow respondsToSelector:end]) { gWay = 4; closeTask(NO); return; }
+    NSMutableArray<NSUUID *> *left = [NSMutableArray array];
+    BOOL other = NO;
     for (CXCall *c in gCalls.calls) {
-        if (c.hasEnded || !c.hasConnected || c.isOnHold) continue;   // one that rings is a new call
-        if (![gKnown containsObject:c.UUID] && !((BOOL (*)(id, SEL, id))objc_msgSend)(flow, ours, c)) continue;
-        ((void (*)(id, SEL, id))objc_msgSend)(flow, end, c.UUID);
-        closed++;
+        if (c.hasEnded) continue;
+        BOOL mine = [gKnown containsObject:c.UUID] || ((BOOL (*)(id, SEL, id))objc_msgSend)(flow, ours, c);
+        if (mine && !c.hasConnected) other = YES;   // one that rings is a new call
+        else if (mine && !c.isOnHold) [left addObject:c.UUID];
     }
-    PVCallNote(@"call over in zalo, told the system", closed);
-    gQuietFor = closed ? -20 : -60;              // iOS needs a moment
+    if (other || !left.count) { gQuietFor = 0; return; }
+    void (^report)(void) = ^{ for (NSUUID *one in left) ((void (*)(id, SEL, id))objc_msgSend)(flow, end, one); };
+    switch (++gWay) {
+        case 1: {
+            CXProvider *now = asked(asked(flow, @"handler"), @"provider");
+            CXProviderConfiguration *same = [now isKindOfClass:CXProvider.class] ? now.configuration : nil;
+            if (same) now.configuration = same;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ if (!talking()) report(); });
+            break;
+        }
+        case 2: {
+            id owner = asked(flow, @"handler");
+            CXProvider *old = asked(owner, @"provider");
+            SEL anew = NSSelectorFromString(@"_initialize");
+            if (![old isKindOfClass:CXProvider.class] || ![owner respondsToSelector:anew]) break;
+            [old invalidate];
+            ((void (*)(id, SEL))objc_msgSend)(owner, anew);   // makes the provider and answers for it, as at launch
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (!talking()) report(); });
+            break;
+        }
+        case 3: {
+            static CXCallController *asker;
+            if (!asker) asker = [[CXCallController alloc] initWithQueue:dispatch_get_main_queue()];
+            for (NSUUID *one in left)
+                [asker requestTransaction:[[CXTransaction alloc] initWithAction:[[CXEndCallAction alloc] initWithCallUUID:one]] completion:^(NSError *error) {
+                    PVCallNote(@"asked the system to end it", error.code);
+                }];
+            break;
+        }
+        default:
+            PVCallNote(@"the system keeps the call", (long)left.count);
+            closeTask(NO);
+            return;
+    }
+    PVCallNote(@"call over in zalo, way", gWay);
+}
+// Whether the app is signed under the name it goes by: 0 means it can share that name with
+// other apps of the same certificate, see closeForgotten().
+static long ownName(void) {
+    typedef CFTypeRef (*Create)(CFAllocatorRef);
+    typedef CFTypeRef (*Copy)(CFTypeRef, CFStringRef, CFErrorRef *);
+    Create create = (Create)dlsym(RTLD_DEFAULT, "SecTaskCreateFromSelf");
+    Copy copy = (Copy)dlsym(RTLD_DEFAULT, "SecTaskCopyValueForEntitlement");
+    CFTypeRef task = create && copy ? create(kCFAllocatorDefault) : NULL;
+    if (!task) return -1;
+    id name = CFBridgingRelease(copy(task, CFSTR("application-identifier"), NULL));
+    CFRelease(task);
+    return [name isKindOfClass:NSString.class] ? [name hasSuffix:[@"." stringByAppendingString:NSBundle.mainBundle.bundleIdentifier ?: @"?"]] : -1;
 }
 void PVCallKnown(NSUUID *uuid) {
     if (!uuid) return;
@@ -284,6 +356,8 @@ static void beat(void) {
     static CFAbsoluteTime last;
     if (clock) return;
     last = CFAbsoluteTimeGetCurrent();
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ PVCallNote(@"signed under its own name", ownName()); });
     atomic_store(&gLiveAt, CACurrentMediaTime());
     clock = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     dispatch_source_set_timer(clock, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 5);
@@ -414,7 +488,7 @@ void PVCallListed(void) {
     for (CXCall *c in gCalls.calls) if (!c.hasEnded) calls++;
     if (calls == 1) {                            // a new call
         atomic_store(&gHurt, false); atomic_store(&gMends, 0);
-        if (NSThread.isMainThread && !talking()) { gTalked = NO; gQuietFor = 0; }
+        if (NSThread.isMainThread && !talking() && !gWay) { gTalked = NO; gQuietFor = 0; }
     }
     if (NSThread.isMainThread && calls) beat();
 }

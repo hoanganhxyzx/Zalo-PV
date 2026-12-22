@@ -136,7 +136,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
                  [body rangeOfString:PVCallLine options:NSRegularExpressionSearch].location != NSNotFound) event = body;
         // Voice from a file: steps, seconds, sizes and Zalo's error codes only.
         else if (body.length < 90 && [body rangeOfString:
-                 @"^(net: background told, (call coming|was frozen|not kept awake)|sticker: (tapped|pressed|was covered cell=[A-Za-z0-9_.]{1,60})"
+                 @"^(net: background told, (call coming|was frozen|not kept awake)|film: (asked code=-?[0-9]{1,8}|not available busy=[01]|cannot write code=-?[0-9]{1,8}|part refused code=-?[0-9]{1,8}|part frames=[0-9]{1,7} code=-?[0-9]{1,8}|joined parts=[0-9]{1,3} sound=[01] code=-?[0-9]{1,8})|photo: originals chosen=[0-9]{1,4} read=[0-9]{1,4}|sticker: (tapped|pressed|was covered cell=[A-Za-z0-9_.]{1,60})"
                  @"|send: type=-?[0-9]{1,6} ok=[01] code=-?[0-9]{1,12}|recall: voice play failed -?[0-9]{1,12}"
                  @"|recall: record (text|photo|video|voice|gif|sticker|card)|recall: (aside|media) (photo|video|voice|gif|sticker) (ok|kept|fetched)=[01]( by=(own|zalo|link|none|wait|push))?)$"
                  options:NSRegularExpressionSearch].location != NSNotFound) event = body;

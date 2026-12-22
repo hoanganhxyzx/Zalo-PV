@@ -847,13 +847,14 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
 }
 - (void)viewWillAppear:(BOOL)a { [super viewWillAppear:a]; _items = PVMedia.shared.recentVideos; [self.tableView reloadData]; }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)t { return 2; }
-- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 4 : MAX(1, (NSInteger)_items.count); }
+- (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return s == 0 ? 5 : MAX(1, (NSInteger)_items.count); }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return s == 0 ? @"Story, ảnh, video Nhật ký" : @"Video vừa xem trong Zalo"; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s {
-    if (s == 0) return @"Bật để ưu tiên Gốc trong album chat khi Zalo cho phép. Nếu tài khoản chưa có quyền gửi Gốc, album dùng HD. Muốn gửi tệp ảnh không nén lại, mở nút cặp trong chat rồi chọn Gửi ảnh gốc. Kiểm tra người nhận và thông tin ảnh trước khi xác nhận. Khi xem Story, ảnh hay video toàn màn hình sẽ có nút ⬇︎ để tải về Ảnh. Xem Story ẩn danh: người đăng không thấy bạn trong danh sách đã xem (bật trước khi mở Story; lượt xem đã gửi trước đó không gỡ được).";
+    if (s == 0) return @"Bật để ưu tiên Gốc trong album chat khi Zalo cho phép. Nếu tài khoản chưa có quyền gửi Gốc, album dùng HD. Ép album gửi ảnh gốc: ảnh chọn trong album chat được gửi dạng tệp, đúng từng byte, không cần zCloud. Người nhận thấy tệp ảnh thay vì ảnh trong khung chat. Tệp gốc có thể chứa vị trí chụp. Video, GIF, ảnh có chú thích hoặc đã vẽ, cắt trong Zalo vẫn gửi như cũ. Khi xem Story, ảnh hay video toàn màn hình sẽ có nút ⬇︎ để tải về Ảnh. Xem Story ẩn danh: người đăng không thấy bạn trong danh sách đã xem (bật trước khi mở Story; lượt xem đã gửi trước đó không gỡ được).";
     return @"Kiểm tra thời gian và nguồn trước khi chọn. Danh sách gần đây có thể chứa clip tải trước. Nút Tệp cho phép chọn video gốc để lưu vào Ảnh.";
 }
 - (void)safariToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVLinkKeySafari]; }
+- (void)filesToggled:(UISwitch *)sw { PVOriginal.albumAsFiles = sw.on; }
 - (void)originalToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVMediaKeyOriginal]; }
 - (void)anonToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVStoryKeyAnon]; }
 - (void)saveToggled:(UISwitch *)sw { [NSUserDefaults.standardUserDefaults setBool:sw.on forKey:PVMediaKeySave]; }
@@ -864,6 +865,17 @@ static void PVModelURLs(void *obj, int depth, NSMutableArray<NSURL *> *out, NSMu
     c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     c.imageView.tintColor = PVBizOrange();
     if (ip.section == 0 && ip.row == 3) {
+        c.textLabel.text = @"Ép album gửi ảnh gốc";
+        c.detailTextLabel.numberOfLines = 0;
+        c.detailTextLabel.text = @"Gửi dạng tệp, không nén, không cần zCloud";
+        c.imageView.image = PVTile(@"photo.stack.fill");
+        UISwitch *sw = [UISwitch new]; sw.onTintColor = PVBizOrange();
+        sw.on = PVOriginal.albumAsFiles;
+        [sw addTarget:self action:@selector(filesToggled:) forControlEvents:UIControlEventValueChanged];
+        c.accessoryView = sw; c.selectionStyle = UITableViewCellSelectionStyleNone;
+        return c;
+    }
+    if (ip.section == 0 && ip.row == 4) {
         c.textLabel.text = @"Mở link bằng Safari";
         c.detailTextLabel.text = @"Link web ngoài mở ra Safari, trang của Zalo vẫn mở trong app";
         c.imageView.image = PVTile(@"safari.fill");

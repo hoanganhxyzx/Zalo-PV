@@ -12,6 +12,12 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.55
+
+- **Ép album gửi ảnh gốc** (mặc định tắt): bật trong nút cặp ở khung chat, hoặc Tải video & Story. Ảnh chọn trong album được gửi dạng tệp, không nén, không cần zCloud.
+- **Ghi hình cuộc gọi video** (mặc định tắt): bật trong menu Zalỏ Business hoặc màn Ghi âm cuộc gọi, hoặc chạm viên báo ghi âm trong lúc gọi rồi chọn "Ghi cả hình". Video có tiếng hai bên, xem lại và lưu vào Ảnh được. iOS sẽ hỏi cho phép ghi màn hình. Chỉ ghi khi các bên đồng ý.
+- **Cuộc gọi đã tắt vẫn dính trên Dynamic Island:** khi Zalo và Messenger ký cùng một chứng chỉ, iOS có thể ghi cuộc gọi Zalo sang Messenger và không nghe Zalo nữa. Zalỏ đăng ký lại với iOS để lấy lại cuộc gọi rồi kết thúc nó.
+
 ## Bản 3.35.54
 
 - **Mất tiếng khi rời Zalo giữa cuộc gọi, "Loa của bạn bị lỗi":** cuộc gọi chuyển sang chế độ phát cùng app khác ngay khi rời Zalo, nên app khác ít có cơ hội giành mất loa. Chỉ khởi động lại âm thanh khi Zalo báo đúng mã mất loa hoặc mất mic. Bản 3.35.52 và 3.35.53 coi cả các mã bình thường là lỗi nên dùng hết lượt sửa trước khi mất tiếng thật.

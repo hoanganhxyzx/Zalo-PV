@@ -164,7 +164,11 @@ static BOOL PVHiddenCall(long long thread, BOOL group, BOOL pushed) {
     [PVAutoReply.shared tellNetworkTheTruth:@"call coming"];
     PVCallStep(@"coming");
     [PVRecorder.shared noteCall:uuid name:PVNameFromUpdate(update)];
-    %orig;
+    void (^answer)(NSError *) = ^(NSError *error) {   // 0 taken, 2 listed already
+        PVCallNote(@"incoming call told to the system", error.code);
+        if (completion) completion(error);
+    };
+    %orig(uuid, update, answer);
 }
 - (void)reportCallWithUUID:(NSUUID *)uuid updated:(CXCallUpdate *)update {
     [PVRecorder.shared noteCall:uuid name:PVNameFromUpdate(update)];
@@ -1580,6 +1584,16 @@ static id PVEmptyLike(id r) {
 
 %hook BaseChatTVC
 - (long long)getCurrentPhotoPickerQuality { return PV_ORIG ? kPVQualityOriginal : %orig; }
+// "Album luôn gửi ảnh gốc": Zalo's own "Gốc" is recompressed by the server without a zCloud
+// plan, a file is not. What cannot go as a file is sent as before.
+- (void)mediaPicker:(id)picker sendSelectedAssets:(id)items isFromViewFull:(BOOL)full completion:(void (^)(id))done {
+    NSArray *rest = nil;
+    NSArray *photos = PVOriginal.albumAsFiles ? [PVOriginal photosIn:items rest:&rest] : nil;
+    if (!photos.count || ![(NSObject *)self respondsToSelector:@selector(didPickDocumentAtURLs:)]) { %orig; return; }
+    if (rest.count) %orig(picker, rest, full, done);
+    else if (done) done(nil);                    // the album is ready for another choice
+    [PVOriginal sendAlbum:photos from:(UIViewController *)self instead:^{ %orig(picker, photos, full, ^(id x) {}); }];
+}
 %end
 
 %hook UXChatPickerViewController
@@ -1871,6 +1885,7 @@ static _Atomic double gStickerAt = -1000;
 // The steps Zalo takes with iOS's call screen, with the time each one held the app. When
 // a call freezes, the log ends at the step that never came back.
 %hook ProviderDelegate
+- (void)providerDidReset:(id)provider { PVCallNote(@"provider reset by the system", 0); %orig; }
 - (void)provider:(id)provider performAnswerCallAction:(id)action {
     CFTimeInterval began = CACurrentMediaTime();
     PVCallStep(@"answer");

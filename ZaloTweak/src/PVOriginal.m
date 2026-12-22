@@ -2,11 +2,17 @@
 #import "PVOriginal.h"
 #import "PVBook.h"
 #import "PVBookUI.h"
+#if !TARGET_OS_SIMULATOR
+#import "PVLog.h"
+#else
+#define PVLog(...) do {} while (0)
+#endif
 #import <Photos/Photos.h>
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <ImageIO/ImageIO.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 @protocol PVAlbumConfig <NSObject>
 + (BOOL)canSendOriginal;
@@ -92,6 +98,85 @@ static char ownerKey;
 + (NSInteger)albumQuality {
     // Never cache an entitlement across a change of account or plan.
     return [self cloudAvailable] ? 2 : 1;
+}
+static NSString *const PVAlbumFilesKey = @"pv.photo.albumfiles";
++ (BOOL)albumAsFiles { return [NSUserDefaults.standardUserDefaults boolForKey:PVAlbumFilesKey]; }
++ (void)setAlbumAsFiles:(BOOL)on { [NSUserDefaults.standardUserDefaults setBool:on forKey:PVAlbumFilesKey]; }
+
+static BOOL PVFlag(id item, NSString *name) {
+    SEL sel = NSSelectorFromString(name);
+    return [item respondsToSelector:sel] && ((BOOL (*)(id, SEL))objc_msgSend)(item, sel);
+}
+static id PVPart(id item, NSString *name) {
+    SEL sel = NSSelectorFromString(name);
+    return [item respondsToSelector:sel] ? ((id (*)(id, SEL))objc_msgSend)(item, sel) : nil;
+}
++ (NSArray *)photosIn:(NSArray *)items rest:(NSArray **)rest {
+    NSMutableArray *photos = [NSMutableArray array], *others = [NSMutableArray array];
+    for (id item in [items isKindOfClass:NSArray.class] ? items : @[]) {
+        NSString *caption = PVPart(item,@"photoDescription");
+        BOOL plain = PVFlag(item,@"isImage") && !PVFlag(item,@"isVideo") && !PVFlag(item,@"isAnimatedGIFOrWebP") &&
+            !PVFlag(PVPart(item,@"editingHandler"),@"isEdited") && !([caption isKindOfClass:NSString.class] && caption.length) &&
+            [PVPart(item,@"phAsset") isKindOfClass:PHAsset.class];
+        [plain ? photos : others addObject:item];
+    }
+    if (rest) *rest = others;
+    return photos;
+}
+// What the album shows: a photo cropped in the Photos app goes out cropped, at full size,
+// not as the camera took it.
+static void PVCopyAsset(PHAsset *asset, NSURL *folder, void (^done)(NSURL *file)) {
+    PHAssetResource *camera = nil, *edited = nil;
+    for (PHAssetResource *one in [PHAssetResource assetResourcesForAsset:asset]) {
+        if (one.type == PHAssetResourceTypePhoto && !camera) camera = one;
+        if (one.type == PHAssetResourceTypeFullSizePhoto && !edited) edited = one;
+    }
+    PHAssetResource *take = edited ?: camera;
+    if (!take) { done(nil); return; }
+    NSString *name = camera.originalFilename ?: take.originalFilename;
+    NSURL *tmp = [folder URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    PHAssetResourceRequestOptions *options = [PHAssetResourceRequestOptions new];
+    options.networkAccessAllowed = YES;
+    [PHAssetResourceManager.defaultManager writeDataForAssetResource:take toFile:tmp options:options completionHandler:^(NSError *error) {
+        done(error ? nil : PVStoreOriginal(tmp,name,folder,YES));
+    }];
+}
++ (void)sendAlbum:(NSArray *)items from:(UIViewController *)chat instead:(void (^)(void))instead {
+    NSURL *folder = PVOriginalFolder();
+    NSString *thread = PVChat.current == chat ? PVChat.threadId : nil;
+    if (!folder || !items.count) { if (instead) instead(); return; }
+    if (items.count > 3) [PVBookUI toast:[NSString stringWithFormat:@"Đang lấy %lu ảnh gốc…",(unsigned long)items.count]];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+        NSMutableArray<NSURL *> *files = [NSMutableArray array];
+        for (id item in items) {                 // in the order they were chosen
+            __block NSURL *got = nil;
+            dispatch_semaphore_t here = dispatch_semaphore_create(0);
+            PVCopyAsset(PVPart(item,@"phAsset"),folder,^(NSURL *file) { got = file; dispatch_semaphore_signal(here); });
+            if (dispatch_semaphore_wait(here,dispatch_time(DISPATCH_TIME_NOW,90*NSEC_PER_SEC)) || !got) break;
+            [files addObject:got];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            PVLog(@"photo: originals chosen=%lu read=%lu",(unsigned long)items.count,(unsigned long)files.count);
+            if (files.count != items.count) {
+                PVDiscardOriginals(folder);
+                [PVBookUI toast:@"Không đọc được ảnh gốc (iCloud hoặc bộ nhớ). Gửi bằng HD."];
+                if (instead) instead();
+                return;
+            }
+            // The same screen can be given another conversation while photos come from iCloud.
+            if (thread.length && PVChat.current == chat && ![thread isEqual:PVChat.threadId]) {
+                PVDiscardOriginals(folder);
+                [PVBookUI toast:@"Cuộc trò chuyện đã đổi. Chưa gửi ảnh."];
+                return;
+            }
+            for (NSUInteger i = 0; i < files.count; i += 10) {
+                NSArray *some = [files subarrayWithRange:NSMakeRange(i,MIN(10,files.count-i))];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(i/10*.8*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+                    [(id<PVDocumentTarget>)chat didPickDocumentAtURLs:some];
+                });
+            }
+        });
+    });
 }
 + (PHPickerConfiguration *)pickerConfiguration {
     PHPickerConfiguration *config = [[PHPickerConfiguration alloc] initWithPhotoLibrary:PHPhotoLibrary.sharedPhotoLibrary];

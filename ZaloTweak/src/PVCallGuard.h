@@ -34,3 +34,5 @@ FOUNDATION_EXPORT void PVCallKnown(NSUUID *uuid);
 FOUNDATION_EXPORT void PVCallSoundFault(long code);
 /// One line in the log for a step of a call: no name, no number.
 FOUNDATION_EXPORT void PVCallStep(NSString *step);
+/// The connected call has a picture.
+FOUNDATION_EXPORT BOOL PVCallHasVideo(void);
