@@ -4,12 +4,8 @@
 @interface PVOriginal : NSObject
 + (BOOL)cloudAvailable;
 + (NSInteger)albumQuality;
-/// "Album luôn gửi ảnh gốc": photos chosen in a chat's album go out as files, byte for byte.
-@property(class,nonatomic) BOOL albumAsFiles;
-/// The photos of an album selection that can go as files; the others (videos, GIFs, edited in
-/// Zalo, with a caption) come back in `rest`.
-+ (NSArray *)photosIn:(NSArray *)items rest:(NSArray **)rest;
-/// `instead` is called when a photo cannot be read: nothing has been sent then.
-+ (void)sendAlbum:(NSArray *)items from:(UIViewController *)chat instead:(void (^)(void))instead;
+/// "Ép gửi ảnh gốc": photos go out as photos, with every pixel and next to no compression.
+/// Zalo's HD shrinks them to 2560 pixels first; see the photo exporter's hooks in Tweak.xm.
+@property(class,nonatomic) BOOL fullPhotos;
 + (void)offerFrom:(UIViewController *)chat;
 @end

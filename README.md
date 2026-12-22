@@ -12,6 +12,11 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.56
+
+- **Ép gửi ảnh gốc** giờ gửi thành ảnh trong chat, không phải tệp. HD của Zalo thu ảnh còn 2560 điểm ảnh; bật mục này thì ảnh giữ đủ độ phân giải của máy và gần như không nén, trong giới hạn dung lượng máy chủ cho phép. Cần đúng từng byte thì vẫn dùng nút cặp → Gửi ảnh gốc (dạng tệp).
+- **Ghi hình cuộc gọi video** không dừng khi rời Zalo: cuộc gọi thu nhỏ trên app khác thì bản ghi giữ hình của người bên kia.
+
 ## Bản 3.35.55
 
 - **Ép album gửi ảnh gốc** (mặc định tắt): bật trong nút cặp ở khung chat, hoặc Tải video & Story. Ảnh chọn trong album được gửi dạng tệp, không nén, không cần zCloud.

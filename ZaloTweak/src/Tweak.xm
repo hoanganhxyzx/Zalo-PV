@@ -40,6 +40,8 @@
 #import "PVMedia.h"
 #import "PVOriginal.h"
 #import "PVLog.h"
+#import "PVCallVideo.h"
+#import <Metal/Metal.h>
 #import "PVStyle.h"
 #import <AVFoundation/AVFoundation.h>
 
@@ -1570,7 +1572,8 @@ static id PVEmptyLike(id r) {
 // (nén), 1 = HD, 2 = gốc (see +[ZAPhotoExporter isHighQualityMainResourceForQuality:encodeType:]).
 // "Gốc" belongs to a paid zCloud plan and the server decides: asked for without one, the
 // photo came out worse than HD. Zalo's own answer (canSendOriginal) is followed.
-#define PV_ORIG (PVMedia.shared.sendOriginal)
+#define PV_FULL (PVOriginal.fullPhotos)
+#define PV_ORIG (PVMedia.shared.sendOriginal || PV_FULL)
 #define kPVQualityOriginal [PVOriginal albumQuality]
 
 %hook UXMediaPickerUnities
@@ -1584,15 +1587,41 @@ static id PVEmptyLike(id r) {
 
 %hook BaseChatTVC
 - (long long)getCurrentPhotoPickerQuality { return PV_ORIG ? kPVQualityOriginal : %orig; }
-// "Album luôn gửi ảnh gốc": Zalo's own "Gốc" is recompressed by the server without a zCloud
-// plan, a file is not. What cannot go as a file is sent as before.
-- (void)mediaPicker:(id)picker sendSelectedAssets:(id)items isFromViewFull:(BOOL)full completion:(void (^)(id))done {
-    NSArray *rest = nil;
-    NSArray *photos = PVOriginal.albumAsFiles ? [PVOriginal photosIn:items rest:&rest] : nil;
-    if (!photos.count || ![(NSObject *)self respondsToSelector:@selector(didPickDocumentAtURLs:)]) { %orig; return; }
-    if (rest.count) %orig(picker, rest, full, done);
-    else if (done) done(nil);                    // the album is ready for another choice
-    [PVOriginal sendAlbum:photos from:(UIViewController *)self instead:^{ %orig(picker, photos, full, ^(id x) {}); }];
+%end
+
+// "Ép gửi ảnh gốc". HD is Zalo's own way for a large photo and needs no plan: only the phone
+// makes it small, 2560 pixels on the long side, and compresses it. Neither is done here. The
+// largest file the server takes for HD (its setting maxHDSize) is kept to: compression goes
+// up step by step until the photo fits, and only then does Zalo shrink it.
+%hook ChatDataManager
++ (unsigned long long)getMaxDimesionWithPickerQuality:(long long)q {
+    return q == 1 && PV_FULL ? MAX(%orig, (unsigned long long)10000) : %orig;   // 10000 is Zalo's number for "Gốc"
+}
++ (id)restrictImageDataWithImage:(id)image imageType:(unsigned long long)type encodeType:(unsigned long long)encode pickerQuality:(long long)q maxFileSize:(unsigned long long)most isReduceSize:(BOOL *)reduced photoSize:(CGSize *)size {
+    Class encoder = %c(ZAChatImageEncoder);
+    SEL sel = @selector(encodeImage:encodeType:compressionQuality:);
+    if (q == 1 && PV_FULL && most && [image isKindOfClass:UIImage.class] && [encoder respondsToSelector:sel]) {
+        CGSize own = ((UIImage *)image).size;
+        static const double steps[] = { .97, .93, .88, .82 };
+        for (int i = 0; i < 4 && own.width > 0 && own.height > 0; i++) @autoreleasepool {
+            NSData *data = ((id (*)(id, SEL, id, unsigned long long, double))objc_msgSend)(encoder, sel, image, encode, steps[i]);
+            if (!data.length) break;
+            if (data.length >= most) continue;
+            if (reduced) *reduced = NO;
+            if (size) *size = own;
+            PVLog(@"photo: full %.0fx%.0f kb=%lu most=%llu q=%d jxl=%d", own.width, own.height, (unsigned long)(data.length / 1024), most / 1024, (int)(steps[i] * 100 + .5), encode == 1);
+            return data;
+        }
+        PVLog(@"photo: full too large %.0fx%.0f most=%llu", own.width, own.height, most / 1024);
+    }
+    return %orig;
+}
+%end
+%hook ZAPhotoExporter
+// With Zalo's newer format (1) the HD photo is the one main file, compressed like a small one.
+- (id)exportPhotoDataForMediaId:(id)mid ownerId:(id)owner threadId:(id)thread withPHAsset:(id)asset expectSize:(CGSize)size encodeType:(unsigned long long)encode reduceRate:(double)rate shouldSaveThumb:(BOOL)thumb keepOriginal:(BOOL)keep identifierMsg:(id)msg exportQueue:(id)queue startExportHandler:(id)begin source:(long long)source completion:(id)completion {
+    if (encode == 1 && !keep && PV_FULL) rate = MAX(rate, .95);
+    return %orig(mid, owner, thread, asset, size, encode, rate, thumb, keep, msg, queue, begin, source, completion);
 }
 %end
 
@@ -1884,6 +1913,37 @@ static _Atomic double gStickerAt = -1000;
 
 // The steps Zalo takes with iOS's call screen, with the time each one held the app. When
 // a call freezes, the log ends at the step that never came back.
+// The other side's picture while the call is small over another app, for PVCallVideo.
+%hook ZRTCNV12MetalRenderer
+- (void *)createTextureFromPixelBuffer:(void *)picture pixelFormat:(unsigned long long)format planeIndex:(unsigned long long)plane {
+    if (plane == 0 && PVCallPictureWanted()) PVCallPicture((__bridge const void *)self, (CVPixelBufferRef)picture);
+    return %orig;
+}
+%end
+static __thread struct { int count; const uint8_t *from[3]; size_t stride[3], width, height; } gPlanes;
+%hook ZRTCI420MetalRenderer
+- (BOOL)copyTextureDataFromFrame:(const void *)frame {
+    if (!PVCallPictureWanted()) return %orig;
+    gPlanes.count = 1;                           // 1 + the planes seen; 0 is off
+    BOOL done = %orig;
+    if (gPlanes.count == 4) {                    // the frame still holds its planes here
+        CVPixelBufferRef picture = PVCallPictureFromPlanes(gPlanes.from, gPlanes.stride, gPlanes.width, gPlanes.height);
+        if (picture) { PVCallPicture((__bridge const void *)self, picture); CVPixelBufferRelease(picture); }
+    }
+    gPlanes.count = 0;
+    return done;
+}
+- (BOOL)copyImageData:(const void *)data stride:(unsigned long long)stride toTexture:(id<MTLTexture>)texture {
+    int n = gPlanes.count;
+    if (n >= 1 && n <= 3 && data) {
+        gPlanes.from[n - 1] = (const uint8_t *)data; gPlanes.stride[n - 1] = stride;
+        if (n == 1) { gPlanes.width = texture.width; gPlanes.height = texture.height; }
+        gPlanes.count = n + 1;
+    }
+    return %orig;
+}
+%end
+
 %hook ProviderDelegate
 - (void)providerDidReset:(id)provider { PVCallNote(@"provider reset by the system", 0); %orig; }
 - (void)provider:(id)provider performAnswerCallAction:(id)action {
