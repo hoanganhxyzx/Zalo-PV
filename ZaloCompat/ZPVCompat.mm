@@ -256,6 +256,35 @@ static long long ZCGlobalID(id service) {
 	}
 }
 
+#pragma mark - The words Zalo had ready
+
+// Zalo's extension opens the message first and only then decides whether to show it. When
+// it decides not to (most often: the app already has this message over its own connection)
+// it hands back an empty notice. Its App Store build may drop such a push; a re-signed one
+// may not, and iOS then shows the wordless "Bạn có thông báo mới". The opened words are
+// still in the extension at that moment, so they are used instead.
+enum {
+	ZCAlbumSame = 20001, ZCGotAlready = 20002, ZCReadAlready = 20003, ZCMuted = 20004,
+	ZCLessNoise = 20005, ZCTakenBack = 20006, ZCOpenedAlready = 20010,
+};
+static char kZCHeld;   // on the service object: @(why), 0 without a reason
+
+static BOOL ZCHeldOnPurpose(long why) {
+	return why == ZCAlbumSame || why == ZCReadAlready || why == ZCMuted || why == ZCLessNoise || why == ZCTakenBack;
+}
+// The opened content, nil when it says no more than Apple's text or belongs to a hidden chat.
+static UNNotificationContent *ZCReadyWords(id service, UNNotificationContent *incoming) {
+	@try {
+		UNNotificationContent *c = [service valueForKey:@"bestAttemptContent"];
+		if (![c isKindOfClass:UNNotificationContent.class]) return nil;
+		if ([c.categoryIdentifier isEqualToString:@"cate.no.action"]) return nil;
+		if (c.body.length && !PVIsGenericNotice(c.body)) return [c copy];
+		// "Lan: Bạn có tin nhắn mới" still says who wrote.
+		if (c.body.length && c.title.length && ![c.title isEqualToString:incoming.title ?: @""]) return [c copy];
+	} @catch (NSException *e) {}
+	return nil;
+}
+
 #pragma mark - Never lose a notification
 
 // If Zalo's extension still cannot read a message, it may hand back empty
@@ -265,6 +294,7 @@ static long long ZCGlobalID(id service) {
 - (void)zpv_didReceiveNotificationRequest:(UNNotificationRequest *)request
                        withContentHandler:(void (^)(UNNotificationContent *))handler;
 - (void)zpv_serviceExtensionTimeWillExpire;
+- (void)zpv_suppressNotificationWithError:(NSError *)why;
 @end
 
 @implementation ZPVNotificationService
@@ -295,6 +325,7 @@ static long long ZCGlobalID(id service) {
 		});
 	}
 	id service = self;
+	objc_setAssociatedObject(service, &kZCHeld, nil, OBJC_ASSOCIATION_RETAIN);
 	// Zalo may answer from one thread while the time-out fires on another:
 	// only the first answer is passed on.
 	NSObject *once = [NSObject new];
@@ -307,24 +338,36 @@ static long long ZCGlobalID(id service) {
 		BOOL empty = !out.title.length && !out.body.length;
 		BOOL hadText = incoming.title.length || incoming.body.length;
 		BOOL changed = ![out.body isEqualToString:incoming.body ?: @""] || ![out.title isEqualToString:incoming.title ?: @""];
-		UNNotificationContent *finalOut = (empty && hadText) ? incoming : out;
+		NSNumber *held = objc_getAssociatedObject(service, &kZCHeld);
+		long why = held.longValue;
+		UNNotificationContent *words = empty && hadText ? ZCReadyWords(service, incoming) : nil;
+		UNNotificationContent *finalOut = (empty && hadText) ? (words ?: incoming) : out;
+		BOOL onPurpose = empty && held && ZCHeldOnPurpose(why);   // muted, already read, taken back
 		BOOL generic = ZCIsGenericText(finalOut.body);
 		ZCUpdateStatus(^(NSMutableDictionary *d) {
 			d[@"nseCallbacks"] = @([d[@"nseCallbacks"] unsignedLongValue] + 1);
+			if (words) d[@"nseWords"] = @([d[@"nseWords"] unsignedLongValue] + 1);
+			if (held) {
+				NSMutableDictionary *whys = [d[@"nseHeld"] isKindOfClass:NSDictionary.class] ? [d[@"nseHeld"] mutableCopy] : [NSMutableDictionary dictionary];
+				NSString *k = [NSString stringWithFormat:@"%ld", why];
+				if (whys[k] || whys.count < 20) whys[k] = @([whys[k] unsignedLongValue] + 1);
+				d[@"nseHeld"] = whys;
+			}
 			if (empty && hadText) d[@"nseEmptyFallback"] = @([d[@"nseEmptyFallback"] unsignedLongValue] + 1);
 			if (changed && !empty) d[@"nseRewritten"] = @([d[@"nseRewritten"] unsignedLongValue] + 1);
 		});
 		long long gid = ZCGlobalID(service);
-		ZCRecordPush(gid, finalOut.title, finalOut.body, generic, [opts[@"keepText"] boolValue]);
+		ZCRecordPush(gid, finalOut.title, finalOut.body, generic || (held && why == ZCTakenBack), [opts[@"keepText"] boolValue]);
 		void (^deliver)(BOOL) = ^(BOOL merged) {
-		UNNotificationContent *give = finalOut;
+		// One that goes away again carries no words: the app must not take it for the notice to keep.
+		UNNotificationContent *give = (merged || onPurpose) && hadText ? incoming : finalOut;
 		// Promotions: dropped when iOS lets this build do that, otherwise
 		// delivered silently and removed right after.
 		// The same goes for a notice without words about a message the app has shown.
-		BOOL quiet = merged || ([opts[@"quietPromo"] boolValue] && PVIsPromoTitle(give.title));
+		BOOL quiet = merged || onPurpose || ([opts[@"quietPromo"] boolValue] && PVIsPromoTitle(give.title));
 		BOOL drop = quiet && ZCCanFilter();
 		NSURL *group = getAppGroupPathIfExists();
-		if (generic && gid > 0 && !merged) {   // so the app can still pair the two later
+		if ((generic || words) && gid > 0 && !quiet) {   // so the app can still pair the two later
 			UNMutableNotificationContent *marked = [give mutableCopy];
 			NSMutableDictionary *info = [marked.userInfo mutableCopy] ?: [NSMutableDictionary dictionary];
 			info[@"pvgid"] = [NSString stringWithFormat:@"%lld", gid];
@@ -340,6 +383,9 @@ static long long ZCGlobalID(id service) {
 			if (quiet) {
 				copy.sound = nil;
 				copy.badge = nil;
+				NSMutableDictionary *info = [copy.userInfo mutableCopy] ?: [NSMutableDictionary dictionary];
+				info[@"pvquiet"] = @1;
+				copy.userInfo = info;
 				if (@available(iOS 15.0, *)) copy.interruptionLevel = UNNotificationInterruptionLevelPassive;
 			} else {
 				copy.sound = [UNNotificationSound soundNamed:@"zpv-msg.caf"];
@@ -355,7 +401,7 @@ static long long ZCGlobalID(id service) {
 			else if (quiet) d[@"nseQuieted"] = @([d[@"nseQuieted"] unsignedLongValue] + 1);
 		});
 		ZCLog(@"push out after %.1fs: %@ generic=%d", -start.timeIntervalSinceNow,
-		      empty ? (hadText ? @"EMPTY -> keeping Apple's text" : @"empty (silent push)")
+		      empty ? (hadText ? (words ? @"EMPTY -> words Zalo had ready" : @"EMPTY -> keeping Apple's text") : @"empty (silent push)")
 		            : (changed ? @"decrypted / rewritten by Zalo" : @"unchanged"),
 		      generic);
 		if (quiet && !drop) ZCRemoveAfterDelivery(request.identifier);
@@ -363,10 +409,11 @@ static long long ZCGlobalID(id service) {
 		};
 		// Zalo is kept awake and fetches the message over its own connection: give it a
 		// moment to show the real words, then this one is not needed.
-		if (generic && gid > 0 && -start.timeIntervalSinceNow < 15 && ZCAppAwake()) {
+		if (!onPurpose && (generic || words) && gid > 0 && -start.timeIntervalSinceNow < 15 && ZCAppAwake()) {
+			int turns = generic ? 14 : 6;   // with the words in hand, wait only a second and a half
 			dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 				BOOL dealt = NO;
-				for (int i = 0; i < 14 && !(dealt = ZCAppDealtWith(gid)); i++) usleep(250000);
+				for (int i = 0; i < turns && !(dealt = ZCAppDealtWith(gid)); i++) usleep(250000);
 				deliver(dealt);
 			});
 			return;
@@ -380,6 +427,11 @@ static long long ZCGlobalID(id service) {
 	});
 	ZCLog(@"push: Zalo's extension ran out of time");
 	[self zpv_serviceExtensionTimeWillExpire];
+}
+- (void)zpv_suppressNotificationWithError:(NSError *)why {
+	BOOL chat = [why isKindOfClass:NSError.class] && [why.domain isEqualToString:@"me.zalo.suppress.notifications"];
+	objc_setAssociatedObject(self, &kZCHeld, @(chat ? (long)why.code : 0L), OBJC_ASSOCIATION_RETAIN);
+	[self zpv_suppressNotificationWithError:why];
 }
 @end
 
@@ -421,6 +473,8 @@ __attribute__((constructor)) static void ZPVCompatInit(void) {
 			         @selector(zpv_didReceiveNotificationRequest:withContentHandler:));
 			zpvGraft(service, ZPVNotificationService.class, @selector(serviceExtensionTimeWillExpire),
 			         @selector(zpv_serviceExtensionTimeWillExpire));
+			zpvGraft(service, ZPVNotificationService.class, NSSelectorFromString(@"_suppressNotificationWithError:"),
+			         @selector(zpv_suppressNotificationWithError:));
 		}
 
 		NSURL *group = getAppGroupPathIfExists();

@@ -8,7 +8,7 @@ static BOOL PVCompatLineOK(NSString *body) {
         re = [NSRegularExpression regularExpressionWithPattern:
             @"^\\[[a-z]{2,40}\\] (loaded: original-entitlements=[01] appgroup=(yes|NONE) keychain=(yes|\\?) container=[01] suite=[01]"
             @"|push in: title=[0-9]{1,4} body=[0-9]{1,5} keys=[0-9]{1,3}"
-            @"|push out after [0-9]{1,3}\\.[0-9]s: (EMPTY -> keeping Apple's text|empty \\(silent push\\)|decrypted / rewritten by Zalo|unchanged)"
+            @"|push out after [0-9]{1,3}\\.[0-9]s: (EMPTY -> words Zalo had ready|EMPTY -> keeping Apple's text|empty \\(silent push\\)|decrypted / rewritten by Zalo|unchanged)"
             @"|push: Zalo's extension ran out of time)$" options:0 error:nil];
     });
     return body.length < 160 && [re firstMatchInString:body options:0 range:NSMakeRange(0, body.length)] != nil;

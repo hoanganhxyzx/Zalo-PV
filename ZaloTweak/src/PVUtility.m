@@ -105,8 +105,15 @@ NSString *PVUNoticeReport(void) {
     NSMutableString *s = [NSMutableString stringWithString:@"\n=== Thông báo (không có tên hay nội dung) ===\n"];
     [s appendFormat:@"app group: %@\n", sharedRoot() ? @"có" : @"KHÔNG (tiện ích thông báo không đọc được dữ liệu của app)"];
     for (NSString *k in @[ @"nseLoaded", @"nseReceived", @"nseCallbacks", @"nseWithId", @"nseWithText", @"nseRewritten",
-                           @"nseGid", @"nseGeneric", @"nseEmptyFallback", @"nseTimeouts", @"nseQuieted", @"nseDropped", @"nseMerged", @"savedWithText" ])
+                           @"nseGid", @"nseGeneric", @"nseEmptyFallback", @"nseWords", @"nseTimeouts", @"nseQuieted", @"nseDropped", @"nseMerged", @"savedWithText" ])
         [s appendFormat:@"%@: %lu\n", k, (unsigned long)[d[k] unsignedLongValue]];
+    NSDictionary *held = d[@"nseHeld"];
+    if ([held isKindOfClass:NSDictionary.class] && held.count) {   // Zalo's own reasons for showing nothing, by number
+        NSMutableArray *parts = [NSMutableArray array];
+        for (NSString *k in [held.allKeys sortedArrayUsingSelector:@selector(compare:)])
+            [parts addObject:[NSString stringWithFormat:@"%ld=%lu", (long)k.integerValue, (unsigned long)[held[k] unsignedLongValue]]];
+        [s appendFormat:@"nseHeld: %@\n", [parts componentsJoinedByString:@" "]];
+    }
     if (d[@"nseCanFilter"]) [s appendFormat:@"quyền lọc thông báo: %@\n", [d[@"nseCanFilter"] boolValue] ? @"còn" : @"không"];
     double at = [d[@"nseReceivedAt"] doubleValue];
     if (at > 0) [s appendFormat:@"lần nhận cuối: %@\n", PVLogStamp([NSDate dateWithTimeIntervalSince1970:at])];

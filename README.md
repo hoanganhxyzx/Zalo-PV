@@ -12,6 +12,13 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.42
+
+- **Thông báo có tên và nội dung thật:** nhiều thông báo trước đây chỉ hiện "Bạn có thông báo mới" dù Zalo đã mở khoá được chữ, vì Zalo quyết định không hiện (thường do ứng dụng đang chạy nền đã nhận tin đó rồi). Nay Zalỏ dùng lại phần chữ đã mở khoá.
+- Thông báo của chat đã tắt tiếng, tin đã đọc ở máy khác, tin đã thu hồi không còn hiện thành "Bạn có thông báo mới".
+- Hai tin liền nhau trong một chat không còn bị nhầm là một.
+- **Xuất nhật ký lỗi** ghi thêm số lần Zalo không hiện thông báo và mã lý do. Không có tên hay nội dung.
+
 ## Bản 3.35.41
 
 - **Cuộc gọi không còn đứng ở "đang kết nối" / "đang kết thúc":** khi phần xử lý cuộc gọi của Zalo bị giữ lại, bấm Nghe hay Kết thúc chỉ chờ tối đa khoảng 1 giây rồi chạy tiếp, thay vì chờ mãi làm mọi nút đều đơ. Cuộc gọi bình thường không đổi gì. Nhật ký ghi lại lúc bị giữ và chỗ đang giữ.

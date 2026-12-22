@@ -181,6 +181,7 @@ extern CFTypeRef SecTaskCopyValueForEntitlement(PVSecTaskRef task, CFStringRef e
 /// Native and our own banners for the same chat must not pile up: a native
 /// notification with real text wins; an empty or generic one ("stub") goes.
 static BOOL PVIsStub(UNNotificationContent *c) {
+    if (c.userInfo[@"pvquiet"]) return YES;   // silenced by the extension, about to go
     NSString *body = [c.body ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!c.title.length && !body.length) return YES;
     return PVIsGenericNotice(body);
@@ -213,6 +214,11 @@ static BOOL PVSameMessage(UNNotification *n, NSString *thread, NSString *title, 
     NSString *nt = PVTrim(n.request.content.title);
     return !title.length || !nt.length || [nt containsString:title] || [title containsString:nt] || [nb containsString:title];
 }
+// The message's number, written on our banners and on the pushes that may meet them.
+static NSString *PVNoticeNumber(UNNotification *n) {
+    id mark = n.request.content.userInfo[@"pvgid"];
+    return [mark isKindOfClass:NSString.class] && [mark length] ? mark : nil;
+}
 + (void)collapseFor:(NSString *)thread { [self collapseFor:thread title:nil body:nil gid:0]; }
 + (void)collapseFor:(NSString *)thread title:(NSString *)title body:(NSString *)body gid:(long long)gid {
     if (!thread.length) return;
@@ -226,17 +232,22 @@ static BOOL PVSameMessage(UNNotification *n, NSString *thread, NSString *title, 
             if ([n.request.identifier hasPrefix:@"pv.msg."] && PVSameChat(n, thread) && (!shown || [n.date compare:shown] == NSOrderedDescending)) shown = n.date;
         for (UNNotification *n in list) {
             NSString *ident = n.request.identifier ?: @"";
-            if ([ident hasPrefix:@"pv.msg."]) { if (PVSameChat(n, thread)) [ours addObject:ident]; continue; }
+            if ([ident hasPrefix:@"pv.msg."]) {   // of this message only, when both carry a number
+                NSString *mine = PVNoticeNumber(n);
+                if (PVSameChat(n, thread) && (!mine || !number || [mine isEqualToString:number])) [ours addObject:ident];
+                continue;
+            }
             if ([ident hasPrefix:@"pv"]) continue;
             // "Bạn có thông báo mới" names no chat. The extension writes the message's number
             // on it; without one, the notice that came along with ours is the same message.
             if (body.length && PVIsStub(n.request.content)) {
-                id mark = n.request.content.userInfo[@"pvgid"];
-                BOOL numbered = [mark isKindOfClass:NSString.class] && number;
+                NSString *mark = PVNoticeNumber(n);
+                BOOL numbered = mark && number;
                 if (numbered ? [mark isEqualToString:number] : shown && fabs([n.date timeIntervalSinceDate:shown]) < 15) { [stubs addObject:ident]; continue; }
             }
             if (PVSameChat(n, thread) && PVIsStub(n.request.content)) [stubs addObject:ident];
-            else if (PVSameMessage(n, thread, title, body) && !PVIsStub(n.request.content)) nativeWithText = YES;
+            else if (!PVIsStub(n.request.content) && (PVNoticeNumber(n) && number ? [PVNoticeNumber(n) isEqualToString:number]
+                                                                                 : PVSameMessage(n, thread, title, body))) nativeWithText = YES;
         }
         NSMutableArray *drop = [stubs mutableCopy];
         if (nativeWithText) [drop addObjectsFromArray:ours];   // Zalo's own text is the one to keep
@@ -626,7 +637,8 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
         c.sound = UNNotificationSound.defaultSound;
         if (@available(iOS 15.0, *)) c.interruptionLevel = UNNotificationInterruptionLevelActive;
         c.threadIdentifier = thread;
-        c.userInfo = @{ @"pv" : @1 };
+        NSString *mark = number > 0 ? [NSString stringWithFormat:@"%lld", number] : @"";
+        c.userInfo = @{ @"pv" : @1, @"pvgid" : mark };
         UNNotificationRequest *r = [UNNotificationRequest requestWithIdentifier:[@"pv.msg." stringByAppendingString:mkey] content:c trigger:nil];
         UNUserNotificationCenter *nc = UNUserNotificationCenter.currentNotificationCenter;
         [PVAutoReply wrapNotificationDelegate:nc.delegate];
@@ -636,7 +648,8 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
             for (UNNotification *n in list) {
                 NSString *ident = n.request.identifier ?: @"";
                 if ([ident hasPrefix:@"pv"] || PVIsStub(n.request.content)) continue;
-                if (-n.date.timeIntervalSinceNow < 120 && PVSameMessage(n, thread, title, body)) { PVLog(@"notify: native already shown"); return; }
+                NSString *theirs = PVNoticeNumber(n);
+                if (-n.date.timeIntervalSinceNow < 120 && (theirs && mark.length ? [theirs isEqualToString:mark] : PVSameMessage(n, thread, title, body))) { PVLog(@"notify: native already shown"); return; }
             }
             [nc addNotificationRequest:r withCompletionHandler:^(NSError *e) {
                 if (e) { PVLog(@"notify: error %ld", (long)e.code); return; }
