@@ -52,6 +52,8 @@ extern NSString *const PVRecallDidChange;
 
 + (UIViewController *)archiveController;
 + (NSString *)previewOf:(NSDictionary *)record;
+/// The message a chat cell shows.
++ (id)entityOfCell:(UIView *)cell;
 + (BOOL)isPlaceholder:(NSString *)text;
 - (void)tidyArchive;
 @end

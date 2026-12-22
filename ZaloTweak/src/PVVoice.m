@@ -164,7 +164,7 @@ static NSString *codes(NSError *error) {
 }
 
 void PVXVoiceRefused(NSString *path, id info) {
-    if (![path containsString:@"/PVVoice/"]) return;
+    if (!PVXVoiceOurs(path)) return;
     NSString *name = path.lastPathComponent;
     PVLog(@"voice: upload failed error=%@", codes(errorIn(info)));
     PVVoiceTrip *trip = nil;
@@ -433,6 +433,43 @@ static PVVoice *gPicking;   // the pickers hold their delegate weakly
     });
 }
 
+// Zalo's own name for a message's file is made of the sender and the message's number, and the
+// file lies where Zalo looks for it: as after a recording. The number used to be the time of
+// day and the file lay in a folder of ours. nil when a part of it is missing in this version.
+static id told(id who, NSString *name) {
+    SEL sel = NSSelectorFromString(name);
+    return [who respondsToSelector:sel] ? ((id (*)(id, SEL))objc_msgSend)(who, sel) : nil;
+}
+static NSDictionary *zaloPlace(UIViewController *chat) {
+    id session = told(NSClassFromString(@"UXSessionContext"), @"manager");
+    NSString *me = told(session, @"userId"), *peer = told(chat, @"rt_threadId");
+    SEL clock = NSSelectorFromString(@"uniqueServerTime"), kind = NSSelectorFromString(@"rt_messageType"),
+        name = NSSelectorFromString(@"createMediaIdWithFuid:clientId:"),
+        make = NSSelectorFromString(@"initWithOwnerId:withThreadId:withMessageType:withMediaId:withMediaType:withBubbleLayoutType:withAudioType:saveThumbPhotoToTemp:");
+    Class namer = NSClassFromString(@"_TtC14ChatFoundation18ZAMediaIdGenerator"), place = NSClassFromString(@"ChatResourcePath");
+    if (![me isKindOfClass:NSString.class] || !me.longLongValue || ![peer isKindOfClass:NSString.class] || !peer.length ||
+        ![session respondsToSelector:clock] || ![chat respondsToSelector:kind] || ![namer respondsToSelector:name] ||
+        ![place instancesRespondToSelector:make]) return nil;
+    long long number = (long long)((double (*)(id, SEL))objc_msgSend)(session, clock);
+    if (number <= 0) return nil;
+    NSString *mediaId = ((id (*)(id, SEL, long long, long long))objc_msgSend)(namer, name, me.longLongValue, number);
+    if (![mediaId isKindOfClass:NSString.class] || !mediaId.length || [mediaId containsString:@"/"]) return nil;
+    int type = ((int (*)(id, SEL))objc_msgSend)(chat, kind);
+    id where = ((id (*)(id, SEL, id, id, unsigned long long, id, int, int, int, BOOL))objc_msgSend)
+        ([place alloc], make, me, peer, (unsigned long long)type, mediaId, 2, 0, 2, NO);   // 2 and 2: a voice message, AAC
+    NSString *path = told(where, @"absolutePath");
+    BOOL good = [path isKindOfClass:NSString.class] && path.isAbsolutePath && [path.pathExtension.lowercaseString isEqualToString:@"aac"];
+    SEL file = NSSelectorFromString(@"generateFileID");
+    Class numbers = NSClassFromString(@"UploadFile");
+    long long fileId = [numbers respondsToSelector:file] ? ((int (*)(id, SEL))objc_msgSend)(numbers, file) : number;
+    return @{ @"id": mediaId, @"client": [NSString stringWithFormat:@"%lld", number], @"file": @(fileId), @"path": good ? path : @"" };
+}
+BOOL PVXVoiceOurs(NSString *path) {
+    if (![path isKindOfClass:NSString.class] || !path.length) return NO;
+    if ([path containsString:@"/PVVoice/"]) return YES;
+    @synchronized (trips()) { return trips()[path.lastPathComponent] != nil; }
+}
+
 // Handed to the same method Zalo uses after a recording: it draws the wave,
 // adds the message and, having no link yet, uploads the file.
 - (void)send:(NSURL *)file mediaId:(NSString *)mediaId stamp:(long long)stamp seconds:(double)seconds bytes:(long long)bytes {
@@ -444,7 +481,26 @@ static PVVoice *gPicking;   // the pickers hold their delegate weakly
     }
     @try {
         Class type = NSClassFromString(@"_TtC15CommFeatureBase9AudioItem");
-        PVZaloAudioItem *item = [(PVZaloAudioItem *)[type alloc] initWithFileId:stamp mediaId:mediaId clientId:nil filePath:file.path];
+        NSFileManager *files = NSFileManager.defaultManager;
+        NSDictionary *zalo = zaloPlace(chat);
+        NSString *client = nil, *path = file.path;
+        BOOL theirs = NO;
+        if (zalo) {
+            // Our copy goes by the same name: it is what a second try reads if Zalo lost its own.
+            NSURL *kept = [voiceFolder() URLByAppendingPathComponent:[zalo[@"id"] stringByAppendingPathExtension:@"aac"]];
+            [files removeItemAtURL:kept error:nil];
+            if ([files moveItemAtURL:file toURL:kept error:nil]) {
+                file = kept; path = kept.path; mediaId = zalo[@"id"]; client = zalo[@"client"]; stamp = [zalo[@"file"] longLongValue];
+                NSString *place = zalo[@"path"];
+                if (place.length) {
+                    [files createDirectoryAtPath:place.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+                    [files removeItemAtPath:place error:nil];
+                    if ([files copyItemAtPath:kept.path toPath:place error:nil]) { path = place; theirs = YES; }
+                }
+            }
+        }
+        PVLog(@"voice: named by zalo=%d placed=%d", client != nil, theirs);
+        PVZaloAudioItem *item = [(PVZaloAudioItem *)[type alloc] initWithFileId:stamp mediaId:mediaId clientId:client filePath:path];
         if (!item) { [PVBookUI toast:@"Zalo không nhận file này"]; PVLog(@"voice: failed step=item"); return; }
         [item setDuration:seconds];
         [item setFileSize:bytes];

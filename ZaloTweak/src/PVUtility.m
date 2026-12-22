@@ -13,13 +13,22 @@
 #import <AVFoundation/AVFoundation.h>
 #import <Photos/Photos.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 
 NSString *const PVUKeyNoReceipt = @"pvu.nodelivered";
 NSString *const PVUKeyHideList  = @"pvu.hidelist";
 NSString *const PVUKeyAwake     = @"pvu.awake";
+NSString *const PVUKeySeconds   = @"pvu.seconds";
+NSString *const PVUKeyTapCopy   = @"pvu.tapcopy";
 static NSString *const kSound   = @"pvu.msgsound";
 
+@interface NSObject (PVUChatWords)
+- (id)chatEntity;
+- (id)createdate;
+- (id)message;
+- (id)menuButton;
+@end
 static NSUserDefaults *prefs(void) { return NSUserDefaults.standardUserDefaults; }
 static BOOL on(NSString *key) { return [prefs() boolForKey:key]; }
 
@@ -228,6 +237,53 @@ static void sweepPromos(void) {
 BOOL PVUDropReceipt(BOOL *isSeen) {
     if (*isSeen && PVXGhost()) *isSeen = NO;
     return !*isSeen && on(PVUKeyNoReceipt);
+}
+
+#pragma mark - In a chat
+
+NSString *PVUExactTime(id item, NSString *zalo) {
+    if (![zalo isKindOfClass:NSString.class] || !zalo.length || !on(PVUKeySeconds)) return zalo;
+    id chat = [item respondsToSelector:@selector(chatEntity)] ? [item performSelector:@selector(chatEntity)] : nil;
+    NSDate *at = [chat respondsToSelector:@selector(createdate)] ? [chat performSelector:@selector(createdate)] : nil;
+    if (![at isKindOfClass:NSDate.class]) return zalo;
+    static NSDateFormatter *format; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        format = [NSDateFormatter new];
+        format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];   // 24 hours on every phone
+        format.dateFormat = @"HH:mm:ss";
+    });
+    return [format stringFromDate:at];
+}
+
+@interface PVUCopyTap : UITapGestureRecognizer
+@end
+@implementation PVUCopyTap
+@end
+@interface PVUCopier : NSObject
+@end
+@implementation PVUCopier
++ (void)tapped:(UITapGestureRecognizer *)tap {
+    UIView *cell = tap.view;
+    id chat = on(PVUKeyTapCopy) ? [PVAntiRecall entityOfCell:cell] : nil;
+    SEL kind = NSSelectorFromString(@"mediatype");
+    if (![chat respondsToSelector:kind] || ((unsigned long long (*)(id, SEL))objc_msgSend)(chat, kind) != 0) return;   // text only
+    UIView *bubble = [cell respondsToSelector:@selector(menuButton)] ? [cell performSelector:@selector(menuButton)] : nil;
+    if (![bubble isKindOfClass:UIView.class] || !CGRectContainsPoint(bubble.bounds, [tap locationInView:bubble])) return;
+    NSString *words = [chat respondsToSelector:@selector(message)] ? [chat performSelector:@selector(message)] : nil;
+    if (![words isKindOfClass:NSString.class] || !words.length || [PVAntiRecall isPlaceholder:words]) return;
+    UIPasteboard.generalPasteboard.string = words;
+    [PVBookUI toast:@"Đã chép tin nhắn"];
+}
+@end
+void PVUTapCopy(UIView *cell) {
+    static char key;
+    if (!on(PVUKeyTapCopy) || objc_getAssociatedObject(cell, &key)) return;
+    PVUCopyTap *tap = [[PVUCopyTap alloc] initWithTarget:PVUCopier.class action:@selector(tapped:)];
+    tap.numberOfTapsRequired = 2;
+    tap.cancelsTouchesInView = NO;
+    tap.delaysTouchesEnded = NO;
+    [cell addGestureRecognizer:tap];
+    objc_setAssociatedObject(cell, &key, tap, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 #pragma mark - Hide the chat list

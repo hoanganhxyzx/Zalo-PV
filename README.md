@@ -12,6 +12,11 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.63
+
+- **Gửi giọng nói từ video, tệp:** tin thoại mang mã do chính Zalo tạo và tệp nằm đúng chỗ Zalo để tin tự ghi âm, thay cho mã theo giờ và thư mục riêng.
+- **Giờ chính xác đến giây** dưới tin nhắn và **chạm hai lần để chép tin**: bật trong Zalỏ Business → Hình nền và kính → Trong khung chat.
+
 ## Bản 3.35.62
 
 - Nhật ký ghi các bước gửi số tài khoản ngân hàng (chỉ tên bước, không có số hay tên), để tìm vì sao có máy không gửi được.

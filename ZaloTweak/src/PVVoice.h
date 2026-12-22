@@ -18,3 +18,5 @@ FOUNDATION_EXPORT void PVXVoiceOnItsWay(id chat, NSString *path);
 FOUNDATION_EXPORT void PVXVoiceRefused(NSString *path, id info);
 /// The server's answer to a message made here.
 FOUNDATION_EXPORT void PVXVoiceAnswered(id chat, BOOL success, id error);
+/// YES for the path of a voice message made here.
+FOUNDATION_EXPORT BOOL PVXVoiceOurs(NSString *path);

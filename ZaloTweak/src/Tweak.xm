@@ -1797,6 +1797,9 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 }
 %end
 
+%hook TalkTableItem
+- (id)shortTimeText { return PVUExactTime(self, %orig); }
+%end
 %hook ALGroupInfoCollectionViewCell
 - (void)layoutSubviews { %orig; PVXGlassNotice((UIView *)self); }
 %end
@@ -1828,6 +1831,7 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
     PVGlassBubbleCell((UIView *)self);
     PVXGlassChatButtons((UIView *)self);
     PVXBubbleWords((UIView *)self);
+    PVUTapCopy((UIView *)self);
 }
 - (void)prepareForReuse {
     [PVAntiRecall.shared restoreCell:(UIView *)self];
@@ -1842,7 +1846,7 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 - (long long)uploadTimeOut {
     long long left = %orig;
     NSString *path = [(id)self respondsToSelector:NSSelectorFromString(@"localFilePath")] ? ((id (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"localFilePath")) : nil;
-    return [path isKindOfClass:NSString.class] && [path containsString:@"/PVVoice/"] ? MAX(left, 90) : left;
+    return PVXVoiceOurs(path) ? MAX(left, 90) : left;
 }
 // Despite its name it gives nothing back: it writes the path into the model. Taken for an
 // object, what happened to be left in the register was kept and let go again on every
@@ -1851,8 +1855,11 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
     %orig;
     NSString *mine = PVXVoiceFile(chat);
     if (!mine) return;
-    PVLog(@"voice: upload path used");
-    PVXVoiceOnItsWay(chat, mine);
+    NSString *found = [(id)self respondsToSelector:NSSelectorFromString(@"localFilePath")] ? ((id (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"localFilePath")) : nil;
+    BOOL own = [found isKindOfClass:NSString.class] && found.length && [NSFileManager.defaultManager fileExistsAtPath:found];
+    PVLog(own ? @"voice: upload path found by zalo" : @"voice: upload path used");
+    PVXVoiceOnItsWay(chat, own ? found : mine);
+    if (own) return;
     @try { [(NSObject *)self setValue:mine forKey:@"localFilePath"]; } @catch (NSException *e) {}
 }
 %end

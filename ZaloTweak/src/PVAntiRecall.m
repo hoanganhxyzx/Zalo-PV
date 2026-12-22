@@ -639,6 +639,7 @@ static char kStickerKey;
     if (r) [PVAntiRecall showRecord:r from:PVBizTop() source:g.view];
 }
 
++ (id)entityOfCell:(UIView *)cell { return PVCellEntity(cell); }
 + (BOOL)isPlaceholder:(NSString *)text { return text.length > 0 && PVIsPlaceholder(text); }
 
 + (UIViewController *)archiveController { return [NSClassFromString(@"PVRecallController") new]; }

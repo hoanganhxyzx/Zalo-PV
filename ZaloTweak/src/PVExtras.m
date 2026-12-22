@@ -824,6 +824,10 @@ static PVMenuItem *PVXShade(BOOL chat) {
             PVXSwitch(@"Bong bóng tin nhắn", @"bubble.left.fill", PVToneTeal, nil, PVGlassBubbleKey),
             PVXSwitch(@"Ô nhập tin nhắn", @"character.cursor.ibeam", PVToneTeal, nil, PVComposerGlassKey),
         ] footer:@"Kính thật của hệ thống, cần iOS 26 trở lên. Ý tưởng từ ZaloLiquidGlass của LSNguyen."],
+        [PVMenuSection title:@"Trong khung chat" style:PVMenuRows items:@[
+            PVXSwitch(@"Giờ chính xác đến giây", @"clock.fill", PVToneBlue, @"Dưới tin nhắn. Mở lại chat để thấy", PVUKeySeconds),
+            PVXSwitch(@"Chạm hai lần để chép tin", @"doc.on.doc.fill", PVToneBlue, @"Chỉ tin chữ", PVUKeyTapCopy),
+        ] footer:nil],
         [PVMenuSection title:@"Màn hình" style:PVMenuRows items:@[
             PVXSwitch(@"Thanh tab chỉ có biểu tượng", @"dock.rectangle", PVToneGray, nil, PVGlassIconTabsKey),
             PVXSwitch(@"Giữ màn hình luôn sáng", @"sun.max.fill", PVToneOrange, @"Khi đang mở Zalo; tốn pin hơn", PVUKeyAwake),
