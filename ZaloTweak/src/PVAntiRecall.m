@@ -115,6 +115,7 @@ static BOOL PVIsRecalled(id e) {
     [NSUserDefaults.standardUserDefaults registerDefaults:@{ PVRecallKeyEnabled: @YES, PVRecallKeyDays: @7, PVRecallKeyMax: @200, PVRecallKeyHide: @NO, PVKeepKeyMode: @(PVKeepSmart) }];
     gMyUid = [NSUserDefaults.standardUserDefaults stringForKey:@"pvrc.me"];
     _io = dispatch_queue_create("pv.recall", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    [PVKeep start];
     _cache = [NSMutableDictionary dictionary];
     _records = [NSMutableArray array];
     [self reindex];
@@ -143,6 +144,16 @@ static BOOL PVIsRecalled(id e) {
     }
     [self tidyArchive];
     dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:PVRecallDidChange object:self]; });
+    // Files that were still on their way when Zalo was closed.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), _io, ^{
+        if (!self.enabled) return;
+        int n = 0;
+        for (NSDictionary *r in self.records) {
+            if (!r[@"media"] || r[@"file"] || r[@"lost"] || NSDate.date.timeIntervalSince1970 - [r[@"recalledAt"] doubleValue] > 2 * 86400) continue;
+            [self fetchAgain:r];
+            if (++n >= 12) break;
+        }
+    });
 }
 
 - (BOOL)enabled { return [NSUserDefaults.standardUserDefaults boolForKey:PVRecallKeyEnabled]; }
@@ -272,12 +283,19 @@ static BOOL PVNothingIn(NSDictionary *snap) { return !snap[@"media"] && PVIsPlac
     NSString *text = PVStr(e, @"message");
     NSArray *keys = PVKeysFor(e);
     if (!keys.count || PVIsRecalled(e)) return;
-    NSDictionary *had = [self cachedForKeys:keys], *snap = [self snapshot:e text:PVIsPlaceholder(text) ? @"" : text];
+    NSDictionary *snap = [self snapshot:e text:PVIsPlaceholder(text) ? @"" : text];
     if (PVNothingIn(snap)) return;
     [self keep:snap];
-    // Not my own, not an old one Zalo is catching up on, and only once.
+    [self secure:e media:snap[@"media"]];
+}
+/// The file behind a message, set aside while the sender still leaves it there. Which of
+/// Zalo's steps shows us a message first differs: when it was the chat list, the message
+/// counted as known by the time it "arrived" and its file was never asked for.
+- (void)secure:(id)e media:(NSDictionary *)media {
+    if (![media[@"id"] length] || PVIsMine(e)) return;
     double ts = [PVKV(e, @"ts") doubleValue], secs = ts > 1e12 ? ts / 1000.0 : ts;
-    if (snap[@"media"] && !had[@"media"] && !PVIsMine(e) && (secs <= 0 || NSDate.date.timeIntervalSince1970 - secs < 86400)) [PVKeep arrived:e media:snap[@"media"]];
+    if (secs > 0 && NSDate.date.timeIntervalSince1970 - secs > 86400) return;   // an old one Zalo is catching up on
+    [PVKeep arrived:e media:media];
 }
 
 - (void)notePushedText:(NSString *)text from:(NSString *)name globalId:(long long)gid at:(double)ts {
@@ -298,10 +316,12 @@ static BOOL PVNothingIn(NSDictionary *snap) { return !snap[@"media"] && PVIsPlac
         if (cached && !PVIsMine(e)) [self file:cached];
         return;
     }
-    if (cached) return;
+    if (cached) { [self secure:e media:cached[@"media"]]; return; }
     NSString *text = PVStr(e, @"message");
     NSDictionary *snap = [self snapshot:e text:PVIsPlaceholder(text) ? @"" : text];
-    if (!PVNothingIn(snap)) [self keep:snap];
+    if (PVNothingIn(snap)) return;
+    [self keep:snap];
+    [self secure:e media:snap[@"media"]];
 }
 
 - (void)file:(NSDictionary *)snap {
@@ -321,6 +341,7 @@ static BOOL PVNothingIn(NSDictionary *snap) { return !snap[@"media"] && PVIsPlac
     if (!added) return;
     NSDictionary *media = snap[@"media"];
     if ([media[@"id"] length]) [PVKeep recalled:media done:^(NSString *file) { [self attach:file to:keys]; }];
+    PVLog(@"recall: record %@", media[@"kind"] ?: @"text");   // what it was, for the exported log
     PVLog(@"recall: KEPT recalled message from %@ (%@)", snap[@"name"], keys.firstObject);
     [self scheduleSave];
     dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:PVRecallDidChange object:self]; });
@@ -335,11 +356,27 @@ static BOOL PVNothingIn(NSDictionary *snap) { return !snap[@"media"] && PVIsPlac
         if (at == NSNotFound) return;
         NSMutableDictionary *n = [r mutableCopy];
         n[file ? @"file" : @"lost"] = file ?: @YES;
+        if (file) [n removeObjectForKey:@"lost"];
         _records[at] = n;
         [self reindex];
     }
     [self scheduleSave];
     dispatch_async(dispatch_get_main_queue(), ^{ [NSNotificationCenter.defaultCenter postNotificationName:PVRecallDidChange object:self]; });
+}
+/// Asks once more for the file of an archived message: Zalo was closed while it was still
+/// coming, or there was no network then.
+- (void)fetchAgain:(NSDictionary *)r {
+    NSDictionary *media = [r[@"media"] isKindOfClass:NSDictionary.class] ? r[@"media"] : nil;
+    if (![media[@"id"] length] || [PVKeep fileNamed:r[@"file"]]) return;
+    static NSMutableSet *asking; static dispatch_once_t once;
+    dispatch_once(&once, ^{ asking = [NSMutableSet set]; });
+    NSString *ident = media[@"id"];
+    @synchronized (asking) { if ([asking containsObject:ident]) return; [asking addObject:ident]; }
+    NSArray *keys = [r[@"keys"] isKindOfClass:NSArray.class] ? r[@"keys"] : @[];
+    [PVKeep recalled:media done:^(NSString *file) {
+        @synchronized (asking) { [asking removeObject:ident]; }
+        [self attach:file to:keys];
+    }];
 }
 - (void)tidyFiles {
     NSMutableSet *names = [NSMutableSet set];
@@ -565,7 +602,9 @@ static id PVCellEntity(UIView *cell) {
             }]];
         }
     } else if (m) {
-        a.message = r[@"lost"] ? @"Người gửi thu hồi trước khi máy kịp giữ tệp này." : @"Đang lấy tệp, hãy mở lại sau vài giây.";
+        a.message = r[@"lost"] ? @"Người gửi thu hồi trước khi máy kịp giữ tệp này. Zalỏ đang thử tải lại, hãy mở lại sau vài giây."
+                               : @"Đang lấy tệp, hãy mở lại sau vài giây.";
+        [PVAntiRecall.shared fetchAgain:r];
         [a addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
         [vc presentViewController:a animated:YES completion:nil];
         return;

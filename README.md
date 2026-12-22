@@ -12,6 +12,13 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.46
+
+- **Chống thu hồi giữ được tin thoại và video:** Zalỏ lấy tệp ngay khi tin tới (trước đây có lúc bỏ sót), và khi bộ tải của Zalo không trả lời thì tải thẳng từ địa chỉ trong tin. Tin thoại được lấy gần như tức thì. Nhận thêm video gửi dạng tệp.
+- Tệp đang tải dở lúc đóng Zalo được tải tiếp ở lần mở sau; chạm vào tin đã thu hồi cũng thử tải lại.
+- Video chỉ được giữ sẵn khi có Wi-Fi và không quá 40 MB (đổi trong **Chống thu hồi**). Không có Wi-Fi thì chỉ thử tải sau khi tin bị thu hồi, có thể không còn.
+- **Xuất nhật ký lỗi** ghi lại từng thông báo tới (có chữ hay không) và cài đặt xem trước của iPhone. Không có tên hay nội dung.
+
 ## Bản 3.35.44
 
 - **Sticker không còn khung kính:** sticker đơn, cụm nhiều sticker và ảnh không kèm chữ hiện trong suốt như Zalo gốc. Khi trả lời tin khác thì vẫn có bong bóng.

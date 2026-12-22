@@ -6,12 +6,12 @@ static BOOL PVCompatLineOK(NSString *body) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         re = [NSRegularExpression regularExpressionWithPattern:
-            @"^\\[[a-z]{2,40}\\] (loaded: original-entitlements=[01] appgroup=(yes|NONE) keychain=(yes|\\?) container=[01] suite=[01]"
-            @"|push in: title=[0-9]{1,4} body=[0-9]{1,5} keys=[0-9]{1,3}"
-            @"|push out after [0-9]{1,3}\\.[0-9]s: (EMPTY -> words Zalo had ready|EMPTY -> keeping Apple's text|empty \\(silent push\\)|decrypted / rewritten by Zalo|unchanged)"
+            @"^\\[[a-z]{2,40}\\] (loaded: original-entitlements=[01] appgroup=(yes|NONE) keychain=(yes|\\?) container=[01] suite=[01]( grp=[A-Za-z0-9-]{1,40} nseLoaded=[0-9]{1,9} nseRecv=[0-9]{1,9} nseCb=[0-9]{1,9} saved=[0-9]{1,9})?"
+            @"|push in: (id=(yes|no) )?title=[0-9]{1,4} body=[0-9]{1,5} keys=[0-9]{1,3}"
+            @"|push out after [0-9]{1,3}\\.[0-9]s: (EMPTY -> words Zalo had ready|EMPTY -> keeping Apple's text|empty \\(silent push\\)|decrypted / rewritten by Zalo|unchanged)( generic=[01])?"
             @"|push: Zalo's extension ran out of time)$" options:0 error:nil];
     });
-    return body.length < 160 && [re firstMatchInString:body options:0 range:NSMakeRange(0, body.length)] != nil;
+    return body.length < 260 && [re firstMatchInString:body options:0 range:NSMakeRange(0, body.length)] != nil;
 }
 
 static NSString *const PVCallLine =
@@ -132,7 +132,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
         else if (body.length < 90 && [body rangeOfString:
                  @"^(net: background told, (call coming|was frozen|not kept awake)|sticker: tapped"
                  @"|send: type=-?[0-9]{1,6} ok=[01] code=-?[0-9]{1,12}|recall: voice play failed -?[0-9]{1,12}"
-                 @"|recall: (aside|media) (photo|video|voice|gif) (ok|kept|fetched)=[01])$"
+                 @"|recall: record (text|photo|video|voice|gif|card)|recall: (aside|media) (photo|video|voice|gif) (ok|kept|fetched)=[01]( by=(own|zalo|link|none|wait))?)$"
                  options:NSRegularExpressionSearch].location != NSNotFound) event = body;
         else if ([body hasPrefix:@"voice: "] && body.length < 200 &&
                  [body rangeOfString:PVVoiceLine

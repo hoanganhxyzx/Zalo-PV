@@ -128,7 +128,14 @@ static NSString *full(NSString *path) {
 
 // Zalo's own downloader for messages being shared on: it knows its addresses and opens
 // locked files. It answers with where the file is.
-static void fetch(id chat, NSDictionary *media, void (^done)(NSString *path)) {
+// A recalled message is asked for by its address alone, and such a request can go without
+// any answer: voice and video waited two minutes for one, and were lost when Zalo was
+// closed before that. So this step has a short limit, and direct() below comes after it.
+static void askZalo(id chat, NSDictionary *media, void (^done)(NSString *path)) {
+    BOOL video = [media[@"kind"] isEqualToString:@"video"];
+    // ZASharingLinkInfo has numbers of its own: 1 photo, 2 video, 0 the rest. With the
+    // message's number a voice (2) was asked for as a video.
+    unsigned long long sort = video ? 2 : [media[@"kind"] isEqualToString:@"photo"] ? 1 : 0;
     dispatch_async(dispatch_get_main_queue(), ^{
         __block BOOL answered = NO;
         void (^answer)(NSString *) = ^(NSString *path) {
@@ -146,13 +153,52 @@ static void fetch(id chat, NSDictionary *media, void (^done)(NSString *path)) {
                 ((id (*)(id, SEL, id, id, id))objc_msgSend)(shared, whole, chat, progress, finished);
             } else if ([media[@"url"] length] && [shared respondsToSelector:parts] && [info instancesRespondToSelector:make]) {
                 id link = ((id (*)(id, SEL, id, id, id, id, unsigned long long, BOOL, id))objc_msgSend)([info alloc], make, media[@"url"], nil, media[@"ext"], nil,
-                                                                                                      [media[@"type"] unsignedLongLongValue], NO, nil);
+                                                                                                      sort, NO, nil);
                 if (link) ((id (*)(id, SEL, id, id, id, id, id))objc_msgSend)(shared, parts, [@"pv-" stringByAppendingString:media[@"id"]], link, nil, progress, finished);
                 else answer(nil);
             } else { answer(nil); return; }
         } @catch (NSException *e) { answer(nil); return; }
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC), files(), ^{ if (!answered) { answered = YES; done(nil); } });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (video ? 90 : 20) * NSEC_PER_SEC), files(), ^{ if (!answered) { answered = YES; done(nil); } });
     });
+}
+// The file straight from the address in the message, without Zalo's downloader. What comes
+// back is looked at like any other file, so a locked one or an error page is not kept.
+static void direct(NSDictionary *media, void (^done)(NSString *path)) {
+    NSURL *url = [NSURL URLWithString:media[@"url"] ?: @""];
+    NSString *scheme = url.scheme.lowercaseString;
+    if (!url.host.length || !([scheme isEqualToString:@"https"] || [scheme isEqualToString:@"http"])) { dispatch_async(files(), ^{ done(nil); }); return; }
+    static NSURLSession *session; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSURLSessionConfiguration *c = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+        c.timeoutIntervalForRequest = 20; c.timeoutIntervalForResource = 180;
+        session = [NSURLSession sessionWithConfiguration:c];
+    });
+    [[session downloadTaskWithURL:url completionHandler:^(NSURL *at, NSURLResponse *answer, NSError *error) {
+        NSInteger code = [answer isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)answer).statusCode : 200;
+        NSNumber *size = nil;
+        [at getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+        NSString *mine = nil;
+        if (at && !error && code / 100 == 2 && size.longLongValue <= (200ll << 20)) {   // iOS deletes its own copy as soon as this returns
+            mine = [aside().path stringByAppendingPathComponent:[@"now-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+            if (![NSFileManager.defaultManager moveItemAtPath:at.path toPath:mine error:nil]) mine = nil;
+        }
+        dispatch_async(files(), ^{
+            done(mine);
+            if (mine) [NSFileManager.defaultManager removeItemAtPath:mine error:nil];
+        });
+    }] resume];
+}
+// Tries both ways and sets the file aside. how: which one brought it. On the files queue.
+static void bring(id chat, NSDictionary *m, void (^done)(BOOL ok, NSString *how)) {
+    void (^zalo)(void (^)(void)) = ^(void (^otherwise)(void)) {
+        askZalo(chat, m, ^(NSString *path) { if (setAside(m, path)) done(YES, @"zalo"); else otherwise(); });
+    };
+    void (^link)(void (^)(void)) = ^(void (^otherwise)(void)) {
+        direct(m, ^(NSString *path) { if (setAside(m, path)) done(YES, @"link"); else otherwise(); });
+    };
+    // With the message at hand Zalo can also open locked files; with the address alone the plain way is the sure one.
+    if (chat) zalo(^{ link(^{ done(NO, @"none"); }); });
+    else link(^{ zalo(^{ done(NO, @"none"); }); });
 }
 
 @implementation PVKeep
@@ -161,7 +207,12 @@ static void fetch(id chat, NSDictionary *media, void (^done)(NSString *path)) {
     if (![e respondsToSelector:NSSelectorFromString(@"mediatype")]) return nil;
     @try {
         unsigned long long type = ((unsigned long long (*)(id, SEL))objc_msgSend)(e, NSSelectorFromString(@"mediatype"));
-        NSString *kind = type == 2 ? @"voice" : type == 3 ? @"video" : type == 11 || type == 28 ? @"photo" : type == 42 ? @"gif" : nil;
+        NSString *kind = type == 2 ? @"voice" : type == 3 || type == 46 ? @"video" : type == 11 || type == 28 ? @"photo" : type == 42 ? @"gif" : nil;
+        if (type == 41) {   // sent "as a file": still a video or a photo
+            SEL film = NSSelectorFromString(@"isVideoFileType"), still = NSSelectorFromString(@"isPhotoFileType");
+            if ([e respondsToSelector:film] && ((BOOL (*)(id, SEL))objc_msgSend)(e, film)) kind = @"video";
+            else if ([e respondsToSelector:still] && ((BOOL (*)(id, SEL))objc_msgSend)(e, still)) kind = @"photo";
+        }
         id rich = val(e, @"richMsgNormal");
         if (type == 16) {
             // A contact card: the name, number and picture are in the message itself.
@@ -178,7 +229,8 @@ static void fetch(id chat, NSDictionary *media, void (^done)(NSString *path)) {
         if (gid <= 0 && cid <= 0) return nil;
         Class loader = NSClassFromString(@"ZAChatSharingDownloader");
         SEL address = NSSelectorFromString(@"origLinkDownloadWithChat:"), ending = NSSelectorFromString(@"fileExtensionWithChat:");
-        NSString *url = [loader respondsToSelector:address] ? str(((id (*)(id, SEL, id))objc_msgSend)(loader, address, e)) : str(val(rich, @"href"));
+        NSString *url = [loader respondsToSelector:address] ? str(((id (*)(id, SEL, id))objc_msgSend)(loader, address, e)) : @"";
+        if (!url.length) url = str(val(rich, @"href"));
         NSString *ext = [loader respondsToSelector:ending] ? str(((id (*)(id, SEL, id))objc_msgSend)(loader, ending, e)) : @"";
         NSString *path = str(val(val(e, @"chatResourcePath"), @"absolutePath")), *home = [NSHomeDirectory() stringByAppendingString:@"/"];
         if ([path hasPrefix:home]) path = [path substringFromIndex:home.length];   // the folder's name changes when the app is installed again
@@ -216,19 +268,32 @@ static BOOL allowed(NSDictionary *m) {
     if (mode == PVKeepNone || !net || (mode == PVKeepWifi && net != 1) || (video && net != 1)) return NO;
     return size <= (video ? kVideoMost : kAnyMost);
 }
++ (void)start { watchNetwork(); }
 + (void)arrived:(id)chat media:(NSDictionary *)m {
-    if (![m[@"id"] length]) return;
+    NSString *ident = m[@"id"];
+    if (![ident length]) return;
+    // Called for every sight of a message: each one is taken care of once.
+    static NSMutableSet *seen; static dispatch_once_t once;
+    dispatch_once(&once, ^{ seen = [NSMutableSet set]; });
+    @synchronized (seen) {
+        if ([seen containsObject:ident]) return;
+        if (seen.count > 3000) [seen removeAllObjects];
+        [seen addObject:ident];
+    }
     watchNetwork();
-    // Zalo often fetches the file by itself in the first seconds; then nothing is fetched twice.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), files(), ^{
-        if (waiting(m[@"id"]) || setAside(m, full(m[@"path"])) || !allowed(m)) return;
+    // Zalo often fetches the file by itself in the first seconds; then nothing is fetched
+    // twice. A voice message is small and can be gone again at once, so it does not wait.
+    double pause = [m[@"kind"] isEqualToString:@"voice"] ? .3 : 1.5;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(pause * NSEC_PER_SEC)), files(), ^{
+        if (waiting(ident)) return;
+        if (setAside(m, full(m[@"path"]))) { PVLog(@"recall: aside %@ ok=1 by=own", m[@"kind"]); return; }
+        if (!allowed(m)) { PVLog(@"recall: aside %@ ok=0 by=wait", m[@"kind"]); return; }
         if (!gLine) gLine = [NSMutableArray array];
         if (gLine.count >= 80) [gLine removeObjectAtIndex:0];
         [gLine addObject:^{
-            if (waiting(m[@"id"]) || setAside(m, full(m[@"path"]))) { gBusy--; next(); return; }
-            fetch(chat, m, ^(NSString *path) {
-                BOOL ok = setAside(m, path);
-                PVLog(@"recall: aside %@ ok=%d", m[@"kind"], ok);
+            if (waiting(ident) || setAside(m, full(m[@"path"]))) { gBusy--; next(); return; }
+            bring(chat, m, ^(BOOL ok, NSString *how) {
+                PVLog(@"recall: aside %@ ok=%d by=%@", m[@"kind"], ok, how);
                 gBusy--;
                 next();
             });
@@ -256,10 +321,9 @@ static NSString *moveIn(NSString *name) {
         if (!name && held && setAside(m, held)) name = waiting(m[@"id"]);
         if (held) [NSFileManager.defaultManager removeItemAtPath:held error:nil];
         if (name) { NSString *in = moveIn(name); PVLog(@"recall: media %@ kept=%d", m[@"kind"], in != nil); done(in); return; }
-        fetch(nil, m, ^(NSString *path) {
-            setAside(m, path);
+        bring(nil, m, ^(BOOL ok, NSString *how) {
             NSString *late = waiting(m[@"id"]), *in = late ? moveIn(late) : nil;
-            PVLog(@"recall: media %@ fetched=%d", m[@"kind"], in != nil);
+            PVLog(@"recall: media %@ fetched=%d by=%@", m[@"kind"], in != nil, how);
             done(in);
         });
     });
