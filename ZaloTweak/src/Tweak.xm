@@ -755,6 +755,14 @@ static BOOL gMenuOpening;
 }
 %end
 
+%hook UIImageView
+- (void)setImage:(UIImage *)image { %orig; if (PVInkOn()) PVInkPicture((UIImageView *)self); }
+%end
+%hook ProfileNavigationBar
+- (void)setBarAlpha:(double)alpha { %orig; PVXProfileBar((UIView *)self); }
+- (void)layoutSubviews { %orig; PVXProfileBar((UIView *)self); }
+%end
+
 // Small grey words and drawn signs take a colour that suits the wallpaper.
 %hook UILabel
 - (void)setTextColor:(UIColor *)color { %orig(PVInkWord(color)); }

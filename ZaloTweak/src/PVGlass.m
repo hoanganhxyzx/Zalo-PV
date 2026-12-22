@@ -804,6 +804,8 @@ void PVGlassHeader(UIViewController *vc) {
         for (int i = 0; c && i < 4; i++, c = c.superview) {
             NSString *name = NSStringFromClass(c.class);
             if ([name containsString:@"SimpleSwitch"] || [name containsString:@"SegmentedControl"]) return NO;
+            // A face with its name is no button: the glass on it bent the photo.
+            if ([name containsString:@"Avatar"] || [name containsString:@"UserInfoView"]) return NO;
         }
         return YES;
     }]];
@@ -854,6 +856,11 @@ void PVGlassHeader(UIViewController *vc) {
         CGFloat h = MIN(40.0, MAX(34.0, u.size.height - 4));
         CGFloat wd = g.count == 1 ? MAX(h, MIN(u.size.width, 56.0)) : u.size.width + 8;
         CGRect f = CGRectMake(round(CGRectGetMidX(u) - wd / 2), round(CGRectGetMidY(u) - h / 2), round(wd), round(h));
+        // Never past the edge of the screen, where its round end was cut off.
+        CGRect stands = [sup convertRect:f toView:w];
+        CGFloat over = CGRectGetMaxX(stands) - (w.bounds.size.width - 5), under = 5 - CGRectGetMinX(stands);
+        if (over > 0 && over < 30) f.size.width -= over;
+        if (under > 0 && under < 30) { f.origin.x += under; f.size.width -= under; }
         if (!p) {
             p = [[PVGlassLook alloc] initWithKind:PVGlassPill];
             p.tag = kPillTag;

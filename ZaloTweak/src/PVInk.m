@@ -116,6 +116,8 @@ static int toneOf(UIColor *color, CGFloat *level) {
     if (mx-mn < .1) return mid > .28 && mid < .76 ? 1 : 0;
     float h=0,s=0,l=0;
     pvToHSL((PVRGB){r,g,b},&h,&s,&l);
+    // Many of Zalo's greys lean towards blue ("Bạn đang nghĩ gì?"). They are still grey.
+    if (mx-mn < .17 && s < .24) return mid > .28 && mid < .76 ? 1 : 0;
     return h > 195 && h < 242 && s > .5 && mx-mn > .3 ? 2 : 0;
 }
 UIColor *PVInkWord(UIColor *color) {
@@ -220,6 +222,12 @@ static void inkView(UIImageView *view) {
     view.image = out;
     touched(view);
 }
+// Zalo puts its own picture back without laying the row out again (a new state, a theme
+// change): some rows of one page then stood in blue among the others. Met as it happens.
+void PVInkPicture(UIImageView *view) {
+    if (!gInk || !NSThread.isMainThread || !objc_getAssociatedObject(view,&inkKey) || objc_getAssociatedObject(view,&outKey) == view.image) return;
+    inkView(view);
+}
 // Zalo's server-driven rows put the picture straight into a layer.
 static void inkContents(CALayer *layer) {
     id now = layer.contents;
@@ -292,6 +300,20 @@ void PVInkTree(UIView *row) {
     [CATransaction begin]; [CATransaction setDisableActions:YES];
     inkWalk(row,0,&left);
     [CATransaction commit];
+}
+
+// Pictures that arrive after the row was laid out: one more look, never more than one waiting.
+void PVInkLater(UIView *row) {
+    static char waitKey;
+    if (!gInk || !row || objc_getAssociatedObject(row,&waitKey)) return;
+    objc_setAssociatedObject(row,&waitKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIView *weak = row;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        UIView *now = weak;
+        if (!now) return;
+        objc_setAssociatedObject(now,&waitKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (now.window) PVInkTree(now);
+    });
 }
 
 void PVInkTabs(UITabBar *bar) {

@@ -75,6 +75,7 @@ FOUNDATION_EXPORT void PVXGlassTail(UIView *tail);
 FOUNDATION_EXPORT void PVXGlassAction(UIView *button);
 FOUNDATION_EXPORT void PVXGlassCamera(UIView *cell);
 FOUNDATION_EXPORT void PVXCoverBar(UIView *bar);
+FOUNDATION_EXPORT void PVXProfileBar(UIView *bar);
 FOUNDATION_EXPORT void PVXCalmSearch(id search);
 /// Keeps every copy of the wallpaper in line while screens change places.
 FOUNDATION_EXPORT void PVXFollowCovers(void);

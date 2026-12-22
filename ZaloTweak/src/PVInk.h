@@ -12,6 +12,8 @@ FOUNDATION_EXPORT BOOL PVInkOn(void);
 FOUNDATION_EXPORT UIColor *PVInkWord(UIColor *color);
 /// Re-colours the blue and grey signs (and drawn words) inside a glass row.
 FOUNDATION_EXPORT void PVInkTree(UIView *row);
+FOUNDATION_EXPORT void PVInkLater(UIView *row);
+FOUNDATION_EXPORT void PVInkPicture(UIImageView *view);
 FOUNDATION_EXPORT void PVInkTabs(UITabBar *bar);
 /// The colour a drawn text layer should take, or nil.
 FOUNDATION_EXPORT UIColor *PVInkOfLayer(CALayer *layer);

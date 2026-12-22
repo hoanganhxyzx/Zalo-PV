@@ -808,8 +808,7 @@ static UIImageView *ensureSharedWall(UIViewController *host, UIImage *image, BOO
     if (!CGRectEqualToRect(wall.frame,root.bounds)) wall.frame = root.bounds;
     if ([wall isKindOfClass:PVLoopWallView.class]) {
         PVLoopWallView *video = (id)wall;
-        if ([host isKindOfClass:UINavigationController.class] && host.presentingViewController && video != frontWall &&
-            [NSStringFromClass(((UINavigationController *)host).viewControllers.firstObject.class) hasPrefix:@"PV"]) {
+        if ([host isKindOfClass:UINavigationController.class] && host.presentingViewController && video != frontWall) {
             UIImageView *main = sharedWall(mainTabs);
             if ([main isKindOfClass:PVLoopWallView.class] && main != wall) [video follow:(id)main];
             frontWall = video;
@@ -1378,11 +1377,23 @@ void PVXCoverBar(UIView *bar) {
         PVInkTree(bar);
     });
 }
+// The bar of a profile page fades in as the page scrolls. Its plate had been cleared with
+// the rest, so the name in it lay across the words passing under it. The plate carries a
+// piece of the wallpaper now and fades with it.
+void PVXProfileBar(UIView *bar) {
+    UIView *plate = ivarView(bar,@"_backgroundColorView"), *shade = ivarView(bar,@"_backgroundGradientView");
+    if (!plate || !bar.window || !appWallOn() || bar.bounds.size.width < bar.window.bounds.size.width*.8) return;
+    unanimated(^{
+        plate.backgroundColor = UIColor.clearColor; plate.layer.backgroundColor = nil; plate.opaque = NO;
+        headerCover(plate,1);
+        if (coverIn(plate) && plate.alpha > .95) shade.alpha = 0;   // both at once darken the strip
+    });
+}
 // "Nhạc", "Album", "Với bạn bè" under a new post.
 void PVXGlassAction(UIView *button) {
     CGSize size = button.bounds.size;
     PVPane *pane = objc_getAssociatedObject(button,&backingKey);
-    if (!button.window || !liquidOn() || size.height < 24 || size.height > 60 || size.width < 36) { pane.hidden = YES; return; }
+    if (!button.window || !liquidOn() || size.height < 24 || size.height > 60 || size.width < 24) { pane.hidden = YES; return; }
     unanimated(^{
         if (greyOrEmpty(button.layer.backgroundColor)) { button.backgroundColor = UIColor.clearColor; button.layer.backgroundColor = nil; button.opaque = NO; }
         button.layer.borderColor = UIColor.clearColor.CGColor;
@@ -2645,7 +2656,7 @@ static void glassChips(UIView *v, int depth) {
             v.opaque = NO;
         }
         // A wide field already sits on its card's glass; a chip gets its own.
-        if (has || (flat && size.width <= 230)) backing(v,v.bounds,radius,YES);
+        if (has || (flat && size.width <= 230)) { backing(v,v.bounds,radius,YES); PVInkTree(v); PVInkLater(v); }
     }
     for (UIView *sub in v.subviews) glassChips(sub,depth+1);
 }
@@ -2829,7 +2840,32 @@ static BOOL pillFill(UIView *v) {
     return YES;
 }
 // Pills drawn by the feed itself (ComponentKit, server-driven blocks).
+// "5 tháng 10": the flat grey tab with the date, over each post of a profile.
+static BOOL datePill(UIView *v) {
+    CGSize size = v.bounds.size;
+    static char pillKey;
+    PVPane *pane = objc_getAssociatedObject(v,&pillKey);
+    if (!pane && (size.height < 20 || size.height > 36 || size.width < 44 || size.width > 220 || v.layer.cornerRadius < 1.5 || v.layer.cornerRadius >= 8)) return NO;
+    UILabel *words = [v isKindOfClass:UILabel.class] ? (id)v : nil;
+    if (!words && v.subviews.count <= 3) for (UIView *sub in v.subviews) if ([sub isKindOfClass:UILabel.class]) words = (id)sub;
+    if (!words.text.length || !v.superview) { pane.hidden = YES; return pane != nil; }
+    UIColor *fill = v.backgroundColor;
+    if (!fill && v.layer.backgroundColor) fill = [UIColor colorWithCGColor:v.layer.backgroundColor];
+    CGFloat r=0,g=0,b=0,a=0;
+    BOOL grey = fill && [[fill resolvedColorWithTraitCollection:v.traitCollection] getRed:&r green:&g blue:&b alpha:&a] && a > .03 && MAX(r,MAX(g,b))-MIN(r,MIN(g,b)) < .12;
+    if (!pane && !grey) return NO;
+    if (grey) { v.backgroundColor = UIColor.clearColor; v.layer.backgroundColor = nil; v.opaque = NO; }
+    if (!pane) { pane = [PVPane new]; objc_setAssociatedObject(v,&pillKey,pane,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    [pane useGlass];
+    // Under the view and not in it: a label draws its words below its own subviews.
+    if (pane.superview != v.superview) [v.superview insertSubview:pane belowSubview:v];
+    if (!CGRectEqualToRect(pane.frame,v.frame)) pane.frame = v.frame;
+    pane.layer.cornerRadius = size.height/2;
+    pane.hidden = v.hidden;
+    return YES;
+}
 static void feedPills(UIView *v, int depth) {
+    if (depth <= 12 && ![v isKindOfClass:PVPane.class] && datePill(v)) return;
     if (depth > 12 || v.hidden || [v isKindOfClass:PVPane.class] || [v isKindOfClass:UILabel.class] ||
         [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UIVisualEffectView.class]) return;
     CGSize size = v.bounds.size;
@@ -2837,8 +2873,8 @@ static void feedPills(UIView *v, int depth) {
     BOOL filled = objc_getAssociatedObject(v,&backingKey) != nil;
     if (size.height >= 24 && size.height <= 48 && size.width >= 28 && size.width <= 240 && radius >= 8 &&
         (pillFill(v) || filled || v.layer.borderWidth > 0))
-        backing(v,v.bounds,radius,YES);
-    for (UIView *sub in v.subviews) feedPills(sub,depth+1);
+        { backing(v,v.bounds,radius,YES); PVInkTree(v); }
+    for (UIView *sub in v.subviews.copy) feedPills(sub,depth+1);
 }
 // What can actually be seen inside a button, in the button's own coordinates.
 static CGRect inkRect(UIView *v, UIView *root, int depth) {
@@ -2847,8 +2883,12 @@ static CGRect inkRect(UIView *v, UIView *root, int depth) {
     CGRect out = CGRectNull;
     if ([v isKindOfClass:UILabel.class]) {
         UILabel *label = (UILabel *)v;
-        if (label.text.length)
-            out = [v convertRect:[label textRectForBounds:v.bounds limitedToNumberOfLines:label.numberOfLines] toView:root];
+        if (label.text.length) {
+            // The answer stands at the top of the label; the words are drawn in its middle.
+            CGRect words = [label textRectForBounds:v.bounds limitedToNumberOfLines:label.numberOfLines];
+            words.origin.y = (v.bounds.size.height-words.size.height)/2;
+            out = [v convertRect:words toView:root];
+        }
         return out;
     }
     if ([v isKindOfClass:UIImageView.class]) {
@@ -2876,8 +2916,8 @@ static BOOL showsInk(UIView *v, int depth) {
     if (depth < 5) for (UIView *sub in v.subviews) if (showsInk(sub,depth+1)) return YES;
     return NO;
 }
+static char pillKey;
 static void pillBehind(UIView *element) {
-    static char pillKey;
     PVPane *pane = objc_getAssociatedObject(element,&pillKey);
     UIView *host = element.superview;
     CGRect ink = host ? inkRect(element,element,4) : CGRectNull;
@@ -2901,6 +2941,7 @@ static void pillBehind(UIView *element) {
 }
 // Likes, comments and their counters under a post.
 static void placePills(UIView *footer);
+static UIView *ivarView(UIView *owner, NSString *name);
 void PVXGlassFeed(UIView *footer) {
     placePills(footer);
     __weak UIView *weak = footer;
@@ -2920,6 +2961,17 @@ static void placePills(UIView *footer) {
         // These two draw their own shape and are handled where they lay out.
         if (kind && ![kind containsString:@"ZASocialLikeButton"] && ![kind containsString:@"ZSFeedRecentLikesView"])
             pillBehind(value);
+    }
+    PVInkTree(footer);
+    // Two signs standing close ("Bạn bè" and "•••") share one capsule, as iOS 26 groups
+    // its buttons, in place of two that run into each other.
+    UIView *who = ivarView(footer,@"_privacyButton"), *more = ivarView(footer,@"_quickButton");
+    PVPane *a = who ? objc_getAssociatedObject(who,&pillKey) : nil, *b = more ? objc_getAssociatedObject(more,&pillKey) : nil;
+    if (a && b && !a.hidden && !b.hidden && a.superview == b.superview && CGRectIntersectsRect(CGRectInset(a.frame,-3,0),b.frame)) {
+        CGRect both = CGRectUnion(a.frame,b.frame);
+        b.hidden = YES;
+        a.frame = both;
+        a.layer.cornerRadius = both.size.height/2;
     }
 }
 static UIView *ivarView(UIView *owner, NSString *name) {
@@ -2958,7 +3010,22 @@ static void softRing(CALayer *layer) {
     if (dark(layer.backgroundColor)) layer.backgroundColor = veil;
     for (CALayer *sub in layer.sublayers) softRing(sub);
 }
+static void glassLikers(UIView *view);
 void PVXGlassLikers(UIView *view) {
+    glassLikers(view);
+    // The rings are drawn, black, once the faces have arrived.
+    static char waitKey;
+    if (objc_getAssociatedObject(view,&waitKey)) return;
+    objc_setAssociatedObject(view,&waitKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIView *weak = view;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.4*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        UIView *now = weak;
+        if (!now) return;
+        objc_setAssociatedObject(now,&waitKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (now.window) unanimated(^{ glassLikers(now); });
+    });
+}
+static void glassLikers(UIView *view) {
     if (!liquidOn()) return;
     CGRect all = CGRectNull;
     for (NSString *name in @[ @"_avatarContainerView", @"_moreView" ]) {
@@ -3585,6 +3652,8 @@ void PVXGlassSearchTabs(UIView *strip) {
 }
 static void glassRow(UIView *cell, UIViewController *vc) {
     if (glassAddFriend(cell,vc)) return;
+    UIView *end = ivarView(cell,@"_rightButton");   // "Liên hệ hỗ trợ": the round button at the end
+    if (end && !end.hidden && [cell isKindOfClass:NSClassFromString(@"RightButtonIconSettingCell")]) PVXGlassAction(end);
     if ([NSStringFromClass(cell.class) hasSuffix:@"GSAssetFilterCell"]) return;   // its chips have their own
     if (vc && liquidOn() && [prefs() boolForKey:PVInboxGlassKey] && searchScreen(vc)) { int left = 40; stainButtons(cell,cell,6,&left); }
     if (![prefs() boolForKey:PVInboxGlassKey] || screenEligible(vc) || [chats containsObject:vc] ||
@@ -3984,7 +4053,22 @@ static BOOL pvBlockedVC(UIViewController *vc) {
         [low containsString:@"alert"] || popupName(low) || [low containsString:@"reaction"] ||
         [low containsString:@"sticker"] || [low containsString:@"emoji"]) return YES;
     if (vc.presentingViewController) {
-        UIModalPresentationStyle st = vc.modalPresentationStyle;
+        // The style belongs to whatever was presented. Asked of a page inside it, the answer
+        // is the default, a sheet: "Ai được xem bài đăng này?" was left black for that.
+        UIViewController *raised = vc.presentingViewController.presentedViewController ?: vc;
+        UIModalPresentationStyle st = raised.modalPresentationStyle;
+        if (raised != vc && (st == UIModalPresentationOverFullScreen || st == UIModalPresentationCustom)) {
+            // Either a whole page or a panel over the screen below: a page is solid. Its
+            // paint is taken off once it has the wallpaper, so the answer is kept.
+            static char solidKey;
+            BOOL solid = objc_getAssociatedObject(vc,&solidKey) != nil;
+            if (!solid && vc.isViewLoaded) {
+                CGColorRef fill = [vc.view.backgroundColor resolvedColorWithTraitCollection:vc.view.traitCollection].CGColor;
+                solid = fill && CGColorGetAlpha(fill) > .95 && vc.view.bounds.size.height >= UIScreen.mainScreen.bounds.size.height*.97;
+                if (solid) objc_setAssociatedObject(vc,&solidKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            if (!solid) return YES;
+        }
         if (st == UIModalPresentationPopover || st == UIModalPresentationFormSheet ||
             st == UIModalPresentationPageSheet || st == UIModalPresentationOverCurrentContext) return YES;
         if (vc.isViewLoaded && vc.view.bounds.size.height > 10 &&
@@ -4281,7 +4365,7 @@ void PVXMakeCellTransparent(UIView *cell) {
     }
 #endif
     if (!pvCellWallActive(cell)) return;
-    if (PVInkOn() && ![chats containsObject:pvOwningVC(cell)]) PVInkTree(cell);
+    if (PVInkOn() && ![chats containsObject:pvOwningVC(cell)]) { PVInkTree(cell); PVInkLater(cell); }
     if ([prefs() boolForKey:@"pvx.appwall"]) pvClearListChrome(cell, pvOwningVC(cell));
     UIView *content = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
     UIView *existingBg = [cell respondsToSelector:@selector(backgroundView)] ? [(id)cell backgroundView] : nil;

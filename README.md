@@ -12,6 +12,13 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.33
+
+- **"Ai được xem bài đăng này?"** và các trang toàn màn hình mở kiểu trượt lên có hình nền và kính như các trang khác.
+- **Màu tự phối đều tay:** các dòng trong Cài đặt không còn dòng xanh đậm dòng xanh sáng, biểu tượng ở Cá nhân và dưới bài đăng cũng đổi theo nền, chữ xám ngả xanh dễ đọc hơn.
+- **Trang cá nhân:** thanh trên che được chữ trôi qua bên dưới, ngày đăng là viên kính, hai nút sát nhau dùng chung một viên kính, bỏ vòng đen quanh biểu tượng tim, kính không còn làm méo ảnh đại diện.
+- Nút tròn ở dòng "Liên hệ hỗ trợ" là kính.
+
 ## Bản 3.35.32
 
 - **Dịch tin nhận được:** giữ tin nhắn, chọn **Dịch**. Bản dịch hiện trong một tấm từ dưới lên, có nút Chép, Nghe và đổi ngôn ngữ (25 thứ tiếng).
