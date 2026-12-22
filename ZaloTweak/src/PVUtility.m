@@ -41,7 +41,7 @@ void PVUWriteOptions(void) {
     if (!root) return;
     // Text of pushed messages is kept only for Chống thu hồi; promotions follow
     // "Chặn quảng cáo"; the counts for the error log hold no names or text.
-    NSDictionary *o = @{ @"keepText": @(PVAntiRecall.shared.enabled), @"mediaMode": @([prefs() integerForKey:PVKeepKeyMode]), @"quietPromo": @(PVMedia.shared.blockAds), @"quietHidden": @(PVXQuietHidden()),
+    NSDictionary *o = @{ @"keepText": @(PVAntiRecall.shared.enabled), @"mediaMode": @([prefs() integerForKey:PVKeepKeyMode]), @"quietPromo": @(PVMedia.shared.blockAds), @"quietHidden": @(PVXQuietHidden()), @"stickerHost": [PVKeep stickerHost],
                          @"diag": @YES, @"msgSound": @(on(kSound)) };
     [o writeToURL:[root URLByAppendingPathComponent:@"zalopv-opts.plist"] error:nil];
     NSFileManager *fm = NSFileManager.defaultManager;
@@ -76,6 +76,10 @@ void PVUNoticeAwake(BOOL awake) {
     double now = awake ? NSDate.date.timeIntervalSince1970 : 0;
     tellExtension(^(NSMutableDictionary *told) { told[@"awake"] = @(now); });
 }
+void PVUNoticeFront(BOOL front) {
+    double now = front ? NSDate.date.timeIntervalSince1970 : 0;
+    tellExtension(^(NSMutableDictionary *told) { told[@"front"] = @(now); });
+}
 void PVUNoticeDone(long long gid) {
     if (gid <= 0) return;
     double now = NSDate.date.timeIntervalSince1970;
@@ -103,6 +107,17 @@ static void importPushed(void) {
             if ([NSFileManager.defaultManager fileExistsAtPath:at.path]) [PVKeep adopt:at media:media];
             [PVAntiRecall.shared notePushedMedia:media text:[e[@"cover"] boolValue] ? @"chỉ còn ảnh bìa của video" : @""
                 from:[e[@"name"] isKindOfClass:NSString.class] ? e[@"name"] : @"" globalId:[e[@"gid"] longLongValue] at:[e[@"ts"] doubleValue]];
+            continue;
+        }
+        if ([kind isKindOfClass:NSString.class] && [e[@"url"] isKindOfClass:NSString.class] && [e[@"url"] length]) {
+            // Not brought down in time, but its address is known.
+            NSDictionary *media = @{ @"id": [NSString stringWithFormat:@"%lld-0", [e[@"gid"] longLongValue]], @"kind": kind, @"type": @0, @"ext": @"", @"url": e[@"url"], @"path": @"", @"bytes": @0 };
+            [PVAntiRecall.shared notePushedMedia:media text:@"" from:[e[@"name"] isKindOfClass:NSString.class] ? e[@"name"] : @"" globalId:[e[@"gid"] longLongValue] at:[e[@"ts"] doubleValue]];
+            continue;
+        }
+        if ([kind isKindOfClass:NSString.class]) {
+            NSDictionary *words = @{ @"photo": @"[Hình ảnh]", @"video": @"[Video]", @"voice": @"[Tin nhắn thoại]", @"gif": @"[GIF]", @"sticker": @"[Sticker]" };
+            [PVAntiRecall.shared notePushedText:words[kind] ?: e[@"text"] from:[e[@"name"] isKindOfClass:NSString.class] ? e[@"name"] : @"" globalId:[e[@"gid"] longLongValue] at:[e[@"ts"] doubleValue]];
             continue;
         }
         [PVAntiRecall.shared notePushedText:e[@"text"] from:[e[@"name"] isKindOfClass:NSString.class] ? e[@"name"] : @""

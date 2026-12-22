@@ -47,6 +47,8 @@ extern NSString *const PVRecallDidChange;
 - (void)noteCell:(UIView *)cell item:(id)talkTableItem;
 - (void)decorateCell:(UIView *)cell;
 - (void)restoreCell:(UIView *)cell;
+/// A sticker taken back is a dark tile of Zalo's: the sticker itself is laid over it.
+- (void)decorateSticker:(UIView *)cell item:(id)stickerItem;
 
 + (UIViewController *)archiveController;
 + (NSString *)previewOf:(NSDictionary *)record;

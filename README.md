@@ -12,6 +12,14 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.51
+
+- **Chống thu hồi khi đã tắt Zalo:** nhận ra ảnh, video, GIF và sticker theo mã loại tin của Zalo thay vì theo chữ trong thông báo. Chưa kịp tải lúc đó thì tải lại từ cùng địa chỉ khi mở Zalo.
+- Sticker bị thu hồi hiện lại ngay trong ô của nó, chạm để xem lớn.
+- **Mỗi tin một thông báo:** bỏ thông báo thứ hai khi Zalo đã báo tin đó rồi, và không còn dải "Bạn có thông báo mới" lúc đang mở Zalo.
+- Nút cặp tự nhích lên khi bàn phím mở.
+- Sửa một lỗi của Zalỏ có thể làm văng app khi gửi ảnh, video, tệp.
+
 ## Bản 3.35.50
 
 - **Nút dịch ở ô nhập gọn lại:** còn một viên nhỏ ghi tên thứ tiếng. Chạm vào chữ để dịch, chạm mũi tên để đổi tiếng.

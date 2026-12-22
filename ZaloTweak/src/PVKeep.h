@@ -22,6 +22,8 @@ typedef NS_ENUM(NSInteger, PVKeepMode) {
 + (NSString *)labelOf:(NSDictionary *)media;
 /// Looks at the network from now on, so that the first message does not find it unknown.
 + (void)start;
+/// The server Zalo takes sticker pictures from; empty when it does not say.
++ (NSString *)stickerHost;
 /// A message has just arrived or come into view: set its file aside, once.
 + (void)arrived:(id)chatEntity media:(NSDictionary *)media;
 /// A file the notification extension saved while Zalo was closed; it moves in with the others.

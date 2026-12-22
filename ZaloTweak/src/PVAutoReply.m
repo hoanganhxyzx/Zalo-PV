@@ -302,6 +302,11 @@ static void PVWrappedWillPresent(id self, SEL _cmd, UNUserNotificationCenter *ce
         }
         return;
     }
+    // Silenced by the extension and about to be taken away again: never a strip on the screen.
+    if (notification.request.content.userInfo[@"pvquiet"]) {
+        if (completionHandler) completionHandler(UNNotificationPresentationOptionNone);
+        return;
+    }
     if ([ident hasPrefix:@"pv.msg."]) {
         if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
             PVLog(@"notify: present msg");
@@ -439,6 +444,7 @@ static BOOL PVIsGenericPushBody(NSString *body) { return PVIsGenericNotice(body)
 // connection) alive while it is in the background. Music in other apps keeps
 // playing; nothing shows on the lock screen.
 - (void)enteredBackground {
+    PVUNoticeFront(NO);
     _ticked = nil; _mute = 0;
     if (!self.keepAlive || [self inCall]) return;
     [self startSilence];
@@ -477,6 +483,7 @@ static BOOL PVIsGenericPushBody(NSString *body) { return PVIsGenericNotice(body)
 }
 - (void)becameActive {
     _honest = NO;
+    PVUNoticeFront(YES);
     PVUNoticeAwake(NO);
     [self stopSilence];
     [PVAutoReply checkPermission];

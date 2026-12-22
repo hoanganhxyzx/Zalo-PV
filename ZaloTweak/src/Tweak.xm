@@ -710,10 +710,11 @@ static BOOL gMenuOpening;
     gMenuOpening = NO;
     return menu;
 }
-- (void)updateActions:(id)actions {
+- (BOOL)updateActions:(id)actions {
     gMenuOpening = YES;
-    %orig;
+    BOOL changed = %orig;
     gMenuOpening = NO;
+    return changed;
 }
 // Zalo works out single insertions from its own list of actions, which does not know ours.
 // Given the same action twice it gives up on that and reloads the lot, which is always right.
@@ -1738,6 +1739,13 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 - (void)hideWithCompletion:(id)done { PVXGlassCount((UIView *)self, NO); %orig; }
 %end
 
+%hook StickerTableItemCell
+- (void)updateRecallViewWithStickerItem:(id)item {
+    %orig;
+    [PVAntiRecall.shared decorateSticker:(UIView *)self item:item];
+}
+%end
+
 %hook ALChatTableItemCell
 - (void)applyMenuButtonImageConfigNormal:(id)normal highlighted:(id)pressed selected:(id)chosen {
     PVGlassBubblePlan(normal);
@@ -1778,12 +1786,16 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
     NSString *path = [(id)self respondsToSelector:NSSelectorFromString(@"localFilePath")] ? ((id (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"localFilePath")) : nil;
     return [path isKindOfClass:NSString.class] && [path containsString:@"/PVVoice/"] ? MAX(left, 90) : left;
 }
-- (id)getDataFilePathForChat:(id)chat {
+// Despite its name it gives nothing back: it writes the path into the model. Taken for an
+// object, what happened to be left in the register was kept and let go again on every
+// photo, video and file sent, which can end the app.
+- (void)getDataFilePathForChat:(id)chat {
+    %orig;
     NSString *mine = PVXVoiceFile(chat);
-    if (!mine) return %orig;
+    if (!mine) return;
     PVLog(@"voice: upload path used");
     PVXVoiceOnItsWay(chat, mine);
-    return mine;
+    @try { [(NSObject *)self setValue:mine forKey:@"localFilePath"]; } @catch (NSException *e) {}
 }
 %end
 // Zalo's list of accounts is short by a setting of its own. Room for a few more.

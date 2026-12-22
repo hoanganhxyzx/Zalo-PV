@@ -73,6 +73,10 @@ void keepCheck(void (^done)(NSString *wrong)) {
     if (found.count != 2 || ![found[0][@"url"] isEqual:@"https://a/full.jpg"] || ![found[1][@"url"] isEqual:@"https://a/cover.jpg"]) { done([@"push addresses: " stringByAppendingString:found.description]); return; }
     if (PVPushNumber(@{ @"message": @{ @"msgId": @"77" } }, @[ @"msgId" ], 0) != 77) { done(@"push number"); return; }
     if (![PVPushKind(@"Lan: [Hình ảnh] đẹp") isEqual:@"photo"] || PVPushKind(@"xem video nhé")) { done(@"push kind"); return; }
+    // By Zalo's number, whatever the words are; a receipt address is never opened; a sticker by its numbers.
+    if (![PVPushKindOfType(32) isEqual:@"photo"] || ![PVPushKindOfType(44) isEqual:@"video"] || ![PVPushKindOfType(49) isEqual:@"gif"] || PVPushKindOfType(1)) { done(@"push type"); return; }
+    if (PVPushMedia(@[ @{ @"ack_url": @"https://a/ack" } ]).count) { done(@"receipt address taken for a file"); return; }
+    if (![PVPushSticker(@{ @"message": @{ @"msgId": @"77", @"extData": @{ @"content": @{ @"params": @"{\"id\":23311,\"catId\":10}" } } } }, 0) isEqual:@"23311"] || PVPushSticker(@{ @"id": @5 }, 0)) { done(@"push sticker"); return; }
     if (!PVIsGenericNotice(@"Bạn có tin nhắn mới\u200b") || !PVIsGenericNotice(@"Bạn có thông báo mới") || PVIsGenericNotice(@"Bạn có rảnh không?")) { done(@"wordless notice"); return; }
     [PVKeep start];
     TestChat *film = chat(41, 9, @"film.mp4");

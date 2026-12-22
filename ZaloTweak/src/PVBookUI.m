@@ -841,6 +841,11 @@ static UIView *PVFloatHost(UIViewController *chat) {
     PVFloatButton *b = objc_getAssociatedObject(chat, &kFloatKey);
     BOOL want = [NSUserDefaults.standardUserDefaults boolForKey:PVBizKeyFloatButton];
     if (!want) { [b removeFromSuperview]; return; }
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        for (NSNotificationName name in @[ UIKeyboardWillChangeFrameNotification, UIKeyboardDidChangeFrameNotification, UIKeyboardDidShowNotification, UIKeyboardWillHideNotification, UITextViewTextDidBeginEditingNotification ])
+            [NSNotificationCenter.defaultCenter addObserver:PVBookUI.class selector:@selector(keyboardMoved:) name:name object:nil];
+    });
     if (!b) { b = [PVFloatButton new]; objc_setAssociatedObject(chat, &kFloatKey, b, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     UIView *host = PVFloatHost(chat);
     if (!host) return;
@@ -859,6 +864,14 @@ static UIView *PVFloatHost(UIViewController *chat) {
         PVFloatButton *b = PVChat.current ? objc_getAssociatedObject(PVChat.current, &kFloatKey) : nil;
         if (b.window) [b placeIfNeeded];
     });
+}
+// The keyboard can carry the message field along without Zalo setting its place again, and
+// then nothing told the button to get out of the way. Asked at the start, and while it moves.
++ (void)keyboardMoved:(NSNotification *)note {
+    if (!PVChat.current) return;
+    [self floatButtonMakeRoom];
+    for (NSNumber *wait in @[ @.08, @.2, @.35, @.6 ])
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [PVBookUI floatButtonMakeRoom]; });
 }
 + (void)detachFloatButtonFrom:(UIViewController *)chat {
     PVFloatButton *b = objc_getAssociatedObject(chat, &kFloatKey);

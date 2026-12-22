@@ -6,6 +6,7 @@
 #import "PVBookUI.h"
 #import "PVCallGuard.h"
 #import "../../ZaloCompat/PVFileKind.h"
+#import "../../ZaloCompat/PVPushMedia.h"
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <ImageIO/ImageIO.h>
@@ -73,7 +74,7 @@ static void watchNetwork(void) {
 static BOOL fits(NSString *kind, NSString *is) {
     static NSDictionary *ok; static dispatch_once_t once;
     dispatch_once(&once, ^{ ok = @{ @"photo": @[ @"jpg", @"png", @"gif", @"webp", @"jxl", @"heic" ], @"gif": @[ @"gif", @"webp", @"mp4", @"png", @"jpg" ],
-                                    @"video": @[ @"mp4", @"mov" ], @"voice": @[ @"amr", @"aac", @"m4a", @"mp3", @"mp4", @"caf", @"wav" ] }; });
+                                    @"sticker": @[ @"png", @"webp", @"gif", @"jpg" ], @"video": @[ @"mp4", @"mov" ], @"voice": @[ @"amr", @"aac", @"m4a", @"mp3", @"mp4", @"caf", @"wav" ] }; });
     return is && [ok[kind] containsObject:is];
 }
 static NSString *waiting(NSString *ident) {      // name of the copy set aside, on the files queue
@@ -170,12 +171,27 @@ static void bring(id chat, NSDictionary *m, void (^done)(BOOL ok, NSString *how)
     void (^link)(void (^)(void)) = ^(void (^otherwise)(void)) {
         direct(m, ^(NSString *path) { if (setAside(m, path)) done(YES, @"link"); else otherwise(); });
     };
+    // A sticker is a small public picture: straight from its address, or from the other one.
+    if ([m[@"kind"] isEqualToString:@"sticker"]) {
+        link(^{
+            NSMutableDictionary *n = [m mutableCopy]; n[@"url"] = m[@"other"] ?: @"";
+            direct(n, ^(NSString *path) { BOOL ok = setAside(m, path); done(ok, ok ? @"link" : @"none"); });
+        });
+        return;
+    }
     // With the message at hand Zalo can also open locked files; with the address alone the plain way is the sure one.
     if (chat) zalo(^{ link(^{ done(NO, @"none"); }); });
     else link(^{ zalo(^{ done(NO, @"none"); }); });
 }
 
 @implementation PVKeep
+
++ (NSString *)stickerHost {
+    Class c = NSClassFromString(@"FeatureManager");
+    SEL shared = NSSelectorFromString(@"sharedFeatureManager"), host = NSSelectorFromString(@"stickerDownloadDomain");
+    id m = [c respondsToSelector:shared] ? ((id (*)(id, SEL))objc_msgSend)(c, shared) : nil;
+    return [m respondsToSelector:host] ? str(((id (*)(id, SEL))objc_msgSend)(m, host)) : @"";
+}
 
 + (NSDictionary *)describe:(id)e {
     if (![e respondsToSelector:NSSelectorFromString(@"mediatype")]) return nil;
@@ -198,9 +214,17 @@ static void bring(id chat, NSDictionary *m, void (^done)(BOOL ok, NSString *how)
             if (!name.length && !phone.length) return nil;
             return @{ @"kind": @"card", @"name": name, @"phone": phone, @"note": note, @"uid": clean(str(val(rich, @"contactId")), 40), @"url": clean(str(val(rich, @"thumb")), 1500) };
         }
-        if (!kind) return nil;
         long long gid = [val(e, @"globalId") longLongValue], cid = [val(e, @"clientId") longLongValue];
         if (gid <= 0 && cid <= 0) return nil;
+        // A sticker, also one already taken back (36, 54): its number stays in the message.
+        if (type == 7 || type == 10 || type == 36 || type == 54) {
+            long long number = [str(val(rich, @"eId")) longLongValue];
+            if (number <= 0) return nil;
+            NSArray *two = PVStickerAddresses([self stickerHost], [NSString stringWithFormat:@"%lld", number]);
+            return @{ @"id": [NSString stringWithFormat:@"%lld-%lld", gid, cid], @"kind": @"sticker", @"type": @(type), @"ext": @"", @"path": @"", @"bytes": @0,
+                      @"url": two[0], @"other": two[1] };
+        }
+        if (!kind) return nil;
         Class loader = NSClassFromString(@"ZAChatSharingDownloader");
         SEL address = NSSelectorFromString(@"origLinkDownloadWithChat:"), ending = NSSelectorFromString(@"fileExtensionWithChat:");
         NSString *url = [loader respondsToSelector:address] ? str(((id (*)(id, SEL, id))objc_msgSend)(loader, address, e)) : @"";
@@ -219,7 +243,7 @@ static void bring(id chat, NSDictionary *m, void (^done)(BOOL ok, NSString *how)
         for (NSString *p in @[ m[@"name"] ?: @"", m[@"phone"] ?: @"" ]) if (p.length) [parts addObject:p];
         return [@"Danh thiếp: " stringByAppendingString:[parts componentsJoinedByString:@" · "]];
     }
-    return [k isEqualToString:@"photo"] ? @"Ảnh" : [k isEqualToString:@"video"] ? @"Video" : [k isEqualToString:@"voice"] ? @"Tin thoại" : @"Ảnh động";
+    return [k isEqualToString:@"photo"] ? @"Ảnh" : [k isEqualToString:@"video"] ? @"Video" : [k isEqualToString:@"voice"] ? @"Tin thoại" : [k isEqualToString:@"sticker"] ? @"Sticker" : @"Ảnh động";
 }
 
 #pragma mark - Setting aside, keeping
@@ -245,7 +269,7 @@ static BOOL allowed(NSDictionary *m) {
 + (void)start { watchNetwork(); }
 + (void)arrived:(id)chat media:(NSDictionary *)m {
     NSString *ident = m[@"id"];
-    if (![ident length]) return;
+    if (![ident length] || [m[@"kind"] isEqualToString:@"sticker"]) return;   // a sticker's address stays good: fetched only once recalled
     // Called for every sight of a message: each one is taken care of once.
     static NSMutableSet *seen; static dispatch_once_t once;
     dispatch_once(&once, ^{ seen = [NSMutableSet set]; });
