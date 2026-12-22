@@ -12,6 +12,10 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.29
+
+- **Gửi giọng nói** dễ tìm hơn: đứng đầu menu của nút cam trong chat, và thành ô lớn trong menu Zalỏ Business khi đang mở chat. Chọn video hoặc tệp âm thanh, Zalỏ lấy tiếng gửi thành tin thoại.
+
 ## Bản 3.35.28
 
 - **Không lưu lịch sử tìm kiếm:** bật trong Riêng tư. Tìm gì cũng không ghi lại, và ẩn cả những mục đã tìm trước đó.

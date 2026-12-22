@@ -9,6 +9,7 @@
 
 #import "PVTile.h"
 #import "PVMenu.h"
+#import "PVVoice.h"
 #import "PVStyle.h"
 #import "PVCallUI.h"
 #import "PVShare.h"
@@ -27,7 +28,7 @@
 #import "PVExtras.h"
 #import "PVUtility.h"
 
-NSString *PVVersion(void) { return @"3.35.28"; }
+NSString *PVVersion(void) { return @"3.35.29"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -626,6 +627,13 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
         NSMutableArray *now = [NSMutableArray arrayWithObjects:
             go(@"Gửi mẫu", @"text.bubble.fill", PVToneBlue, nil, ^{ return [PVBookUI templatesControllerPicking:YES]; }),
             go(@"Gửi sản phẩm", @"shippingbox.fill", PVToneTeal, nil, ^{ return [PVBizPlus catalogControllerPicking:YES]; }), nil];
+        UIViewController *chat = PVChat.current;
+        if ([PVVoice canSendFrom:chat]) {
+            __weak UIViewController *open = chat;
+            [now insertObject:[PVMenuItem row:@"Gửi giọng nói" symbol:@"waveform" tone:PVTonePink value:@"video, nhạc" tap:^(UIView *from) {
+                [weak dismissViewControllerAnimated:YES completion:^{ if (open) [PVVoice offerFrom:open]; }];
+            }] atIndex:0];
+        }
         if (!PVChat.isGroup) [now addObject:go(cust ? @"Hồ sơ khách" : @"Lưu khách", cust ? @"person.text.rectangle.fill" : @"person.badge.plus", PVToneOrange, nil, ^{ return [PVBookUI controllerForCurrentChat]; })];
         [all addObject:[PVMenuSection title:[@"Đang chat: " stringByAppendingString:PVChat.displayName ?: @""] style:PVMenuShortcuts items:now footer:nil]];
     }

@@ -778,16 +778,16 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
     NSMutableDictionary *cust = [PVBook.shared customerForZid:thread];
     NSString *name = cust[@"name"] ?: PVChat.displayName;
     UIAlertController *s = [UIAlertController alertControllerWithTitle:name ?: @"Zalỏ Business" message:cust ? [cust[@"tags"] componentsJoinedByString:@" · "] : nil preferredStyle:UIAlertControllerStyleActionSheet];
+    UIViewController *chat = PVChat.current;
+    if ([PVVoice canSendFrom:chat])
+        [s addAction:[UIAlertAction actionWithTitle:@"Gửi video, tệp âm thanh thành giọng nói" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            [PVVoice offerFrom:chat];
+        }]];
     [s addAction:[UIAlertAction actionWithTitle:@"Mẫu trả lời nhanh" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
         PVTemplatesController *tc = [PVTemplatesController new];
         tc.picking = YES; tc.name = name;
         [PVBizTop() presentViewController:[[UINavigationController alloc] initWithRootViewController:tc] animated:YES completion:nil];
     }]];
-    UIViewController *chat = PVChat.current;
-    if ([PVVoice canSendFrom:chat])
-        [s addAction:[UIAlertAction actionWithTitle:@"Gửi video/âm thanh thành tin thoại" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
-            [PVVoice offerFrom:chat];
-        }]];
     if (thread.length)
         [s addAction:[UIAlertAction actionWithTitle:@"Gửi sản phẩm" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
             [PVBizTop() presentViewController:[[UINavigationController alloc] initWithRootViewController:[PVBizPlus catalogControllerPicking:YES]] animated:YES completion:nil];
