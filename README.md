@@ -12,6 +12,16 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.28
+
+- **Không lưu lịch sử tìm kiếm:** bật trong Riêng tư. Tìm gì cũng không ghi lại, và ẩn cả những mục đã tìm trước đó.
+- **Tắt kính lúp đỏ:** kính lúp đỏ là dấu Zalo báo có tin mới ở trò chuyện ẩn. Bật mục này thì nó giữ màu bình thường.
+- **Im lặng với trò chuyện ẩn:** hai công tắc riêng cho tin nhắn (không thông báo, không kêu) và cuộc gọi (không đổ chuông, không hiện màn hình gọi). Tin và cuộc gọi nhỡ vẫn nằm trong trò chuyện ẩn. Thông báo khi ở nền của Zalỏ cũng thôi hiện tên và nội dung của trò chuyện ẩn.
+- **Làm tối nền bằng thanh kéo** từ Tắt tới 90%, có ảnh xem thử và đổi ngay khi kéo. Thay cho hai công tắc cũ.
+- **Thêm kính:** ba nút khi vuốt ngang (Thêm, Xóa, Chưa đọc), số tin chưa đọc màu xám, chuông tắt tiếng, ghim, chân ô trạng thái, nút Nhạc/Album khi đăng bài, ô Chụp ảnh.
+- **Sửa giao diện Zalỏ:** các thẻ không còn tràn sát mép màn hình, dòng ghi chú xuống hàng đầy đủ, biểu tượng ở lưới Bán hàng thẳng hàng.
+- **Sửa nền:** hết nháy đen khi gõ trong tìm kiếm Cài đặt, nền ở tab Danh bạ đi theo màn hình ngay khi đổi tab, danh sách mờ dần ở mép trên và dưới.
+
 ## Bản 3.35.27
 
 - **Menu Zalỏ Business làm lại:** sáu ô bật tắt lớn ở trên cùng, mục Bán hàng thành lưới biểu tượng, phần còn lại chia nhóm ngắn với chữ to và màu riêng cho từng loại.

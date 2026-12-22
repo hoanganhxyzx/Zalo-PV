@@ -110,7 +110,7 @@ void PVInkUse(UIImage *wallpaper, UITraitCollection *traits, BOOL dimmed) {
 // 1 grey, 2 Zalo's blue, 0 anything else.
 static int toneOf(UIColor *color, CGFloat *level) {
     CGFloat r=0,g=0,b=0,a=0;
-    if (![color getRed:&r green:&g blue:&b alpha:&a] || a < .6) return 0;
+    if (![color getRed:&r green:&g blue:&b alpha:&a] || a < .3) return 0;
     CGFloat mx = MAX(r,MAX(g,b)), mn = MIN(r,MIN(g,b)), mid = (r+g+b)/3;
     if (level) *level = mid;
     if (mx-mn < .1) return mid > .28 && mid < .76 ? 1 : 0;
@@ -332,6 +332,36 @@ void PVInkTabs(UITabBar *bar) {
     objc_setAssociatedObject(bar.standardAppearance,&lookKey,gInk,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+// Words that carry their colour in the text itself (the last message in the chat list).
+void PVInkLabel(UIView *view) {
+    if (!gInk || !view) return;
+    if (![view isKindOfClass:UILabel.class]) {
+        // Zalo's newer rows wrap the label in two views of their own.
+        for (UIView *sub in view.subviews) PVInkLabel(sub);
+        return;
+    }
+    UILabel *label = (UILabel *)view;
+    NSAttributedString *text = label.attributedText;
+    if (!text.length || objc_getAssociatedObject(label,&wordKey) == text) return;
+    NSMutableAttributedString *next = nil;
+    for (NSString *key in @[ NSForegroundColorAttributeName, (id)kCTForegroundColorAttributeName ]) {
+        __block NSMutableAttributedString *made = next;
+        [text enumerateAttribute:key inRange:NSMakeRange(0,text.length) options:0 usingBlock:^(id raw, NSRange range, BOOL *stop) {
+            BOOL plain = raw && ![raw isKindOfClass:UIColor.class] && CFGetTypeID((__bridge CFTypeRef)raw) == CGColorGetTypeID();
+            UIColor *color = plain ? [UIColor colorWithCGColor:(__bridge CGColorRef)raw] : raw;
+            if (![color isKindOfClass:UIColor.class]) return;
+            if ([color isEqual:gSoft] || [color isEqual:gFaint]) return;   // done before
+            UIColor *want = PVInkWord(color);
+            if (want == color || [want isEqual:color]) return;
+            if (!made) made = [text mutableCopy];
+            [made addAttribute:key value:plain ? (__bridge id)want.CGColor : want range:range];
+        }];
+        next = made;
+    }
+    if (next) label.attributedText = next;
+    objc_setAssociatedObject(label,&wordKey,label.attributedText,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 UIImage *PVInkWithoutPlate(UIImage *image) {
     id known = image ? objc_getAssociatedObject(image,&plateKey) : nil;
     if (known) return [known isKindOfClass:UIImage.class] ? known : nil;
@@ -340,7 +370,7 @@ UIImage *PVInkWithoutPlate(UIImage *image) {
     int n = b.w*b.h, solid = 0, bins[16] = {0}, x0 = b.w, x1 = -1, y0 = b.h, y1 = -1;
     for (int i = 0; i < n; i++) {
         unsigned char *p = b.px+4*i;
-        if (p[3] < 160) continue;
+        if (p[3] < 70) continue;
         solid++;
         x0 = MIN(x0,i%b.w); x1 = MAX(x1,i%b.w); y0 = MIN(y0,i/b.w); y1 = MAX(y1,i/b.w);
         bins[MIN(15,(p[0]+p[1]+p[2])*16/(3*p[3]+1))]++;
@@ -350,7 +380,7 @@ UIImage *PVInkWithoutPlate(UIImage *image) {
     float plate[3] = {0}, count = 0, far = 0;
     for (int i = 0; i < n; i++) {
         unsigned char *p = b.px+4*i;
-        if (p[3] < 160 || MIN(15,(p[0]+p[1]+p[2])*16/(3*p[3]+1)) != top) continue;
+        if (p[3] < 70 || MIN(15,(p[0]+p[1]+p[2])*16/(3*p[3]+1)) != top) continue;
         for (int c = 0; c < 3; c++) plate[c] += p[c]/(float)p[3];
         count++;
     }
@@ -362,7 +392,7 @@ UIImage *PVInkWithoutPlate(UIImage *image) {
     if (round) {
         for (int i = 0; i < n; i++) {
             unsigned char *p = b.px+4*i;
-            if (p[3] < 160) continue;
+            if (p[3] < 70) continue;
             for (int c = 0; c < 3; c++) far = fmaxf(far,fabsf(p[c]/(float)p[3]-plate[c]));
         }
         for (int i = 0; i < n; i++) {

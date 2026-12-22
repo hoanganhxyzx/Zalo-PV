@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "PVMenu.h"
 #import "PVTile.h"
+#import <objc/runtime.h>
 
 static UIColor *PVRGBHex(unsigned rgb) {
     return [UIColor colorWithRed:((rgb >> 16) & 255) / 255.0 green:((rgb >> 8) & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1];
@@ -26,6 +27,11 @@ UIImage *PVToneTile(NSString *symbol, PVTone tone) {
 + (instancetype)toggle:(NSString *)title symbol:(NSString *)symbol tone:(PVTone)tone detail:(NSString *)detail isOn:(BOOL (^)(void))isOn flip:(void (^)(BOOL))flip {
     PVMenuItem *i = [self new];
     i.title = title; i.symbol = symbol; i.tone = tone; i.detail = detail; i.isOn = isOn; i.flip = flip;
+    return i;
+}
++ (instancetype)slider:(NSString *)title symbol:(NSString *)symbol tone:(PVTone)tone level:(double (^)(void))level slide:(void (^)(double, BOOL))slide {
+    PVMenuItem *i = [self new];
+    i.title = title; i.symbol = symbol; i.tone = tone; i.level = level; i.slide = slide; i.most = 1;
     return i;
 }
 @end
@@ -81,7 +87,8 @@ UIImage *PVToneTile(NSString *symbol, PVTone tone) {
         [_icon.widthAnchor constraintEqualToConstant:side], [_icon.heightAnchor constraintEqualToConstant:side],
         [all.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:shortcut ? 4 : 11],
         [all.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:shortcut ? -4 : -8],
-        [all.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
+        // Icons of one line stand level, whether the name below takes one line or two.
+        shortcut ? [all.topAnchor constraintEqualToAnchor:self.topAnchor constant:11] : [all.centerYAnchor constraintEqualToAnchor:self.centerYAnchor],
         [self.heightAnchor constraintGreaterThanOrEqualToConstant:shortcut ? 98 : 68],
         [all.topAnchor constraintGreaterThanOrEqualToAnchor:self.topAnchor constant:8],
         [all.bottomAnchor constraintLessThanOrEqualToAnchor:self.bottomAnchor constant:-8],
@@ -211,6 +218,158 @@ UIImage *PVToneTile(NSString *symbol, PVTone tone) {
 }
 @end
 
+// A slider, with a strip of the wallpaper above it that shows the result at once.
+@interface PVMenuSlideCell : UITableViewCell
+@end
+@implementation PVMenuSlideCell { PVMenuItem *_item; UIView *_shade; UILabel *_value; }
+- (void)fill:(PVMenuItem *)item {
+    _item = item;
+    self.selectionStyle = UITableViewCellSelectionStyleNone;
+    UIImageView *icon = [[UIImageView alloc] initWithImage:PVToneTile(item.symbol, item.tone)];
+    icon.contentMode = UIViewContentModeScaleAspectFit;
+    UILabel *title = [UILabel new];
+    title.text = item.title; title.font = [UIFont systemFontOfSize:18 weight:UIFontWeightMedium];
+    _value = [UILabel new];
+    _value.font = [UIFont monospacedDigitSystemFontOfSize:16 weight:UIFontWeightRegular];
+    _value.textColor = UIColor.secondaryLabelColor;
+    [_value setContentHuggingPriority:800 forAxis:UILayoutConstraintAxisHorizontal];
+    UIStackView *head = [[UIStackView alloc] initWithArrangedSubviews:@[ icon, title, _value ]];
+    head.spacing = 13; head.alignment = UIStackViewAlignmentCenter;
+    UISlider *slider = [UISlider new];
+    slider.maximumValue = item.most;
+    slider.value = item.level();
+    slider.minimumTrackTintColor = PVToneTop(PVToneOrange);
+    slider.accessibilityLabel = item.title;
+    [slider addTarget:self action:@selector(moved:) forControlEvents:UIControlEventValueChanged];
+    [slider addTarget:self action:@selector(ended:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+    UIStackView *all = [[UIStackView alloc] initWithArrangedSubviews:@[ head ]];
+    all.axis = UILayoutConstraintAxisVertical; all.spacing = 11;
+    if (item.picture) {
+        UIImageView *view = [[UIImageView alloc] initWithImage:item.picture];
+        view.contentMode = UIViewContentModeScaleAspectFill;
+        view.clipsToBounds = YES;
+        view.layer.cornerRadius = 14; view.layer.cornerCurve = kCACornerCurveContinuous;
+        [view setContentCompressionResistancePriority:1 forAxis:UILayoutConstraintAxisHorizontal];
+        [view setContentCompressionResistancePriority:1 forAxis:UILayoutConstraintAxisVertical];
+        _shade = [[UIView alloc] initWithFrame:view.bounds];
+        _shade.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [view addSubview:_shade];
+        UILabel *words = [UILabel new];
+        words.text = @"Chữ trên nền sẽ trông như thế này";
+        words.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+        words.textAlignment = NSTextAlignmentCenter;
+        words.adjustsFontSizeToFitWidth = YES;
+        words.translatesAutoresizingMaskIntoConstraints = NO;
+        [view addSubview:words];
+        [NSLayoutConstraint activateConstraints:@[
+            [view.heightAnchor constraintEqualToConstant:104],
+            [words.leadingAnchor constraintEqualToAnchor:view.leadingAnchor constant:12],
+            [words.trailingAnchor constraintEqualToAnchor:view.trailingAnchor constant:-12],
+            [words.centerYAnchor constraintEqualToAnchor:view.centerYAnchor],
+        ]];
+        [all addArrangedSubview:view];
+    }
+    [all addArrangedSubview:slider];
+    all.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.contentView addSubview:all];
+    NSLayoutConstraint *end = [all.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-12];
+    end.priority = 999;
+    [NSLayoutConstraint activateConstraints:@[
+        [icon.widthAnchor constraintEqualToConstant:32], [icon.heightAnchor constraintEqualToConstant:32],
+        [all.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
+        [all.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
+        [all.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:12], end,
+    ]];
+    self.separatorInset = UIEdgeInsetsMake(0, 61, 0, 0);
+    [self show:slider.value];
+}
+- (void)show:(double)level {
+    _value.text = level < .01 ? @"Tắt" : [NSString stringWithFormat:@"%.0f%%", level * 100];
+    if (_item.shade) _shade.backgroundColor = _item.shade(level);
+}
+- (void)moved:(UISlider *)slider { [self show:slider.value]; if (_item.slide) _item.slide(slider.value, NO); }
+- (void)ended:(UISlider *)slider { if (_item.slide) _item.slide(slider.value, YES); }
+@end
+
+#pragma mark - Titles and notes of a section
+
+CGFloat PVPageInset(UITableView *table) { return table.style == UITableViewStyleInsetGrouped ? MAX(16, MIN(24, table.layoutMargins.left)) : 0; }
+
+// The system's own footer came out as one long line cut off at the edge of the screen.
+// These lay their words out themselves, inside the card's edges.
+@interface PVMenuNote : UIView
+@end
+@implementation PVMenuNote { UILabel *_label; BOOL _title; }
++ (UIFont *)font:(BOOL)title { return title ? [UIFont systemFontOfSize:17 weight:UIFontWeightBold] : [UIFont systemFontOfSize:14]; }
++ (CGFloat)side:(UITableView *)table { return PVPageInset(table) + 18; }
++ (CGFloat)heightOf:(NSString *)text title:(BOOL)title in:(UITableView *)table {
+    CGFloat width = table.bounds.size.width > 100 ? table.bounds.size.width : UIScreen.mainScreen.bounds.size.width;
+    UILabel *probe = [UILabel new];
+    probe.numberOfLines = 0; probe.font = [self font:title]; probe.text = text;
+    return ceil([probe sizeThatFits:CGSizeMake(width - 2 * [self side:table], CGFLOAT_MAX)].height) + (title ? 24 : 18);
+}
+- (instancetype)initWithText:(NSString *)text title:(BOOL)title {
+    if ((self = [super initWithFrame:CGRectZero])) {
+        _title = title;
+        _label = [UILabel new];
+        _label.numberOfLines = 0;
+        _label.font = [PVMenuNote font:title];
+        _label.textColor = title ? UIColor.labelColor : UIColor.secondaryLabelColor;
+        _label.text = text;
+        if (title) _label.accessibilityTraits = UIAccessibilityTraitHeader;
+        [self addSubview:_label];
+    }
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    UIView *up = self.superview;
+    while (up && ![up isKindOfClass:UITableView.class]) up = up.superview;
+    UITableView *table = (UITableView *)up;
+    if (!table) return;
+    // Measured from the table: where the view itself starts differs between systems.
+    CGFloat side = [PVMenuNote side:table], x = side - [self convertPoint:CGPointZero toView:table].x;
+    CGFloat width = table.bounds.size.width - 2 * side, height = ceil([_label sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)].height);
+    _label.frame = CGRectMake(x, _title ? self.bounds.size.height - height - 8 : 8, width, height);
+}
+@end
+static NSString *PVNoteText(id page, UITableView *table, NSInteger section, BOOL title) {
+    SEL ask = title ? @selector(tableView:titleForHeaderInSection:) : @selector(tableView:titleForFooterInSection:);
+    if (![page respondsToSelector:ask]) return nil;
+    NSString *text = title ? [page tableView:table titleForHeaderInSection:section] : [page tableView:table titleForFooterInSection:section];
+    return text.length ? text : nil;
+}
+static UIView *PVNoteHeader(id page, SEL _cmd, UITableView *table, NSInteger section) {
+    NSString *text = PVNoteText(page, table, section, YES);
+    return text ? [[PVMenuNote alloc] initWithText:text title:YES] : nil;
+}
+static UIView *PVNoteFooter(id page, SEL _cmd, UITableView *table, NSInteger section) {
+    NSString *text = PVNoteText(page, table, section, NO);
+    return text ? [[PVMenuNote alloc] initWithText:text title:NO] : nil;
+}
+static CGFloat PVNoteHeaderHeight(id page, SEL _cmd, UITableView *table, NSInteger section) {
+    NSString *text = PVNoteText(page, table, section, YES);
+    return text ? [PVMenuNote heightOf:text title:YES in:table] : section ? 14 : 10;
+}
+static CGFloat PVNoteFooterHeight(id page, SEL _cmd, UITableView *table, NSInteger section) {
+    NSString *text = PVNoteText(page, table, section, NO);
+    return text ? [PVMenuNote heightOf:text title:NO in:table] : 8;
+}
+// The same titles and notes on every page of Zalỏ, whichever file it lives in.
+__attribute__((constructor)) static void PVNoteEverywhere(void) {
+    for (NSString *name in @[ @"PVMenuController", @"PVRecallController", @"PVHoursController", @"PVProductEditController", @"PVCatalogController",
+                              @"PVBroadcastController", @"PVStatsController", @"PVApptEditController", @"PVTagsController", @"PVTemplatesController",
+                              @"PVCustomerController", @"PVCustomersController", @"PVApptsController", @"PVRecordsController", @"PVAutoReplyController",
+                              @"PVFontController", @"PVVideosController", @"PVThemeController" ]) {
+        Class page = NSClassFromString(name);
+        if (!page) continue;
+        class_addMethod(page, @selector(tableView:viewForHeaderInSection:), (IMP)PVNoteHeader, "@@:@q");
+        class_addMethod(page, @selector(tableView:viewForFooterInSection:), (IMP)PVNoteFooter, "@@:@q");
+        class_addMethod(page, @selector(tableView:heightForHeaderInSection:), (IMP)PVNoteHeaderHeight, "d@:@q");
+        class_addMethod(page, @selector(tableView:heightForFooterInSection:), (IMP)PVNoteFooterHeight, "d@:@q");
+    }
+}
+
 #pragma mark - Page
 
 @implementation PVMenuController { NSArray<PVMenuSection *> *_all; }
@@ -237,22 +396,13 @@ UIImage *PVToneTile(NSString *symbol, PVTone tone) {
 - (NSInteger)tableView:(UITableView *)t numberOfRowsInSection:(NSInteger)s { return _all[s].style == PVMenuRows ? _all[s].items.count : 1; }
 - (NSString *)tableView:(UITableView *)t titleForHeaderInSection:(NSInteger)s { return _all[s].title; }
 - (NSString *)tableView:(UITableView *)t titleForFooterInSection:(NSInteger)s { return _all[s].footer; }
-// Larger and darker than the system's own small grey capitals.
-- (void)tableView:(UITableView *)t willDisplayHeaderView:(UIView *)view forSection:(NSInteger)s {
-    if (![view isKindOfClass:UITableViewHeaderFooterView.class]) return;
-    UILabel *label = ((UITableViewHeaderFooterView *)view).textLabel;
-    label.text = _all[s].title;
-    label.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
-    label.textColor = UIColor.labelColor;
-}
-- (void)tableView:(UITableView *)t willDisplayFooterView:(UIView *)view forSection:(NSInteger)s {
-    if (![view isKindOfClass:UITableViewHeaderFooterView.class]) return;
-    UILabel *label = ((UITableViewHeaderFooterView *)view).textLabel;
-    label.font = [UIFont systemFontOfSize:14];
-    label.textColor = UIColor.secondaryLabelColor;
-}
 - (UITableViewCell *)tableView:(UITableView *)t cellForRowAtIndexPath:(NSIndexPath *)ip {
     PVMenuItem *item = [self itemAt:ip];
+    if (item.level) {
+        PVMenuSlideCell *c = [[PVMenuSlideCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+        [c fill:item];
+        return c;
+    }
     if (item) {
         PVMenuRowCell *c = [[PVMenuRowCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         [c fill:item];

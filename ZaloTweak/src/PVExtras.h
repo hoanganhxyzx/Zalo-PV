@@ -55,6 +55,30 @@ FOUNDATION_EXPORT void PVXSettingsSearch(UIViewController *vc, BOOL searching);
 FOUNDATION_EXPORT void PVXGlassChip(UIView *chip);
 FOUNDATION_EXPORT void PVXGlassFeed(UIView *footer);
 FOUNDATION_EXPORT void PVXGlassBadge(UIView *badge);
+FOUNDATION_EXPORT void PVXGlassSigns(UIView *line);
+FOUNDATION_EXPORT void PVXGlassSwipe(UIView *button);
+/// Nothing that was searched for is kept, and what was kept before is not shown.
+FOUNDATION_EXPORT BOOL PVXNoSearchHistory(void);
+FOUNDATION_EXPORT BOOL PVXSearchHistoryKey(NSString *key);
+/// Hidden chats: no notices of messages, no ringing or call screen.
+FOUNDATION_EXPORT BOOL PVXQuietHidden(void);
+FOUNDATION_EXPORT BOOL PVXQuietHiddenCalls(void);
+FOUNDATION_EXPORT BOOL PVXHiddenChat(id chatEntity);
+FOUNDATION_EXPORT BOOL PVXHiddenThread(long long threadId, BOOL group);
+/// The magnifier stays its normal colour when a hidden chat has new messages.
+FOUNDATION_EXPORT BOOL PVXCalmLens(void);
+FOUNDATION_EXPORT NSString *const PVXLensNote;
+FOUNDATION_EXPORT void PVXGlassTail(UIView *tail);
+FOUNDATION_EXPORT void PVXGlassAction(UIView *button);
+FOUNDATION_EXPORT void PVXGlassCamera(UIView *cell);
+FOUNDATION_EXPORT void PVXCoverBar(UIView *bar);
+FOUNDATION_EXPORT void PVXCalmSearch(id search);
+/// Keeps every copy of the wallpaper in line while screens change places.
+FOUNDATION_EXPORT void PVXFollowCovers(void);
+/// How strongly the wallpaper is shaded, 0 to 0.9: the app's, or a chat's own.
+FOUNDATION_EXPORT double PVXDimLevel(BOOL chat);
+FOUNDATION_EXPORT void PVXSetDimLevel(BOOL chat, double level);
+FOUNDATION_EXPORT UIColor *PVXDimColor(double level);
 FOUNDATION_EXPORT void PVXGlassPanel(UIView *panel);
 FOUNDATION_EXPORT void PVXGlassMenu(UIView *menu);
 FOUNDATION_EXPORT void PVXGlassDialog(UIView *dialog);

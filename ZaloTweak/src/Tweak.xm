@@ -42,6 +42,55 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
     return nil;
 }
 
+// Set while Zalo is about to report a call from a hidden chat.
+static CFTimeInterval gHiddenCallUntil;
+static BOOL PVHiddenCall(long long thread, BOOL group) {
+    if (!PVXQuietHiddenCalls() || !PVXHiddenThread(thread, group)) return NO;
+    gHiddenCallUntil = CACurrentMediaTime() + 3;
+    return YES;
+}
+%hook CallKitFlowManager
+- (void)reportNewIncomingCallWithId:(long long)call callerId:(long long)caller receiverId:(long long)receiver aliasName:(id)name hasVideo:(BOOL)video isOACall:(BOOL)oa {
+    if (!oa) PVHiddenCall(caller, NO);
+    %orig;
+}
+- (void)reportIncomingCallWithId:(long long)call callerId:(long long)caller displayName:(id)name hasVideo:(BOOL)video {
+    PVHiddenCall(caller, NO);
+    %orig;
+}
+// Zalo's bubble for a call a Focus held back.
+- (void)markFailByFocusModeWithCallId:(long long)call partnerId:(long long)partner {
+    if (PVXQuietHiddenCalls() && PVXHiddenThread(partner, NO)) return;
+    %orig;
+}
+%end
+%hook GCCallKitFlowManager
+- (void)reportNewIncomingGroupCallWithId:(long long)call inviterId:(long long)inviter groupId:(long long)group groupName:(id)name receiverId:(long long)receiver hasVideo:(BOOL)video {
+    PVHiddenCall(group, YES);
+    %orig;
+}
+- (void)reportNewIncomingGroupCallWithId:(long long)call groupId:(long long)group partnerListID:(id)partners groupName:(id)name hasVideo:(BOOL)video {
+    PVHiddenCall(group, YES);
+    %orig;
+}
+%end
+
+// "Trò chuyện ẩn · Không báo tin nhắn": neither iOS's notice nor the strip Zalo shows
+// at the top while it is open. The messages themselves arrive as before.
+%hook PNSFlowManager
+- (void)processChatLocalNotification:(NSArray *)chats withType:(unsigned long long)type isFromPushKit:(BOOL)push withInfo:(id)info decision:(id)decision {
+    if (PVXQuietHidden() && [chats isKindOfClass:NSArray.class] && chats.count) {
+        NSMutableArray *shown = [NSMutableArray array];
+        for (id chat in chats) if (!PVXHiddenChat(chat)) [shown addObject:chat];
+        if (shown.count != chats.count) chats = shown;
+    }
+    %orig(chats, type, push, info, decision);
+}
+%end
+%hook BannerDeliverManager
+- (void)addHiddenChatMessageBannerFromChat:(id)chat { if (!PVXQuietHidden()) %orig; }
+%end
+
 %hook CXProvider
 - (instancetype)initWithConfiguration:(CXProviderConfiguration *)config {
     PVStyleDressProvider(config);
@@ -53,7 +102,24 @@ static NSString *PVNameFromUpdate(CXCallUpdate *u) {
     PVStyleDressProvider(config);
     %orig;
 }
-- (void)reportNewIncomingCallWithUUID:(NSUUID *)uuid update:(CXCallUpdate *)update completion:(id)completion {
+- (void)reportNewIncomingCallWithUUID:(NSUUID *)uuid update:(CXCallUpdate *)update completion:(void (^)(NSError *))completion {
+    if (CACurrentMediaTime() < gHiddenCallUntil) {
+        gHiddenCallUntil = 0;
+        // iOS insists that a pushed call is reported, so report it without a name and end
+        // it at once. Zalo is told what it hears when a Focus holds a call back, which it
+        // already treats as a missed one.
+        CXCallUpdate *plain = [CXCallUpdate new];
+        plain.remoteHandle = [[CXHandle alloc] initWithType:CXHandleTypeGeneric value:@"Zalo"];
+        plain.localizedCallerName = @"Zalo";
+        __weak CXProvider *weak = self;
+        void (^quiet)(NSError *) = ^(NSError *error) {
+            if (!error) [weak reportCallWithUUID:uuid endedAtDate:nil reason:CXCallEndedReasonDeclinedElsewhere];
+            if (completion) completion(error ?: [NSError errorWithDomain:CXErrorDomainIncomingCall code:CXErrorCodeIncomingCallErrorFilteredByDoNotDisturb userInfo:nil]);
+        };
+        PVLog(@"hidden chat: call kept quiet");
+        %orig(uuid, plain, quiet);
+        return;
+    }
     [PVRecorder.shared noteCall:uuid name:PVNameFromUpdate(update)];
     %orig;
 }
@@ -730,6 +796,90 @@ static BOOL gPVCallConfirmed;
 }
 %end
 
+// "Không lưu lịch sử tìm kiếm": the older search page keeps its list in SearchGlobal,
+// the newer one in Zalo's key-value store. Emptying a list is still let through.
+%hook ZAAbstractKV
+- (void)setObject:(id)object forKey:(NSString *)key {
+    if (PVXSearchHistoryKey(key) && object && !([object respondsToSelector:@selector(count)] && [object count] == 0)) return;
+    %orig;
+}
+- (id)objectForKey:(NSString *)key { return PVXSearchHistoryKey(key) ? nil : %orig; }
+- (BOOL)boolForKey:(NSString *)key defValue:(BOOL)value { return PVXSearchHistoryKey(key) ? NO : %orig; }
+%end
+%hook SearchGlobal
++ (BOOL)showRecentKeyword { return PVXNoSearchHistory() ? NO : %orig; }
++ (BOOL)showRecentContact { return PVXNoSearchHistory() ? NO : %orig; }
++ (void)addRecentKeyword:(id)word { if (!PVXNoSearchHistory()) %orig; }
++ (void)processSaveGroup:(id)who { if (!PVXNoSearchHistory()) %orig; }
++ (void)processSaveBuddy:(id)who { if (!PVXNoSearchHistory()) %orig; }
++ (void)processSaveVip:(id)who { if (!PVXNoSearchHistory()) %orig; }
++ (void)processSaveVipUnfollow:(id)who { if (!PVXNoSearchHistory()) %orig; }
++ (void)processSaveBuddyNotFriend:(id)who { if (!PVXNoSearchHistory()) %orig; }
+%end
+%hook SearchGlobalFlowManager
+- (void)addTopHit:(id)hit withKeyword:(id)word displayName:(id)name withType:(long long)type WithHandler:(id)done failure:(id)failed { if (!PVXNoSearchHistory()) %orig; }
+%end
+
+// The red magnifier says that a hidden chat has unread messages.
+@interface InboxViewController : UIViewController
+- (void)checkHighlightSearchIcon;
+- (void)highlightSearchItem:(BOOL)red animation:(BOOL)moving;
+@end
+%hook InboxViewController
+- (void)highlightSearchItem:(BOOL)red animation:(BOOL)moving {
+    static char heardKey;
+    if (!objc_getAssociatedObject(self, &heardKey)) {
+        objc_setAssociatedObject(self, &heardKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        __weak InboxViewController *weak = self;
+        [NSNotificationCenter.defaultCenter addObserverForName:PVXLensNote object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+            if (PVXCalmLens()) [weak highlightSearchItem:NO animation:NO]; else [weak checkHighlightSearchIcon];
+        }];
+    }
+    if (red && PVXCalmLens()) { red = NO; moving = NO; }
+    %orig(red, moving);
+}
+%end
+
+// Small parts that were still solid.
+%hook ZDSListItemSwipeableActionView
+- (void)layoutSubviews { %orig; PVXGlassSwipe((UIView *)self); }
+%end
+%hook _ZSwipeableButtonContainer
+- (void)layoutSubviews { %orig; PVXGlassSwipe((UIView *)self); }
+%end
+%hook MGSwipeButton
+- (void)layoutSubviews { %orig; PVXGlassSwipe((UIView *)self); }
+%end
+%hook UXInboxStatusFirstLineView
+- (void)layoutSubviews { %orig; PVXGlassSigns((UIView *)self); }
+%end
+%hook UXInboxSubtitleView
+- (void)layoutSubviews { %orig; PVInkLabel((UIView *)self); }
+%end
+%hook _TtC15ZSOCEmojiStatus25EmojiStatusBubbleTailView
+- (void)layoutSubviews { %orig; PVXGlassTail((UIView *)self); }
+%end
+%hook _TtC15ZSOCEmojiStatus27EmojiStatusBubbleTailViewV2
+- (void)layoutSubviews { %orig; PVXGlassTail((UIView *)self); }
+%end
+%hook PostActionButton
+- (void)layoutSubviews { %orig; PVXGlassAction((UIView *)self); }
+%end
+%hook FeedTypeView
+- (void)layoutSubviews { %orig; PVXCoverBar((UIView *)self); }
+%end
+%hook UXMediaPickerGridViewCell
+- (void)layoutSubviews { %orig; PVXGlassCamera((UIView *)self); }
+%end
+
+// The settings search: clear its pages before they are shown, not after.
+%hook SmartSearchViewController
+- (void)checkTextDidChange:(id)text { PVXCalmSearch(self); %orig; PVXCalmSearch(self); }
+- (void)initBeforeSearch { PVXCalmSearch(self); %orig; }
+- (void)haveResultInSearch:(BOOL)found { PVXCalmSearch(self); %orig; }
+- (void)_showHideResultView:(BOOL)show { PVXCalmSearch(self); %orig; }
+%end
+
 %hook SettingUI40TableViewController
 - (void)smartSearchControllerViewWillAppear:(id)search {
     %orig;
@@ -1068,10 +1218,12 @@ static char kPVStyleReplacedKey;
 - (void)setSelectedIndex:(NSUInteger)index {
     NSUInteger n = [[(UITabBarController *)self viewControllers] count];
     %orig(index < n ? index : 0);
+    PVXFollowCovers();
 }
 - (void)changeSelectedTabIndex:(NSUInteger)index {
     NSUInteger n = [[(UITabBarController *)self viewControllers] count];
     %orig(index < n ? index : 0);
+    PVXFollowCovers();
 }
 - (id)getItemAtIndex:(long long)index {
     long long at = PVXVisibleTabIndex(index);

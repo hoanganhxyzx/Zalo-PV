@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "PVComposer.h"
 #import "PVExtras.h"
+#import "PVMenu.h"
 #import "PVLog.h"
 #import "PVGlass.h"
 #import "PVInk.h"
@@ -163,12 +164,15 @@ static UIImage *glassSample(UIImage *image) {
 - (void)useMotionGlass:(BOOL)moving;
 /// Denser system glass, for words that lie over other words.
 - (void)dense;
+/// The glass itself takes a colour (a red "Xóa"); nil for plain glass.
+- (void)stain:(UIColor *)color;
 @end
 @implementation PVPane {
     CAGradientLayer *_glint;
     UIVisualEffectView *_real;
     BOOL _moving;
     NSInteger _denseFor;
+    UIColor *_stain;
 }
 - (void)useMotionGlass:(BOOL)moving {
     // Keep a native surface, remade when the backdrop starts or stops moving.
@@ -193,6 +197,14 @@ static UIImage *glassSample(UIImage *image) {
     [effect setValue:[UIColor colorWithWhite:style == UIUserInterfaceStyleDark ? .1 : .97 alpha:.62] forKey:@"tintColor"];
     _real.effect = effect;
     _denseFor = style+1;
+}
+- (void)stain:(UIColor *)color {
+    if (_stain == color || [_stain isEqual:color]) return;
+    id effect = [_real.effect copy];
+    if (![effect respondsToSelector:NSSelectorFromString(@"setTintColor:")]) return;
+    [effect setValue:color forKey:@"tintColor"];
+    _real.effect = effect;
+    _stain = color;
 }
 - (void)useGlass {
     Class c = NSClassFromString(@"UIGlassEffect");
@@ -287,8 +299,53 @@ static void place(PVPane *panel, UIView *host, CGRect frame, CGFloat radius) {
     if (panel.layer.cornerRadius != radius) panel.layer.cornerRadius = radius;
 }
 
+// The shade over a wallpaper: dark in the dark theme, light in the light one. All of
+// them are kept in a list, so the slider changes every screen at once.
+@interface PVDimView : UIView
+- (instancetype)initForChat:(BOOL)chat;
+@end
+static NSHashTable<PVDimView *> *dims;
+double PVXDimLevel(BOOL chat) {
+    NSString *key = chat ? @"pvx.walldim.level" : @"pvx.appwalldim.level";
+    id value = [prefs() objectForKey:key];
+    // Before the slider there was a switch.
+    if (![value isKindOfClass:NSNumber.class]) return [prefs() boolForKey:chat ? @"pvx.walldim" : @"pvx.appwalldim"] ? .48 : 0;
+    return MIN(.9,MAX(0,[value doubleValue]));
+}
+UIColor *PVXDimColor(double level) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+        return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithWhite:0 alpha:level] : [UIColor colorWithWhite:1 alpha:MIN(.92,level*1.12)];
+    }];
+}
+@implementation PVDimView { BOOL _chat; }
+- (instancetype)initForChat:(BOOL)chat {
+    if ((self = [super initWithFrame:CGRectZero])) {
+        _chat = chat;
+        self.userInteractionEnabled = NO;
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        if (!dims) dims = NSHashTable.weakObjectsHashTable;
+        [dims addObject:self];
+        [self show];
+    }
+    return self;
+}
+- (void)show {
+    double level = PVXDimLevel(_chat);
+    self.layer.backgroundColor = [PVXDimColor(level) resolvedColorWithTraitCollection:self.traitCollection].CGColor;
+    self.hidden = level < .01;
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)prev { [super traitCollectionDidChange:prev]; [self show]; }
+- (void)didMoveToWindow { [super didMoveToWindow]; if (self.window) [self show]; }
+@end
+void PVXSetDimLevel(BOOL chat, double level) {
+    [prefs() setDouble:level forKey:chat ? @"pvx.walldim.level" : @"pvx.appwalldim.level"];
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    for (PVDimView *dim in dims.allObjects) [dim show];
+    [CATransaction commit];
+}
+
 @interface PVLoopWallView : UIImageView
-- (instancetype)initWithVideo:(NSURL *)url poster:(UIImage *)poster soften:(BOOL)soften;
+- (instancetype)initWithVideo:(NSURL *)url poster:(UIImage *)poster soften:(NSInteger)soften;
 - (void)stopLoop;
 - (void)resume;
 - (void)pause;
@@ -354,7 +411,7 @@ static AVPlayerItem *pictureOnly(NSURL *url) {
     BOOL _stopped;
     CFTimeInterval _restarted;
 }
-- (instancetype)initWithVideo:(NSURL *)url poster:(UIImage *)poster soften:(BOOL)soften {
+- (instancetype)initWithVideo:(NSURL *)url poster:(UIImage *)poster soften:(NSInteger)soften {
     if ((self = [super initWithFrame:CGRectZero])) {
         self.image = poster;
         self.userInteractionEnabled = NO;
@@ -375,12 +432,8 @@ static AVPlayerItem *pictureOnly(NSURL *url) {
         _layer.videoGravity = AVLayerVideoGravityResizeAspectFill;
         [self.layer addSublayer:_layer];
         if (soften) {
-            _dim = [[UIView alloc] initWithFrame:self.bounds];
-            _dim.userInteractionEnabled = NO;
-            _dim.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-            _dim.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t){
-                return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithWhite:0 alpha:.48] : [UIColor colorWithWhite:1 alpha:.54];
-            }];
+            _dim = [[PVDimView alloc] initForChat:soften == 2];
+            _dim.frame = self.bounds;
             [self addSubview:_dim];
         }
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appPaused) name:UIApplicationDidEnterBackgroundNotification object:nil];
@@ -470,7 +523,7 @@ static AVPlayerItem *pictureOnly(NSURL *url) {
 - (void)dealloc { [self stopLoop]; }
 @end
 
-static UIImageView *backdrop(UIImage *image, NSURL *videoURL, BOOL soften) {
+static UIImageView *backdrop(UIImage *image, NSURL *videoURL, NSInteger soften) {
     if (videoURL && [NSFileManager.defaultManager fileExistsAtPath:videoURL.path]) {
         return [[PVLoopWallView alloc] initWithVideo:videoURL poster:image soften:soften];
     }
@@ -482,12 +535,8 @@ static UIImageView *backdrop(UIImage *image, NSURL *videoURL, BOOL soften) {
     view.clipsToBounds = YES;
     view.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     if (soften) {
-        UIView *dim = [[UIView alloc] initWithFrame:view.bounds];
-        dim.userInteractionEnabled = NO;
-        dim.autoresizingMask = UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-        dim.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t){
-            return t.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithWhite:0 alpha:.48] : [UIColor colorWithWhite:1 alpha:.54];
-        }];
+        PVDimView *dim = [[PVDimView alloc] initForChat:soften == 2];
+        dim.frame = view.bounds;
         [view addSubview:dim];
     }
     return view;
@@ -505,7 +554,7 @@ static __weak UIViewController *mainTabs;
 @property(nonatomic) BOOL header;
 @property(nonatomic) BOOL shaded;  // replaces a blue header: white words sit on it
 @property(nonatomic) BOOL hushed;  // behind a search: blurred
-- (instancetype)initWithPicture:(UIImage *)image soften:(BOOL)soften;
+- (instancetype)initWithPicture:(UIImage *)image soften:(NSInteger)soften;
 - (void)align;
 - (void)refreshVideo;
 @end
@@ -557,7 +606,7 @@ static void bindChatPlayer(UIViewController *chat, UIImageView *view) {
     [self addSubview:blur];
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)prev { [super traitCollectionDidChange:prev]; [self shade]; }
-- (instancetype)initWithPicture:(UIImage *)image soften:(BOOL)soften {
+- (instancetype)initWithPicture:(UIImage *)image soften:(NSInteger)soften {
     if ((self = [super initWithFrame:CGRectZero])) {
         self.userInteractionEnabled = NO;
         self.accessibilityElementsHidden = YES;
@@ -679,6 +728,29 @@ static void watchCovers(void) {
     timer.tolerance = 0.3;
     [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
 }
+// While pages change places a copy of the wallpaper moves with its page. Set right only
+// once a second, it stood beside the real one until then. Follow it on every frame for
+// as long as such a move takes.
+@interface PVFollower : NSObject
+@end
+static CADisplayLink *followLink;
+static CFTimeInterval followUntil;
+@implementation PVFollower
+- (void)tick {
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    for (PVWallSlice *cover in covers.allObjects) if (cover.window && !cover.hidden) [cover align];
+    [CATransaction commit];
+    if (CACurrentMediaTime() > followUntil) { [followLink invalidate]; followLink = nil; }
+}
+@end
+void PVXFollowCovers(void) {
+    if (!covers.count) return;
+    followUntil = CACurrentMediaTime() + .8;
+    for (PVWallSlice *cover in covers.allObjects) if (cover.window && !cover.hidden) [cover align];
+    if (followLink) return;
+    followLink = [CADisplayLink displayLinkWithTarget:[PVFollower new] selector:@selector(tick)];
+    [followLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
 static void coverList(UIScrollView *sv);
 static void coverStacked(UIViewController *vc);
 static void adoptStacked(UIViewController *vc, UIView *root, BOOL glass, UITabBar *bar);
@@ -725,7 +797,7 @@ static UIImageView *ensureSharedWall(UIViewController *host, UIImage *image, BOO
     if ([host isKindOfClass:UITabBarController.class]) mainTabs = host;
     UIImageView *wall = sharedWall(host);
     if (!wall) {
-        wall = backdrop(image,video ? PVXAppWallVideoURL() : nil,[prefs() boolForKey:@"pvx.appwalldim"]);
+        wall = backdrop(image,video ? PVXAppWallVideoURL() : nil,1);
         objc_setAssociatedObject(wall,&screenWallKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(host,&sharedKey,wall,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (!hosts) hosts = NSHashTable.weakObjectsHashTable;
@@ -761,7 +833,7 @@ static UIImage *wallImage(NSURL *url) {
 @property(nonatomic,weak) UIView *root;
 @property(nonatomic,weak) UIScrollView *list;
 @property(nonatomic,weak) UITabBar *bar;
-@property(nonatomic,strong) CALayer *clip;
+@property(nonatomic,strong) CAGradientLayer *clip;
 @property(nonatomic) CGFloat addedBottom, appliedBottom, baselineBottom;
 @property(nonatomic) CFTimeInterval nextPass, nextDeep, nextShell, nextDeepShell;
 @property(nonatomic) CGSize priorSize, shellSize;
@@ -798,7 +870,7 @@ static BOOL neutralFor(UIColor *color, UITraitCollection *traits) {
     return NO;
 }
 static BOOL neutral(UIColor *color) { return neutralFor(color, nil); }
-@implementation PVSurfaceState
+@implementation PVSurfaceState { CGFloat _clipTop; }
 - (instancetype)init {
     if ((self = [super init])) {
         _colors = NSMapTable.weakToStrongObjectsMapTable;
@@ -882,14 +954,25 @@ static BOOL neutral(UIColor *color) { return neutralFor(color, nil); }
         return;
     }
     if (!_clip) {
-        _clip = [CALayer layer];
-        _clip.backgroundColor = UIColor.blackColor.CGColor;
+        _clip = [CAGradientLayer layer];
+        _clipTop = -1;
     }
+    // The last row melts away over the bar's upper edge. Cut straight, it looked torn off.
     CGRect frame = list.bounds;
-    frame.size.height -= overlap;
+    frame.size.height = MAX(1,frame.size.height-overlap+14);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if (!CGRectEqualToRect(_clip.frame,frame)) _clip.frame = frame;
+    if (!CGRectEqualToRect(_clip.frame,frame)) {
+        _clip.frame = frame;
+        _clip.locations = @[ @0, @(MIN(.4,16/frame.size.height)), @(MAX(.4,1-34/frame.size.height)), @1 ];
+    }
+    // The same under the header, but only for rows that have gone up past it.
+    CGFloat past = list.bounds.origin.y+list.adjustedContentInset.top, top = 1-MIN(1,MAX(0,past/16));
+    if (fabs(top-_clipTop) > .01) {
+        _clipTop = top;
+        id full = (id)UIColor.blackColor.CGColor;
+        _clip.colors = @[ (id)[UIColor colorWithWhite:0 alpha:top].CGColor, full, full, (id)[UIColor colorWithWhite:0 alpha:0].CGColor ];
+    }
     if (list.layer.mask != _clip) list.layer.mask = _clip;
     [CATransaction commit];
 }
@@ -965,7 +1048,7 @@ static void applyChat(UIViewController *chat) {
     [old reset];
     PVSurfaceState *state = [PVSurfaceState new];
     state.root = table; state.previous = table.backgroundView;
-    BOOL dim = [prefs() boolForKey:own ? @"pvx.walldim" : @"pvx.appwalldim"];
+    NSInteger dim = own ? 2 : 1;
     if (!own && ensureSharedWall(chat.tabBarController,picture,hasVideo))
         state.wall = [[PVWallSlice alloc] initWithPicture:picture soften:dim];
     else state.wall = backdrop(picture,hasVideo ? videoURL : nil,dim);
@@ -1226,6 +1309,14 @@ static char ownKey;
 static void glassComposers(UIScrollView *sv);
 static void feedPills(UIView *v, int depth);
 static void solidParts(UIView *v, CGFloat width, NSMutableArray<UIView *> *out, int depth);
+static BOOL chatScreen(UIViewController *vc);
+static BOOL ownChatWall(void);
+static BOOL liquidOn(void);
+static BOOL greyOrEmpty(CGColorRef color);
+static void headerCover(UIView *view, int kind);
+static PVWallSlice *coverIn(UIView *host);
+static UIView *ivarView(UIView *host, NSString *name);
+static UIViewController *pvOwningVC(UIView *view);
 // Zalo parks or slides some tab strips (Nhật Ký / Zalo Video, Của tôi / Khám phá,
 // the Danh bạ chips) under its solid header. With the header clear they showed
 // through it, so the part above the header's lower edge is masked away.
@@ -1253,7 +1344,81 @@ void PVXGlassStrip(UIView *strip) {
     if (w && liquidOn()) rowLines(strip,size.width,1);
     if (!w || !liquidOn() || size.height < 32 || size.height > 54 ||
         size.width < w.bounds.size.width*.8 || underPane(strip)) { dropBacking(strip); return; }
-    backing(strip,CGRectInset(strip.bounds,8,3),(size.height-6)/2,YES);
+    CGRect frame = CGRectInset(strip.bounds,8,3);
+    UIViewController *page = pvOwningVC(strip);
+    if (page && (chatScreen(page) || [NSStringFromClass(page.class) containsString:@"MyCloud"])) {
+        // "Tất cả, Ảnh, File…" in My Documents: its solid black band is what kept the
+        // messages from showing through. A piece of the wallpaper does that now.
+        NSMutableArray<UIView *> *solid = [NSMutableArray array];
+        solidParts(strip,size.width,solid,4);
+        for (UIView *v in solid) { v.backgroundColor = UIColor.clearColor; v.layer.backgroundColor = nil; v.opaque = NO; }
+        headerCover(strip,ownChatWall() ? 2 : 1);
+        coverIn(strip).layer.zPosition = -3;
+        // Longer than the screen: a band across it, or the words run past the pill's end.
+        for (UIView *sub in strip.subviews)
+            if ([sub isKindOfClass:UIScrollView.class] && ((UIScrollView *)sub).contentSize.width > size.width+4)
+                frame = CGRectInset(strip.bounds,-24,2);
+    }
+    PVPane *pane = backing(strip,frame,frame.origin.x < 0 ? 0 : (size.height-6)/2,YES);
+    if (coverIn(strip)) { pane.layer.zPosition = -2; [strip insertSubview:pane aboveSubview:coverIn(strip)]; }
+}
+// A bar of Zalo's that hid something under it by being solid: the row of signs in the
+// post composer lies on the photo picker's own title.
+void PVXCoverBar(UIView *bar) {
+    if (!bar.window || !appWallOn() || bar.bounds.size.width < bar.window.bounds.size.width*.8 || bar.bounds.size.height > 90) return;
+    unanimated(^{
+        NSMutableArray<UIView *> *solid = [NSMutableArray array];
+        solidParts(bar,bar.bounds.size.width,solid,2);
+        for (UIView *v in solid) { v.backgroundColor = UIColor.clearColor; v.layer.backgroundColor = nil; v.opaque = NO; }
+        headerCover(bar,1);
+        coverIn(bar).layer.zPosition = -3;
+        PVInkTree(bar);
+    });
+}
+// "Nhạc", "Album", "Với bạn bè" under a new post.
+void PVXGlassAction(UIView *button) {
+    CGSize size = button.bounds.size;
+    PVPane *pane = objc_getAssociatedObject(button,&backingKey);
+    if (!button.window || !liquidOn() || size.height < 24 || size.height > 60 || size.width < 36) { pane.hidden = YES; return; }
+    unanimated(^{
+        if (greyOrEmpty(button.layer.backgroundColor)) { button.backgroundColor = UIColor.clearColor; button.layer.backgroundColor = nil; button.opaque = NO; }
+        button.layer.borderColor = UIColor.clearColor.CGColor;
+        UIImageView *sign = [button isKindOfClass:UIButton.class] ? ((UIButton *)button).imageView : nil;
+        for (UIView *sub in button.subviews)
+            if ([sub isKindOfClass:UIImageView.class] && sub != sign && sub.bounds.size.width >= size.width*.9) hideLine(sub);
+        for (CALayer *layer in button.layer.sublayers)
+            if (![layer.delegate isKindOfClass:UIView.class] && layer.bounds.size.width >= size.width*.9 && greyOrEmpty(layer.backgroundColor)) {
+                layer.backgroundColor = nil; layer.borderColor = UIColor.clearColor.CGColor;
+            }
+        backing(button,button.bounds,MIN(size.height/2,MAX(12,button.layer.cornerRadius)),YES);
+    });
+}
+// "Chụp ảnh", the first tile of the photo grid.
+void PVXGlassCamera(UIView *cell) {
+    UIView *tile = ivarView(cell,@"_cameraView");
+    PVPane *pane = tile ? objc_getAssociatedObject(tile,&backingKey) : nil;
+    if (!tile.superview || tile.hidden || !cell.window || !liquidOn() || (!appWallOn() && !chatWallOn())) { pane.hidden = YES; return; }
+    unanimated(^{
+        NSMutableArray<UIView *> *solid = [NSMutableArray array];
+        solidParts(cell,cell.bounds.size.width,solid,4);
+        for (UIView *v in solid) { v.backgroundColor = UIColor.clearColor; v.layer.backgroundColor = nil; v.opaque = NO; }
+        UIView *thumb = ivarView(cell,@"_thumbnailView");
+        thumb.backgroundColor = UIColor.clearColor;
+        backing(tile,CGRectInset(tile.bounds,2,2),12,YES);
+    });
+}
+// Zalo keeps four solid pages ready behind the settings search and shows one of them
+// for a moment at each key. Hidden, they were passed over when the rest was cleared.
+void PVXCalmSearch(id search) {
+    if (!appWallOn()) return;
+    for (NSString *name in @[ @"_resultSearchView", @"_waitingSearchView", @"_blurView", @"_tableViewResult", @"_emptySearch" ]) {
+        Ivar ivar = class_getInstanceVariable(object_getClass(search),name.UTF8String);
+        UIView *v = ivar ? object_getIvar(search,ivar) : nil;
+        if (![v isKindOfClass:UIView.class] || !neutralFor(v.backgroundColor,v.traitCollection)) continue;
+        v.backgroundColor = UIColor.clearColor;
+        v.layer.backgroundColor = nil;
+        v.opaque = NO;
+    }
 }
 // Only wide slabs: the spinner's own ticks are small grey views too.
 static void clearPullPart(UIView *v, CGFloat width, int depth) {
@@ -2061,7 +2226,7 @@ static void coverSearch(UIViewController *vc) {
     PVWallSlice *cover = isList(root) ? ([current isKindOfClass:PVWallSlice.class] ? (id)current : nil) : coverIn(root);
     if (!cover) {
         if (current && !plainEmptyView(current)) return;
-        cover = [[PVWallSlice alloc] initWithPicture:appImage soften:[prefs() boolForKey:@"pvx.appwalldim"]];
+        cover = [[PVWallSlice alloc] initWithPicture:appImage soften:1];
         if (!covers) covers = NSHashTable.weakObjectsHashTable;
         [covers addObject:cover]; watchCovers();
         [UIView performWithoutAnimation:^{
@@ -2129,7 +2294,7 @@ static void coverPushed(UIViewController *vc) {
     }
     UIView *current = isList(root) ? [(id)root backgroundView] : nil;
     if (!s.wall && (!current || plainEmptyView(current))) {
-        s.wall = [[PVWallSlice alloc] initWithPicture:appImage soften:[prefs() boolForKey:@"pvx.appwalldim"]];
+        s.wall = [[PVWallSlice alloc] initWithPicture:appImage soften:1];
         if (isList(root)) { s.previous = current; [(id)root setBackgroundView:s.wall]; }
     }
     if (s.wall && !isList(root)) {
@@ -2199,7 +2364,7 @@ static void headerCover(UIView *view, int kind) {
         return;
     }
     if (!cover) {
-        cover = [[PVWallSlice alloc] initWithPicture:picture soften:[prefs() boolForKey:own ? @"pvx.walldim" : @"pvx.appwalldim"]];
+        cover = [[PVWallSlice alloc] initWithPicture:picture soften:own ? 2 : 1];
         cover.chatOnly = own;
         cover.header = YES;
         cover.frame = view.bounds;
@@ -2295,7 +2460,7 @@ static void chatCover(UIScrollView *sv) {
         if (!own && !appImage) appImage = wallImage(PVXAppWallURL());
         UIImage *picture = own ? chatImage : appImage;
         if (!picture && !video) return;
-        BOOL dim = [prefs() boolForKey:own ? @"pvx.walldim" : @"pvx.appwalldim"];
+        NSInteger dim = own ? 2 : 1;
         if (own) cover = backdrop(picture,video ? file : nil,dim);
         else {
             UIViewController *root = sv.window.rootViewController;
@@ -2389,7 +2554,10 @@ static void tintOwn(UITableView *table) {
             top = MAX(top,CGRectGetMinY(table.bounds)-400);
             bottom = MIN(bottom,CGRectGetMaxY(table.bounds)+400);
         }
-        CGFloat x = table.editing ? 20 : cell.frame.origin.x, w = table.bounds.size.width-2*x;
+        // iOS 26 lays its rows out from edge to edge and moves only what is in them.
+        CGFloat x = cell.frame.origin.x, inner = cell.contentView.frame.origin.x;
+        if (x < 8) x = !table.editing && inner >= 8 && inner <= 30 ? inner : PVPageInset(table);
+        CGFloat w = table.bounds.size.width-2*x;
         PVPane *pane = panes[@(ip.section)];
         if (!pane) {
             pane = [PVPane new];
@@ -2416,7 +2584,7 @@ static void coverOwn(UITableViewController *vc) {
     if (!appImage) appImage = wallImage(PVXAppWallURL());
     if ((!appImage && !video) || !ensureSharedWall(hostFor(vc),appImage,video)) return;
     if (!current) {
-        PVWallSlice *slice = [[PVWallSlice alloc] initWithPicture:appImage soften:[prefs() boolForKey:@"pvx.appwalldim"]];
+        PVWallSlice *slice = [[PVWallSlice alloc] initWithPicture:appImage soften:1];
         slice.hushed = YES;   // a settings page is for reading
         table.backgroundView = slice;
         current = slice;
@@ -2827,7 +2995,9 @@ void PVXGlassField(UIView *field) {
         [fills addObject:wrap];
     for (UIView *v in fills)
         if (flatFill(v)) { v.backgroundColor = UIColor.clearColor; v.layer.backgroundColor = nil; v.opaque = NO; }
-    backing(field,field.bounds,MIN(20,size.height/2),YES);
+    // The first letter stood right in the curve of the pill.
+    CGFloat left = MIN(6,MAX(0,[field convertPoint:CGPointZero toView:nil].x-3));
+    backing(field,CGRectMake(-left,0,size.width+2*left,size.height),MIN(16,size.height/2),YES);
 }
 // Unread numbers: tinted system glass in the badge's own colour.
 static UIColor *badgeFill(UIView *badge) {
@@ -2847,6 +3017,27 @@ static UIColor *badgeFill(UIView *badge) {
     }
     return found;
 }
+static UIColor *greyBadge(UIView *badge) {
+    UIColor *fill = nil;
+    NSMutableArray<CALayer *> *layers = [NSMutableArray arrayWithObject:badge.layer];
+    for (CALayer *layer in badge.layer.sublayers) if (!layer.delegate) [layers addObject:layer];
+    for (CALayer *layer in layers) {
+        BOOL shape = [layer isKindOfClass:CAShapeLayer.class];
+        CGColorRef raw = shape ? ((CAShapeLayer *)layer).fillColor : layer.backgroundColor;
+        if (!raw || CGColorGetAlpha(raw) < .3) continue;
+        fill = [UIColor colorWithCGColor:raw];
+        if (shape) ((CAShapeLayer *)layer).fillColor = UIColor.clearColor.CGColor; else layer.backgroundColor = nil;
+    }
+    return [fill colorWithAlphaComponent:.35];
+}
+static UILabel *badgeLabel(UIView *v, int depth) {
+    for (UIView *sub in v.subviews) {
+        if ([sub isKindOfClass:UILabel.class] && !sub.hidden) return (UILabel *)sub;
+        UILabel *in = depth < 3 && ![sub isKindOfClass:UIVisualEffectView.class] ? badgeLabel(sub,depth+1) : nil;
+        if (in) return in;
+    }
+    return nil;
+}
 void PVXGlassBadge(UIView *badge) {
     static char glassKey;
     UIVisualEffectView *glass = objc_getAssociatedObject(badge,&glassKey);
@@ -2854,7 +3045,9 @@ void PVXGlassBadge(UIView *badge) {
     if (!liquidOn() || size.height < 14 || size.height > 28 || size.width < 14) { glass.hidden = YES; return; }
     Class c = NSClassFromString(@"UIGlassEffect");
     if (![c respondsToSelector:@selector(effectWithStyle:)]) return;
+    if (badge.layer.contents) { glass.hidden = YES; return; }   // drawn in one piece, number and all
     UIColor *color = badgeFill(badge);
+    if (!color && !glass) color = greyBadge(badge);
     if (color) {
         id effect = ((id (*)(id, SEL, NSInteger))objc_msgSend)(c, @selector(effectWithStyle:), 0);
         if (![effect isKindOfClass:UIVisualEffect.class] || ![effect respondsToSelector:NSSelectorFromString(@"setTintColor:")]) return;
@@ -2869,9 +3062,74 @@ void PVXGlassBadge(UIView *badge) {
     if (!glass) return;
     if (glass.superview != badge) [badge insertSubview:glass atIndex:0];
     glass.layer.zPosition = -1;
-    glass.frame = badge.bounds;
-    glass.layer.cornerRadius = size.height/2;
+    UILabel *number = badgeLabel(badge,0);
+    CGRect face = badge.bounds;
+    // A badge without a number is a dot, not an empty disc.
+    if (!number.text.length && !hasGlyph(badge,1) && size.width < size.height+3) {
+        CGFloat side = MIN(11,size.height);
+        face = CGRectMake((size.width-side)/2,(size.height-side)/2,side,side);
+        for (CALayer *layer in badge.layer.sublayers) if (!layer.delegate) layer.opacity = 0;
+        badge.layer.backgroundColor = nil;
+        badge.backgroundColor = UIColor.clearColor;
+    }
+    number.layer.zPosition = 1;
+    glass.frame = face;
+    glass.layer.cornerRadius = face.size.height/2;
     glass.hidden = NO;
+}
+// "Thêm", "Xóa", "Chưa đọc" behind a row that is pulled aside: three solid squares
+// became three pieces of glass, each keeping its colour.
+void PVXGlassSwipe(UIView *button) {
+    static char colourKey;
+    PVPane *pane = objc_getAssociatedObject(button,&backingKey);
+    CGSize size = button.bounds.size;
+    if (!liquidOn() || ![prefs() boolForKey:PVInboxGlassKey] || size.width < 24 || size.height < 30 || size.height > 140) {
+        UIColor *own = pane ? objc_getAssociatedObject(button,&colourKey) : nil;
+        if (own && !liquidOn()) button.backgroundColor = own;
+        pane.hidden = YES;
+        return;
+    }
+    unanimated(^{
+        UIColor *fill = button.backgroundColor;
+        if (fill && CGColorGetAlpha([fill resolvedColorWithTraitCollection:button.traitCollection].CGColor) > .3) {
+            objc_setAssociatedObject(button,&colourKey,fill,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            button.backgroundColor = UIColor.clearColor;
+            button.layer.backgroundColor = nil;
+            button.opaque = NO;
+        }
+        UIColor *own = objc_getAssociatedObject(button,&colourKey);
+        if (!own) return;   // nothing solid to replace
+        UIView *board = button.superview;
+        if (board && flatFill(board)) { board.backgroundColor = UIColor.clearColor; board.layer.backgroundColor = nil; board.opaque = NO; }
+        CGRect frame = CGRectInset(button.bounds,3,3);
+        PVPane *glass = backing(button,frame,MIN(20,frame.size.height/2),YES);
+        [glass stain:neutralFor(own,button.traitCollection) ? nil : [own colorWithAlphaComponent:.62]];
+    });
+}
+// The pin, the crossed-out bell: a small round glass behind each, in a readable colour.
+void PVXGlassSigns(UIView *line) {
+    static char signKey;
+    for (NSString *name in @[ @"_pinImageView", @"_muteImageView" ]) {
+        UIImageView *sign = (UIImageView *)ivarView(line,name);
+        PVPane *pane = sign ? objc_getAssociatedObject(sign,&signKey) : nil;
+        BOOL shown = [sign isKindOfClass:UIImageView.class] && !sign.hidden && sign.alpha > .05 && sign.image &&
+            sign.superview && sign.bounds.size.width >= 8 && sign.bounds.size.width <= 28 && liquidOn() && !PVXPlainLook(line,NO);
+        if (!shown) { pane.hidden = YES; continue; }
+        if (sign.image.renderingMode != UIImageRenderingModeAlwaysTemplate) sign.image = [sign.image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        UIColor *ink = line.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithWhite:.93 alpha:1] : [UIColor colorWithWhite:.2 alpha:1];
+        if (![sign.tintColor isEqual:ink]) sign.tintColor = ink;
+        if (!pane) {
+            pane = [PVPane new];
+            objc_setAssociatedObject(sign,&signKey,pane,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        [pane useGlass];
+        if (pane.superview != sign.superview) [sign.superview insertSubview:pane belowSubview:sign];
+        CGFloat side = MAX(sign.bounds.size.width,sign.bounds.size.height)+7;
+        CGRect frame = CGRectMake(sign.center.x-side/2,sign.center.y-side/2,side,side);
+        if (!CGRectEqualToRect(pane.frame,frame)) pane.frame = frame;
+        pane.layer.cornerRadius = side/2;
+        pane.hidden = NO;
+    }
 }
 // The sticker and emoji boxes: one sheet of glass instead of Zalo's solid fill.
 void PVXGlassPanel(UIView *panel) {
@@ -3082,7 +3340,11 @@ void PVXGlassBoard(UIView *board) {
         if (own) { pane.hidden = YES; return; }
         CGRect frame = board.bounds;
         frame.size.height += 24;   // round at the top, straight on along the bottom of the screen
-        backing(board,frame,24,YES);
+        BOOL photos = NO;
+        for (UIView *v in board.subviews) if (!v.hidden && named(v,@"MediaPicker",4)) photos = YES;
+        // Photos fill the board to its corners; the pane's own corners stuck out behind them.
+        if (photos) frame = CGRectInset(frame,-24,-1);
+        backing(board,frame,photos ? 0 : 24,YES);
     });
     if (!sheets) sheets = NSHashTable.weakObjectsHashTable;
     [sheets addObject:board];
@@ -3111,6 +3373,54 @@ void PVXGlassQuote(UIView *quote) {
     if (!sheets) sheets = NSHashTable.weakObjectsHashTable;
     [sheets addObject:quote];
 }
+// The small triangle under a speech bubble. System glass has no such shape, so a small
+// round bead hangs under the bubble instead, like the dots of a thought.
+static char tailKey;
+static UIView *bubbleTail(UIView *in, UIView *bubble, int depth) {
+    CGSize size = bubble.bounds.size;
+    for (UIView *sub in in.subviews) {
+        if (sub == bubble || sub.hidden || [bubble isDescendantOfView:sub] || [sub isDescendantOfView:bubble] || [sub isKindOfClass:PVPane.class]) {
+            if (sub == bubble || sub.hidden || [sub isKindOfClass:PVPane.class] || [sub isDescendantOfView:bubble]) continue;
+        } else {
+            CGRect r = [sub convertRect:sub.bounds toView:bubble];
+            if (r.size.width >= 3 && r.size.width <= 24 && r.size.height >= 3 && r.size.height <= 24 && !sub.subviews.count &&
+                CGRectGetMidY(r) > size.height-4 && CGRectGetMidY(r) < size.height+13 &&
+                CGRectGetMidX(r) > 0 && CGRectGetMidX(r) < size.width) return sub;
+        }
+        UIView *found = depth < 3 ? bubbleTail(sub,bubble,depth+1) : nil;
+        if (found) return found;
+    }
+    return nil;
+}
+static void glassTail(UIView *tail, UIView *bubble) {
+    UIView *host = bubble.superview;
+    if (!host) return;
+    PVPane *bead = objc_getAssociatedObject(tail,&tailKey);
+    if (!bead) {
+        bead = [PVPane new];
+        objc_setAssociatedObject(tail,&tailKey,bead,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [bead useGlass];
+    hideLine(tail);
+    CGRect at = [tail convertRect:tail.bounds toView:host], over = [bubble convertRect:bubble.bounds toView:host];
+    CGRect frame = CGRectMake(CGRectGetMidX(at)-4.5,CGRectGetMaxY(over)-1.5,9,9);
+    if (bead.superview != host) [host insertSubview:bead aboveSubview:bubble];
+    if (!CGRectEqualToRect(bead.frame,frame)) bead.frame = frame;
+    bead.layer.cornerRadius = 4.5;
+}
+void PVXGlassTail(UIView *tail) {
+    if (!tail.window || !liquidOn()) return;
+    UIView *bubble = nil;
+    for (UIView *sub in tail.superview.subviews)
+        if (sub != tail && !sub.hidden && ![sub isKindOfClass:PVPane.class] && sub.bounds.size.width >= 36 &&
+            sub.bounds.size.height >= 18 && sub.bounds.size.height <= 60) { bubble = sub; break; }
+    if (!bubble) return;
+    unanimated(^{
+        if (flatFill(bubble)) { bubble.backgroundColor = UIColor.clearColor; bubble.layer.backgroundColor = nil; bubble.opaque = NO; }
+        backing(bubble,bubble.bounds,bubble.bounds.size.height/2,YES);
+        glassTail(tail,bubble);
+    });
+}
 // Screens built from stacked blocks instead of a list (the "Cá nhân" tab).
 static void glassBlocks(PVSurfaceState *s, UIView *host, CGFloat width, int depth) {
     if (depth > 13) return;
@@ -3128,21 +3438,16 @@ static void glassBlocks(PVSurfaceState *s, UIView *host, CGFloat width, int dept
         }
         // "Trạng thái…" over the avatar, and other small dark pills.
         if ([NSStringFromClass(v.class) hasPrefix:@"ZINS"] && size.height >= 24 && size.height <= 48 &&
-            size.width >= 40 && size.width <= 240 && v.layer.cornerRadius >= 8 && flatFill(v)) {
+            size.width >= 40 && size.width <= 240 && v.layer.cornerRadius >= 8 && (flatFill(v) || objc_getAssociatedObject(v,&backingKey))) {
             v.backgroundColor = UIColor.clearColor;
             v.layer.backgroundColor = nil;
             v.opaque = NO;
             backing(v,v.bounds,v.layer.cornerRadius,YES);
             PVInkTree(v);
-            // Its little tail kept the old solid colour and hung under the glass.
-            UIView *up = v.superview;
-            for (int level = 0; up && level < 2; level++, up = up.superview)
-                for (UIView *tail in up.subviews) {
-                    CGRect r = [tail convertRect:tail.bounds toView:v];
-                    if (tail == v || [v isDescendantOfView:tail] || tail.hidden || r.size.width > 22 || r.size.height > 22 || r.size.width < 2) continue;
-                    if (CGRectGetMidY(r) > size.height-3 && CGRectGetMidY(r) < size.height+12 &&
-                        CGRectGetMidX(r) > 0 && CGRectGetMidX(r) < size.width) hideLine(tail);
-                }
+            // Its little tail kept the old solid colour. A bead of glass takes its place.
+            UIView *up = v.superview, *tail = nil;
+            for (int level = 0; up && level < 3 && !tail; level++, up = up.superview) tail = bubbleTail(up,v,0);
+            if (tail) glassTail(tail,v);
             continue;
         }
         glassBlocks(s,v,width,depth+1);
@@ -3386,7 +3691,7 @@ static void applyApp(UIViewController *vc) {
     BOOL hasAppWall = [prefs() boolForKey:@"pvx.appwall"];
     BOOL hasAppVideo = hasAppWall && [NSFileManager.defaultManager fileExistsAtPath:PVXAppWallVideoURL().path];
     if (hasAppWall && !appImage) appImage = wallImage(PVXAppWallURL());
-    if (vc.view.window) PVInkUse(hasAppWall && liquidOn() ? appImage : nil,vc.view.window.traitCollection,[prefs() boolForKey:@"pvx.appwalldim"]);
+    if (vc.view.window) PVInkUse(hasAppWall && liquidOn() ? appImage : nil,vc.view.window.traitCollection,PVXDimLevel(NO) > .2);
     if (!glassEnabled && !appImage && !hasAppVideo) return;
     PVSurfaceState *s = objc_getAssociatedObject(vc,&rootKey);
     if (s && !s.updating && s.root != root) {
@@ -3412,7 +3717,7 @@ static void applyApp(UIViewController *vc) {
         }
     } else if ((appImage || hasAppVideo) && !s.wall) {
         if (glassEnabled && appImage) s.sample = glassSample(appImage);
-        BOOL dim = [prefs() boolForKey:@"pvx.appwalldim"];
+        NSInteger dim = 1;
         if (ensureSharedWall(vc.tabBarController,appImage,hasAppVideo))
             s.wall = [[PVWallSlice alloc] initWithPicture:appImage soften:dim];
         else {
@@ -3657,7 +3962,7 @@ static BOOL addCover(UIScrollView *sv) {
         return NO;
     }
     if (!page && current && !plainEmptyView(current)) return NO;
-    cover = [[PVWallSlice alloc] initWithPicture:appImage soften:[prefs() boolForKey:@"pvx.appwalldim"]];
+    cover = [[PVWallSlice alloc] initWithPicture:appImage soften:1];
     if (!covers) covers = NSHashTable.weakObjectsHashTable;
     [covers addObject:cover]; watchCovers();
     [UIView performWithoutAnimation:^{
@@ -3724,6 +4029,14 @@ static void coverList(UIScrollView *sv) {
     CGSize screen = sv.window.bounds.size;
     if (sv.bounds.size.width < screen.width*.78 || sv.bounds.size.height < screen.height*.38) return;
     UIView *current = [(id)sv backgroundView];
+    // A page that stands somewhere else than last time is on its way in or out.
+    static char stoodKey;
+    CGPoint stands = [sv convertPoint:sv.bounds.origin toView:nil];
+    NSValue *stood = objc_getAssociatedObject(sv,&stoodKey);
+    if (!stood || fabs(stood.CGPointValue.x-stands.x) > .5 || fabs(stood.CGPointValue.y-stands.y) > .5) {
+        objc_setAssociatedObject(sv,&stoodKey,[NSValue valueWithCGPoint:stands],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        PVXFollowCovers();
+    }
     if ([current isKindOfClass:PVWallSlice.class]) {
         if (liesOverList(sv)) current.hidden = [[(id)sv visibleCells] count] == 0;
         [(PVWallSlice *)current align]; return;
@@ -3735,7 +4048,7 @@ static void coverList(UIScrollView *sv) {
         BOOL rows = [[(id)sv visibleCells] count] > 0;
         if (!rows || (current && !plainEmptyView(current))) return;
         if (!appImage) appImage = wallImage(PVXAppWallURL());
-        PVWallSlice *quiet = [[PVWallSlice alloc] initWithPicture:appImage soften:[prefs() boolForKey:@"pvx.appwalldim"]];
+        PVWallSlice *quiet = [[PVWallSlice alloc] initWithPicture:appImage soften:1];
         quiet.hushed = YES;
         [(id)sv setBackgroundView:quiet];
         return;

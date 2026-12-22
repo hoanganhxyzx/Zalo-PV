@@ -799,6 +799,14 @@ void PVGlassHeader(UIViewController *vc) {
     }
 #endif
 
+    // A two-way switch ("Aa" and the brush) is a pill of its own, in its own colour.
+    [found filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(UIView *c, NSDictionary *b) {
+        for (int i = 0; c && i < 4; i++, c = c.superview) {
+            NSString *name = NSStringFromClass(c.class);
+            if ([name containsString:@"SimpleSwitch"] || [name containsString:@"SegmentedControl"]) return NO;
+        }
+        return YES;
+    }]];
     // Neighbours in one superview share a pill, like iOS 26 groups bar buttons.
     [found sortUsingComparator:^NSComparisonResult(UIControl *a, UIControl *b) {
         if (a.superview != b.superview) return (uintptr_t)a.superview < (uintptr_t)b.superview ? NSOrderedAscending : NSOrderedDescending;

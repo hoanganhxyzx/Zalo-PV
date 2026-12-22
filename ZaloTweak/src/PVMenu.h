@@ -9,6 +9,8 @@
 typedef NS_ENUM(NSInteger, PVTone) { PVToneOrange, PVToneBlue, PVToneGreen, PVTonePurple, PVTonePink, PVToneTeal, PVToneGray, PVToneRed };
 typedef NS_ENUM(NSInteger, PVMenuStyle) { PVMenuRows, PVMenuTiles, PVMenuShortcuts };
 
+/// How far a card of such a page stands from the edge of the screen.
+FOUNDATION_EXPORT CGFloat PVPageInset(UITableView *table);
 FOUNDATION_EXPORT UIImage *PVToneTile(NSString *symbol, PVTone tone);
 
 @interface PVMenuItem : NSObject
@@ -19,8 +21,13 @@ FOUNDATION_EXPORT UIImage *PVToneTile(NSString *symbol, PVTone tone);
 @property (nonatomic, copy) BOOL (^isOn)(void);        // an on/off item
 @property (nonatomic, copy) void (^flip)(BOOL on);
 @property (nonatomic, copy) void (^tap)(UIView *from);
+@property (nonatomic, copy) double (^level)(void);     // a slider item, 0 to `most`
+@property (nonatomic, copy) void (^slide)(double level, BOOL ended);
+@property (nonatomic) double most;
+@property (nonatomic, copy) UIColor *(^shade)(double level);   // laid over `picture` above the slider
 + (instancetype)row:(NSString *)title symbol:(NSString *)symbol tone:(PVTone)tone value:(NSString *)value tap:(void (^)(UIView *from))tap;
 + (instancetype)toggle:(NSString *)title symbol:(NSString *)symbol tone:(PVTone)tone detail:(NSString *)detail isOn:(BOOL (^)(void))isOn flip:(void (^)(BOOL on))flip;
++ (instancetype)slider:(NSString *)title symbol:(NSString *)symbol tone:(PVTone)tone level:(double (^)(void))level slide:(void (^)(double level, BOOL ended))slide;
 @end
 
 @interface PVMenuSection : NSObject

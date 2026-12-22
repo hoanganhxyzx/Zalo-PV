@@ -17,3 +17,5 @@ FOUNDATION_EXPORT void PVInkTabs(UITabBar *bar);
 FOUNDATION_EXPORT UIColor *PVInkOfLayer(CALayer *layer);
 /// The same sign without the round plate painted into the picture; nil when it has none.
 FOUNDATION_EXPORT UIImage *PVInkWithoutPlate(UIImage *image);
+/// Greys inside the attributed label in this view (a row's second line).
+FOUNDATION_EXPORT void PVInkLabel(UIView *view);

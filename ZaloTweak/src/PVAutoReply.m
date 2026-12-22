@@ -10,6 +10,7 @@
 #import "PVAutoReply.h"
 #import "PVBizPlus.h"
 #import "PVLog.h"
+#import "PVExtras.h"
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CallKit/CallKit.h>
@@ -580,9 +581,12 @@ static BOOL PVZaloMuted(NSString *thread, BOOL group, id chat) {
         [_notified addObject:mkey];
         if (_notified.count > 300) [_notified removeObjectAtIndex:0];
     }
-    NSString *who = PVGet(chat, @"displayname");
+    // A hidden chat stays hidden here too: no name, no words, or no notice at all.
+    BOOL hidden = PVXHiddenChat(chat);
+    if (hidden && PVXQuietHidden()) return;
+    NSString *who = hidden ? nil : PVGet(chat, @"displayname");
     if (![who isKindOfClass:NSString.class] || !who.length) who = @"Zalo";
-    NSString *text = PVGet(chat, @"message");
+    NSString *text = hidden ? @"Bạn có tin nhắn mới" : PVGet(chat, @"message");
     if (![text isKindOfClass:NSString.class] || !text.length) text = @"Đã gửi tin nhắn mới (ảnh, tệp, sticker…)";
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!self.notifies || !gAuthOK || UIApplication.sharedApplication.applicationState == UIApplicationStateActive) return;
