@@ -12,6 +12,10 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.62
+
+- Nhật ký ghi các bước gửi số tài khoản ngân hàng (chỉ tên bước, không có số hay tên), để tìm vì sao có máy không gửi được.
+
 ## Bản 3.35.61
 
 - **Gọi Zalo không lẫn Messenger:** trên máy mà nhiều app ký chung một tên, iOS chỉ giao cuộc gọi cho app đăng ký sau cùng; khi Zalỏ rút ra thì không còn app nào nhận, nên nút bên Messenger không ăn. Giờ trên máy như vậy Zalỏ không đăng ký với iOS nữa mà dùng màn hình gọi, chuông và tiếng của chính Zalo. Ghi âm, ghi hình, nhạc chuông vẫn chạy. Đổi lại, cuộc gọi Zalo đến lúc khoá máy hiện như thông báo, không phải màn hình gọi của iPhone. Tắt được trong Zalỏ Business.

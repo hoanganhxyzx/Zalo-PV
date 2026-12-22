@@ -1882,6 +1882,28 @@ static _Atomic double gStickerAt = -1000;
     %orig;
 }
 %end
+// "Số tài khoản" in the chat: a page of Zalo's own that sends through its server. Someone could
+// not send one; these lines tell how far it came. Step names only, no number, bank or name.
+@interface NSObject (PVBankStep)
+- (NSString *)actionName;
+@end
+%hook QRWalletAttachmentViewController
+- (void)viewDidLoad { %orig; PVLog(@"bank: page opened"); }
+- (void)_updateUIWhenLoadSuccess { %orig; PVLog(@"bank: page ready"); }
+- (void)_updateUIWhenLoadFailed { %orig; PVLog(@"bank: page not loaded"); }
+- (void)zinstantProcessAction:(id)action callback:(id)callback {
+    NSString *name = [action respondsToSelector:@selector(actionName)] ? [action actionName] : nil;
+    if ([name isKindOfClass:NSString.class]) PVLog(@"bank: step %@", name);
+    %orig;
+}
+- (void)didFinishSendAttachmentWithFailedTaskID:(int)failed hasSuccessTask:(BOOL)some {
+    PVLog(@"bank: finished sent=%d failed=%d", some, failed);
+    %orig;
+}
+%end
+%hook QRWalletAttachmentProcessor
+- (void)_sendTextBankCardWithObject:(id)card completion:(id)done error:(id)error { PVLog(@"bank: card sent as words"); %orig; }
+%end
 %hook StickerPanelNavigationViewCell
 - (void)updateHighlightedStyle:(BOOL)chosen animated:(BOOL)animated {
     %orig;
