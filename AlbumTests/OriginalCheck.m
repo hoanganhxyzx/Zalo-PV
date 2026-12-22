@@ -19,8 +19,16 @@ static NSString *thread;
 @end
 @interface Receiver : UIViewController <PVDocumentTarget>
 @property(nonatomic,strong) NSArray *received;
+@property(nonatomic,copy) void (^didShow)(UIViewController *);
 @end
 @implementation Receiver
+- (void)presentViewController:(UIViewController *)next animated:(BOOL)anim completion:(void (^)(void))done {
+    NSLog(@"Presenting %@ from %@",NSStringFromClass(next.class),NSStringFromClass(self.class));
+    [super presentViewController:next animated:anim completion:^{
+        if (done) done();
+        if (self.didShow) self.didShow(next);
+    }];
+}
 - (void)didPickDocumentAtURLs:(NSArray *)urls { self.received = urls; }
 @end
 
@@ -76,12 +84,19 @@ static void exercise(Receiver *chat) {
     [job send]; CHECK(!chat.received);
     PVDiscardOriginals(input);
     PVDiscardOriginals(job.folder);
-    [PVOriginal offerFrom:chat];
-    CHECK([chat.presentedViewController isKindOfClass:PHPickerViewController.class]);
     PHPickerConfiguration *config = [PVOriginal pickerConfiguration];
     CHECK(config.selectionLimit == 10);
     CHECK(config.preferredAssetRepresentationMode == PHPickerConfigurationAssetRepresentationModeCurrent);
-    result(@"PASS zCloud HD/original/HD, exact PNG/JPEG bytes, duplicate filenames, invalid images, target switch, cancellation, single handoff, picker");
+    NSLog(@"PASS zCloud HD/original/HD and original file integrity checks");
+    chat.didShow = ^(UIViewController *shown) {
+        NSLog(@"Presented %@, on screen %d",NSStringFromClass(shown.class),shown.viewIfLoaded.window != nil);
+        CHECK([shown isKindOfClass:PHPickerViewController.class]);
+        CHECK(shown.viewIfLoaded.window);
+        CHECK([((PHPickerViewController *)shown).delegate isKindOfClass:PVOriginal.class]);
+        result(@"PASS zCloud HD/original/HD, exact PNG/JPEG bytes, duplicate filenames, invalid images, target switch, cancellation, single handoff, picker on screen");
+    };
+    CHECK(!chat.presentedViewController);
+    [PVOriginal offerFrom:chat];
 }
 @interface Fixture : UIResponder <UIApplicationDelegate>
 @property(nonatomic,strong) UIWindow *window;

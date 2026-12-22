@@ -43,7 +43,7 @@ xcrun simctl bootstatus "$device" -b
 xcrun simctl install "$device" build/Original.app
 photos="$(xcrun simctl get_app_container "$device" com.iosvn.testing.original data)"
 xcrun simctl launch --stderr="$PWD/build/photos.log" "$device" com.iosvn.testing.original
-for _ in {1..75}; do
+for _ in {1..160}; do
   [[ -s "$photos/Documents/result" ]] && break
   sleep .5
 done
