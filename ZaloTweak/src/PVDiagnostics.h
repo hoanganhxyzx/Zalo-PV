@@ -11,6 +11,7 @@ static BOOL PVCompatLineOK(NSString *body) {
             @"|push out after [0-9]{1,3}\\.[0-9]s: (EMPTY -> words Zalo had ready|EMPTY -> keeping Apple's text|empty \\(silent push\\)|decrypted / rewritten by Zalo|unchanged)( generic=[01])?"
             @"|push kind: type=-?[0-9]{1,8} kind=(-|photo|video|voice|gif|sticker) from=[0-9]{1,3} locked=[01]"
             @"|push held: why=-?[0-9]{1,6} words=[01] gid=[01]"
+            @"|push late: (found age=-?[0-9]{1,7} mutable=[01]|read words=[01] quiet=[01]|shown=[01])"
             @"|push: Zalo's extension ran out of time)$" options:0 error:nil];
     });
     return body.length < 260 && [re firstMatchInString:body options:0 range:NSMakeRange(0, body.length)] != nil;
@@ -18,7 +19,7 @@ static BOOL PVCompatLineOK(NSString *body) {
 
 static NSString *const PVCallLine =
     @"^(callguard: (call stuck main=[0-9]{1,4} s queue=[0-9]{1,4} s|call goes on again|call queue held up, not waiting for it|call queue answers again|(main|t[0-9]{1,3})[A-Za-z0-9_.+:$<>\\[\\]() ,~*&?-]+)"
-    @"|call: note [a-z0-9 -]{1,40} code=-?[0-9]{1,20} calls=[0-9]{1,2} cat=[A-Za-z-]{1,24} mode=[A-Za-z-]{1,24} opts=[0-9]{1,6} out=[A-Za-z-]{1,24} other=[01]"
+    @"|call: note [a-z0-9 ,-]{1,40} code=-?[0-9]{1,20} calls=[0-9]{1,2} cat=[A-Za-z-]{1,24} mode=[A-Za-z-]{1,24} opts=[0-9]{1,6} out=[A-Za-z-]{1,24} other=[01]"
     @"|call: (coming|placing|answer|answered in [0-9]{1,6} ms|end|ended in [0-9]{1,6} ms|audio on|audio off|connected|over|engine=(main|queue|other))( rec=[01])?( app=[0-2])?"
     @"|call ended: mic parts [0-9]{1,4} \\(dropped [0-9]{1,12}\\), remote parts [0-9]{1,4} \\(dropped [0-9]{1,12}\\)"
     @"|recording (incoming|outgoing) call \\(unit seen: [01]\\)"
@@ -82,6 +83,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
             NSString *route = [body substringFromIndex:14];
             if ([@[@"speaker", @"receiver", @"headphones", @"bluetooth", @"other"] containsObject:route]) event = body;
         }
+        else if ([@[ @"push: warm none", @"push: warm started=0", @"push: warm started=1", @"push: warm loaded=0", @"push: warm loaded=1" ] containsObject:body]) event = body;
         else if ([body hasPrefix:@"push: permission="]) event = [body hasPrefix:@"push: permission=bật "] ? @"push: allowed" : @"push: check settings";
         else if ([body hasPrefix:@"push: token "]) event = [body containsString:@"đã đăng ký"] ? @"push: registered" : @"push: registration error";
         else if ([body hasPrefix:@"app: active again, top="]) {
@@ -133,7 +135,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
                  [body rangeOfString:PVCallLine options:NSRegularExpressionSearch].location != NSNotFound) event = body;
         // Voice from a file: steps, seconds, sizes and Zalo's error codes only.
         else if (body.length < 90 && [body rangeOfString:
-                 @"^(net: background told, (call coming|was frozen|not kept awake)|sticker: tapped"
+                 @"^(net: background told, (call coming|was frozen|not kept awake)|sticker: (tapped|pressed|was covered cell=[A-Za-z0-9_.]{1,60})"
                  @"|send: type=-?[0-9]{1,6} ok=[01] code=-?[0-9]{1,12}|recall: voice play failed -?[0-9]{1,12}"
                  @"|recall: record (text|photo|video|voice|gif|sticker|card)|recall: (aside|media) (photo|video|voice|gif|sticker) (ok|kept|fetched)=[01]( by=(own|zalo|link|none|wait|push))?)$"
                  options:NSRegularExpressionSearch].location != NSNotFound) event = body;

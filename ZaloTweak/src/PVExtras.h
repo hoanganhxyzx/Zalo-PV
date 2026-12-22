@@ -104,6 +104,7 @@ FOUNDATION_EXPORT double PVXDimLevel(BOOL chat);
 FOUNDATION_EXPORT void PVXSetDimLevel(BOOL chat, double level);
 FOUNDATION_EXPORT UIColor *PVXDimColor(double level);
 FOUNDATION_EXPORT void PVXGlassPanel(UIView *panel);
+FOUNDATION_EXPORT void PVXGlassStickerTab(UIView *tab);
 FOUNDATION_EXPORT void PVXGlassMenu(UIView *menu);
 FOUNDATION_EXPORT void PVXGlassDialog(UIView *dialog);
 /// A sheet that rises from the bottom of the screen.

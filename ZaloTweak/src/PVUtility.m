@@ -7,6 +7,7 @@
 #import "PVMedia.h"
 #import "PVKeep.h"
 #import "PVLog.h"
+#import "PVCallUI.h"
 #import "../../ZaloCompat/PVPromo.h"
 #import <UserNotifications/UserNotifications.h>
 #import <AVFoundation/AVFoundation.h>
@@ -126,12 +127,46 @@ static void importPushed(void) {
     }
     if (n) PVLog(@"recall: %lu pushed texts kept", (unsigned long)n);
 }
+// iOS checks a newly installed extension the first time it starts it, and a push that comes in
+// just then is shown as it arrived: "Bạn có thông báo mới". The extension writes its version
+// when it starts, so after an installation it is started once from here, with nothing to do.
+@interface NSObject (PVWarm)
++ (id)extensionWithIdentifier:(NSString *)name error:(NSError **)error;
+- (void)beginExtensionRequestWithInputItems:(NSArray *)items completion:(void (^)(id number))done;
+- (void)cancelExtensionRequestWithIdentifier:(id)number;
+@end
+void PVUWarmNotices(void) {
+    static BOOL asked;                           // once in a run of the app
+    if (asked || !NSThread.isMainThread) return;
+    asked = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        if ([status()[@"nseBuild"] isEqual:PVVersion()]) return;
+        NSURL *at = [NSBundle.mainBundle.builtInPlugInsURL URLByAppendingPathComponent:@"NotificationServiceExtension.appex"];
+        NSString *name = [NSBundle bundleWithURL:at].bundleIdentifier;
+        Class kind = NSClassFromString(@"NSExtension");
+        if (!name.length || ![kind respondsToSelector:@selector(extensionWithIdentifier:error:)]) { PVLog(@"push: warm none"); return; }
+        static id extension;                     // kept while it runs
+        @try {
+            extension = [kind extensionWithIdentifier:name error:nil];
+            if (![extension respondsToSelector:@selector(beginExtensionRequestWithInputItems:completion:)]) { PVLog(@"push: warm none"); return; }
+            [extension beginExtensionRequestWithInputItems:@[] completion:^(id number) {
+                PVLog(@"push: warm started=%d", number != nil);
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                    @try {
+                        if (number && [extension respondsToSelector:@selector(cancelExtensionRequestWithIdentifier:)]) [extension cancelExtensionRequestWithIdentifier:number];
+                    } @catch (NSException *e) {}
+                    PVLog(@"push: warm loaded=%d", [status()[@"nseBuild"] isEqual:PVVersion()]);
+                });
+            }];
+        } @catch (NSException *e) { PVLog(@"push: warm none"); }
+    });
+}
 NSString *PVUNoticeReport(void) {
     NSDictionary *d = status();
     NSMutableString *s = [NSMutableString stringWithString:@"\n=== Thông báo (không có tên hay nội dung) ===\n"];
     [s appendFormat:@"app group: %@\n", sharedRoot() ? @"có" : @"KHÔNG (tiện ích thông báo không đọc được dữ liệu của app)"];
     for (NSString *k in @[ @"nseLoaded", @"nseReceived", @"nseCallbacks", @"nseWithId", @"nseWithText", @"nseRewritten",
-                           @"nseGid", @"nseGeneric", @"nseEmptyFallback", @"nseWords", @"nseTimeouts", @"nseQuieted", @"nseDropped", @"nseMerged", @"savedWithText", @"nseMediaSeen", @"nseMedia" ])
+                           @"nseGid", @"nseGeneric", @"nseEmptyFallback", @"nseWords", @"nseTimeouts", @"nseQuieted", @"nseDropped", @"nseMerged", @"savedWithText", @"nseMediaSeen", @"nseMedia", @"nseLate" ])
         [s appendFormat:@"%@: %lu\n", k, (unsigned long)[d[k] unsignedLongValue]];
     NSDictionary *held = d[@"nseHeld"];
     if ([held isKindOfClass:NSDictionary.class] && held.count) {   // Zalo's own reasons for showing nothing, by number

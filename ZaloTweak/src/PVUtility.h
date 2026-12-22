@@ -32,4 +32,5 @@ FOUNDATION_EXPORT void PVUChooseMessageSound(UIViewController *from, void (^done
 FOUNDATION_EXPORT NSString *PVUNoticeReport(void);
 FOUNDATION_EXPORT void PVUNoticeAwake(BOOL awake);
 FOUNDATION_EXPORT void PVUNoticeDone(long long gid);
+FOUNDATION_EXPORT void PVUWarmNotices(void);          // starts a newly installed notice extension once
 FOUNDATION_EXPORT void PVUNoticeFront(BOOL front);   // Zalo is open on the screen, or no longer

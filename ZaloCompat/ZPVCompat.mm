@@ -466,6 +466,102 @@ static void ZCKeepMedia(id service, NSString *body, long long gid, NSDictionary 
 	ZCFetch(session, from, 0, gid, kind, ^(BOOL ok) { [session finishTasksAndInvalidate]; done(ok); });
 }
 
+#pragma mark - A push this extension never saw
+
+// The first push after Zalo has been installed can reach the screen without iOS having
+// started this extension: "Bạn có thông báo mới", and the photo in it was lost once it was
+// taken back. The locked message is still inside the notice that stands in Notification
+// Center. So the next push (the "taken back" one too) reads it: a second service object of
+// Zalo's opens it exactly as it would have, which also keeps its words and its file.
+static char kZCLate;   // on that second object
+static dispatch_group_t ZCMissed(void) {
+	static dispatch_group_t g; static dispatch_once_t once;
+	dispatch_once(&once, ^{ g = dispatch_group_create(); });
+	return g;
+}
+static BOOL ZCNeverOpened(UNNotification *n, NSString *own) {
+	UNNotificationContent *c = n.request.content;
+	NSDictionary *info = c.userInfo;
+	return ![n.request.identifier isEqualToString:own] && -n.date.timeIntervalSinceNow < 48 * 3600 &&
+	    !ZCPlain(c.title).length && info[@"zalo"] && !info[@"pvquiet"] && !info[@"pvgid"];
+}
+static void ZCShowLate(UNNotificationRequest *old, UNNotificationContent *c) {
+	UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
+	BOOL quiet = c.userInfo[@"pvquiet"] != nil || (!c.title.length && !c.body.length);
+	BOOL words = !quiet && ZCPlain(c.body).length && !ZCIsGenericText(c.body);
+	ZCLog(@"push late: read words=%d quiet=%d", words, quiet);
+	if (quiet) { [center removeDeliveredNotificationsWithIdentifiers:@[ old.identifier ]]; return; }
+	if (!words) return;
+	UNMutableNotificationContent *copy = [c mutableCopy];
+	copy.sound = nil;    // it has rung once
+	copy.badge = nil;
+	NSString *name = [@"zpv-late-" stringByAppendingString:old.identifier];
+	dispatch_semaphore_t done = dispatch_semaphore_create(0);
+	[center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:name content:copy trigger:nil]
+	         withCompletionHandler:^(NSError *error) {
+		if (!error) [UNUserNotificationCenter.currentNotificationCenter removeDeliveredNotificationsWithIdentifiers:@[ old.identifier ]];
+		ZCLog(@"push late: shown=%d", error == nil);
+		dispatch_semaphore_signal(done);
+	}];
+	dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
+}
+static void ZCReadMissed(Class service, NSString *own) {
+	static NSObject *gate; static BOOL busy; static dispatch_once_t once;
+	dispatch_once(&once, ^{ gate = [NSObject new]; });
+	@synchronized (gate) { if (busy) return; busy = YES; }
+	dispatch_group_t g = ZCMissed();
+	dispatch_group_enter(g);
+	void (^over)(void) = ^{
+		@synchronized (gate) { busy = NO; }
+		dispatch_group_leave(g);
+	};
+	[UNUserNotificationCenter.currentNotificationCenter getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *list) {
+		NSMutableArray<UNNotification *> *missed = [NSMutableArray array];
+		for (UNNotification *n in list) if (ZCNeverOpened(n, own)) [missed addObject:n];
+		if (!missed.count) { over(); return; }
+		[missed sortUsingComparator:^NSComparisonResult(UNNotification *a, UNNotification *b) { return [b.date compare:a.date]; }];
+		// Each one is tried once.
+		NSMutableArray<UNNotification *> *todo = [NSMutableArray array];
+		ZCUpdateStatus(^(NSMutableDictionary *d) {
+			double now = NSDate.date.timeIntervalSince1970;
+			NSMutableDictionary *tried = [d[@"late"] isKindOfClass:NSDictionary.class] ? [d[@"late"] mutableCopy] : [NSMutableDictionary dictionary];
+			for (NSString *k in tried.allKeys) if (now - [tried[k] doubleValue] > 49 * 3600) [tried removeObjectForKey:k];
+			for (UNNotification *n in missed) {
+				if (todo.count >= 4) break;   // the newest ones; the others at the next push
+				if (tried[n.request.identifier] || tried.count >= 400) continue;
+				tried[n.request.identifier] = @(now);
+				[todo addObject:n];
+			}
+			d[@"late"] = tried;
+			if (todo.count) d[@"nseLate"] = @([d[@"nseLate"] unsignedLongValue] + todo.count);
+		});
+		if (!todo.count) { over(); return; }
+		[NSProcessInfo.processInfo performExpiringActivityWithReason:@"zpv-late" usingBlock:^(BOOL expired) {
+			if (!expired) dispatch_group_wait(g, dispatch_time(DISPATCH_TIME_NOW, 24 * NSEC_PER_SEC));
+		}];
+		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+			for (UNNotification *n in todo.reverseObjectEnumerator) {   // one after the other: there is little memory
+				@autoreleasepool {
+					NSDictionary *aps = n.request.content.userInfo[@"aps"];
+					BOOL may = [aps isKindOfClass:NSDictionary.class] && [aps[@"mutable-content"] respondsToSelector:@selector(boolValue)] && [aps[@"mutable-content"] boolValue];
+					ZCLog(@"push late: found age=%d mutable=%d", (int)MIN(999999, -n.date.timeIntervalSinceNow), may);
+					dispatch_semaphore_t done = dispatch_semaphore_create(0);
+					UNNotificationServiceExtension *second = [service new];
+					objc_setAssociatedObject(second, &kZCLate, @YES, OBJC_ASSOCIATION_RETAIN);
+					@try {
+						[second didReceiveNotificationRequest:n.request withContentHandler:^(UNNotificationContent *c) {
+							ZCShowLate(n.request, c);
+							dispatch_semaphore_signal(done);
+						}];
+						dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 9 * NSEC_PER_SEC));
+					} @catch (NSException *e) { ZCLog(@"push late: read words=0 quiet=0"); }
+				}
+			}
+			over();
+		});
+	}];
+}
+
 #pragma mark - Never lose a notification
 
 // If Zalo's extension still cannot read a message, it may hand back empty
@@ -507,6 +603,8 @@ static void ZCKeepMedia(id service, NSString *body, long long gid, NSDictionary 
 	}
 	id service = self;
 	objc_setAssociatedObject(service, &kZCHeld, nil, OBJC_ASSOCIATION_RETAIN);
+	BOOL second = objc_getAssociatedObject(service, &kZCLate) != nil;
+	if (!second) ZCReadMissed([service class], request.identifier);
 	// Zalo may answer from one thread while the time-out fires on another:
 	// only the first answer is passed on.
 	NSObject *once = [NSObject new];
@@ -594,8 +692,16 @@ static void ZCKeepMedia(id service, NSString *body, long long gid, NSDictionary 
 		      generic);
 		ZCLog(@"push held: why=%ld words=%d gid=%d", held ? why : -1L, words != nil, gid > 0);
 		void (^hand)(void) = ^{
-			if (quiet && !drop) ZCRemoveAfterDelivery(request.identifier);
-			if (handler) handler(give);
+			void (^now)(void) = ^{
+				if (quiet && !drop) ZCRemoveAfterDelivery(request.identifier);
+				if (handler) handler(give);
+			};
+			if (second) { now(); return; }
+			// iOS may stop the extension once this notice is out: first the one that was missed.
+			dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+				dispatch_group_wait(ZCMissed(), dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_SEC));
+				now();
+			});
 		};
 		// Muted, one more photo of an album: silent, but still worth keeping.
 		BOOL silentOnly = held && (why == ZCMuted || why == ZCAlbumSame || why == ZCLessNoise);
@@ -704,7 +810,7 @@ __attribute__((constructor)) static void ZPVCompatInit(void) {
 			if (isNSE) {
 				d[@"nseLoaded"] = @([d[@"nseLoaded"] unsignedLongValue] + 1);
 				d[@"nseLoadedAt"] = @(now);
-				d[@"nseBuild"] = @"3.35.51";
+				d[@"nseBuild"] = @"3.35.52";
 			} else if (!fbpIsAppExtensionProcess()) {
 				d[@"appLaunchedAt"] = @(now);
 			}

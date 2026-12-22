@@ -270,6 +270,16 @@ static UIImage *glassSample(UIImage *image) {
 }
 @end
 
+// UIKit makes a cell's content view when it is first asked for, and puts it above what is
+// already there. Zalo adds some buttons (the stickers and GIFs of the panel) to the cell
+// itself and never asks: our looking at it laid a clear sheet over them that took every tap.
+static UIView *contentOf(UIView *cell) {
+    if (![cell respondsToSelector:@selector(contentView)]) return nil;
+    NSArray<UIView *> *before = cell.subviews;
+    UIView *content = [(id)cell contentView];
+    if (content && content.superview == cell && before.count && ![before containsObject:content]) [cell sendSubviewToBack:content];
+    return content;
+}
 // Glass must never cover what it backs. Zalo can add a row's content after the
 // pane is in, and underneath it, so subview order alone is not enough: where the
 // host draws no background of its own, the pane sits below every sibling.
@@ -1244,7 +1254,7 @@ static void decorateRows(PVSurfaceState *state, UIView *parent, int depth) {
                 decorateRows(state,cell,depth+1);
             continue;
         }
-        UIView *content = [(id)cell contentView];
+        UIView *content = contentOf(cell);
         CGFloat w = content.bounds.size.width, h = content.bounds.size.height;
         BOOL full = cell.bounds.size.width >= state.list.bounds.size.width*.65 || w >= state.list.bounds.size.width*.7;
         if (!full || h < 40 || h > 135 || content.layer.cornerRadius > 0) { tile(state,content,NO); continue; }
@@ -2858,7 +2868,7 @@ static void glassComposers(UIScrollView *sv) {
     if ([name containsString:@"QuickAccess"]) return;
     glassPosts(sv);
     if (liquidOn() && [sv isKindOfClass:UICollectionView.class])
-        for (UICollectionViewCell *cell in ((UICollectionView *)sv).visibleCells) feedPills(cell.contentView,0);
+        for (UICollectionViewCell *cell in ((UICollectionView *)sv).visibleCells) feedPills(contentOf(cell),0);
 }
 static void solidParts(UIView *v, CGFloat width, NSMutableArray<UIView *> *out, int depth) {
     UIColor *color = v.backgroundColor;
@@ -3386,6 +3396,31 @@ void PVXGlassPanel(UIView *panel) {
         if ([value isKindOfClass:UIView.class]) ((UIView *)value).hidden = YES;
     }
     backing(panel,panel.bounds,MAX(panel.layer.cornerRadius,20),YES);
+    // The way to the sticker shop kept a dark square of its own at the end of the strip.
+    UIView *shop = ivarView(panel,@"_stickerStoreButton");
+    if (shop && !shop.hidden && shop.bounds.size.width >= 20) {
+        shop.backgroundColor = UIColor.clearColor;
+        shop.layer.backgroundColor = nil;
+        shop.opaque = NO;
+        CGFloat side = MIN(34,MIN(shop.bounds.size.width,shop.bounds.size.height)-2);
+        backing(shop,CGRectMake((shop.bounds.size.width-side)/2,(shop.bounds.size.height-side)/2,side,side),side/2,YES);
+    }
+    UIView *strip = ivarView(panel,@"_stickerPanelNavigationView");
+    if ([strip isKindOfClass:UICollectionView.class])
+        for (UIView *tab in ((UICollectionView *)strip).visibleCells) PVXGlassStickerTab(tab);
+}
+// The chosen group in the strip: Zalo shows and hides one picture of a dark square, so the
+// glass goes inside that view and is shown and hidden with it.
+void PVXGlassStickerTab(UIView *tab) {
+    UIImageView *mark = (UIImageView *)ivarView(tab,@"_highlightedView");
+    if (![mark isKindOfClass:UIImageView.class] || !tab.window || !NSClassFromString(@"UIGlassEffect") ||
+        ![prefs() boolForKey:@"pvx.glass.composer"] || mark.bounds.size.width < 16 || mark.bounds.size.height < 16) return;
+    unanimated(^{
+        if (mark.image) mark.image = nil;
+        mark.backgroundColor = UIColor.clearColor;
+        CGFloat side = MIN(mark.bounds.size.width,mark.bounds.size.height);
+        backing(mark,mark.bounds,MIN(12,side/2),YES);
+    });
 }
 // The "+" menu and other bubble menus: glass in place of the solid card.
 void PVXGlassMenu(UIView *menu) {
@@ -3604,7 +3639,7 @@ void PVXAccountCard(UIView *cell) {
     UIView *card = ivarView(cell,@"_zdsContentView");
     if (!card || !cell.window || !appWallOn() || !liquidOn() || ![prefs() boolForKey:PVInboxGlassKey] || PVXPlainLook(cell,NO)) return;
     unanimated(^{
-        UIView *content = [(id)cell contentView];
+        UIView *content = contentOf(cell);
         ((PVPane *)objc_getAssociatedObject(content,&backingKey)).hidden = YES;
         PVInkWords(card);
         NSMutableArray<UIView *> *solid = [NSMutableArray array];
@@ -3845,7 +3880,7 @@ static void glassButton(UIView *button) {
 // blue. `fresh`: Zalo has just decided the colour again.
 void PVXGlassAsk(UIView *cell, BOOL fresh) {
     static char hueKey;
-    UIView *content = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
+    UIView *content = contentOf(cell);
     if (!content || !liquidOn() || !appWallOn() || ![prefs() boolForKey:PVInboxGlassKey] || PVXPlainLook(cell,NO)) return;
     if (fresh) objc_setAssociatedObject(cell,&hueKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     unanimated(^{
@@ -4191,7 +4226,7 @@ static BOOL glassAddFriend(UIView *cell, UIViewController *vc) {
     NSString *screen = vc ? NSStringFromClass(vc.class) : @"";
     if (![screen containsString:@"AddFriendViewController"] && ![screen containsString:@"FindFriendViewController"])
         return NO;
-    UIView *content = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
+    UIView *content = contentOf(cell);
     if (!content || !liquidOn()) return YES;
     cell.backgroundColor = UIColor.clearColor;
     content.backgroundColor = UIColor.clearColor;
@@ -4366,12 +4401,12 @@ static void glassRow(UIView *cell, UIViewController *vc) {
     UIView *end = ivarView(cell,@"_rightButton");   // "Liên hệ hỗ trợ": the round button at the end
     if (end && !end.hidden && [cell isKindOfClass:NSClassFromString(@"RightButtonIconSettingCell")]) PVXGlassAction(end);
     if ([NSStringFromClass(cell.class) hasSuffix:@"GSAssetFilterCell"]) return;   // its chips have their own
-    UIView *inner = cell.bounds.size.height < 130 && [cell respondsToSelector:@selector(contentView)] ? named([(id)cell contentView],@"FullShareSearchView",3) : nil;
+    UIView *inner = cell.bounds.size.height < 130 && [cell respondsToSelector:@selector(contentView)] ? named(contentOf(cell),@"FullShareSearchView",3) : nil;
     if (inner) { PVXGlassShareSearch(inner); return; }   // the row is only there to hold the field
     if (vc && liquidOn() && [prefs() boolForKey:PVInboxGlassKey] && searchScreen(vc)) { int left = 40; stainButtons(cell,cell,6,&left); }
     if (![prefs() boolForKey:PVInboxGlassKey] || screenEligible(vc) || [chats containsObject:vc] ||
         !objc_getAssociatedObject(vc,&rootKey)) return;
-    UIView *content = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
+    UIView *content = contentOf(cell);
     if (!content) return;
     CGSize size = content.bounds.size;
     PVPane *pane = objc_getAssociatedObject(content,&backingKey);
@@ -5070,7 +5105,26 @@ static BOOL paintedInside(UIView *v, CGSize row, int depth) {
     }
     return NO;
 }
+// Sticker and GIF cells have no fill of their own: nothing to clear, only a button to keep on top.
+static BOOL stickerCell(UIView *cell) {
+    static Class kind; static dispatch_once_t once;
+    dispatch_once(&once, ^{ kind = NSClassFromString(@"StickerPanelCollectionViewCell"); });
+    if (!kind || ![cell isKindOfClass:kind]) return NO;
+    UIView *button = ivarView(cell,@"_button");
+    if (button.superview != cell) return YES;
+    BOOL above = NO;
+    for (UIView *sub in cell.subviews) {
+        if (sub == button) { above = YES; continue; }
+        if (!above || sub.hidden || !sub.userInteractionEnabled || sub.alpha < .02) continue;
+        static BOOL told;
+        if (!told) { told = YES; PVLog(@"sticker: was covered cell=%@",NSStringFromClass(cell.class)); }
+        [cell bringSubviewToFront:button];
+        break;
+    }
+    return YES;
+}
 void PVXMakeCellTransparent(UIView *cell) {
+    if (stickerCell(cell)) return;
 #if !TARGET_OS_SIMULATOR
     if (cell.window && ([cell isKindOfClass:UITableViewCell.class] || [cell isKindOfClass:UICollectionViewCell.class])) {
         static NSMutableSet<NSString *> *loggedClasses;
@@ -5082,7 +5136,7 @@ void PVXMakeCellTransparent(UIView *cell) {
             NSString *vcName = vc ? NSStringFromClass(vc.class) : @"-";
             if (![vcName hasPrefix:@"PV"]) {
                 [loggedClasses addObject:cellCls];
-                UIView *cv = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
+                UIView *cv = contentOf(cell);
                 UIView *bv = [cell respondsToSelector:@selector(backgroundView)] ? [(id)cell backgroundView] : nil;
                 NSMutableString *subDesc = [NSMutableString string];
                 NSUInteger n = 0;
@@ -5106,7 +5160,7 @@ void PVXMakeCellTransparent(UIView *cell) {
     if (!pvCellWallActive(cell)) return;
     if (PVInkOn() && ![chats containsObject:pvOwningVC(cell)]) { PVInkTree(cell); PVInkLater(cell); }
     if ([prefs() boolForKey:@"pvx.appwall"]) pvClearListChrome(cell, pvOwningVC(cell));
-    UIView *content = [cell respondsToSelector:@selector(contentView)] ? [(id)cell contentView] : nil;
+    UIView *content = contentOf(cell);
     UIView *existingBg = [cell respondsToSelector:@selector(backgroundView)] ? [(id)cell backgroundView] : nil;
     CFTimeInterval now = CACurrentMediaTime();
     NSNumber *stamp = objc_getAssociatedObject(cell, &pvCellStampKey);

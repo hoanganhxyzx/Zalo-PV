@@ -484,6 +484,7 @@ static BOOL PVIsGenericPushBody(NSString *body) { return PVIsGenericNotice(body)
 - (void)becameActive {
     _honest = NO;
     PVUNoticeFront(YES);
+    PVUWarmNotices();
     PVUNoticeAwake(NO);
     [self stopSilence];
     [PVAutoReply checkPermission];

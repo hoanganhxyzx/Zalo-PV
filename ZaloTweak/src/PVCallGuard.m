@@ -113,7 +113,7 @@ void PVCallStep(NSString *step) {
 // On one phone the other side heard nothing and Zalo reported the speaker as faulty once
 // another app was opened, and iOS still showed a call after it had ended. The log did not
 // say who stopped the sound. These lines do: iOS (interruption, route, sleep), the camera,
-// or Zalo's own audio unit. They only look on; nothing about the call is changed.
+// or Zalo's own audio unit. They only look on; mend() below is what changes something.
 static _Atomic double gLiveAt;                   // when a call was last seen going on
 static void noteState(NSString *what, long code) {
     AVAudioSession *s = AVAudioSession.sharedInstance;
@@ -131,6 +131,67 @@ void PVCallNote(NSString *what, long code) {
     if (now - atomic_load(&gLiveAt) > 60) return;
     // Asking for the route can take a while: not on the thread that brought the news.
     dispatch_async(PVAudioQueue(), ^{ noteState(what, code); });
+}
+// "Loa của bạn bị lỗi" stayed until the call was over: Zalo reads iOS's news of an
+// interruption and does nothing with it, and starts its sound again only when the route
+// changes. So once the sound was taken away or reported faulty, the session is switched on
+// and Zalo is asked for its own restart, which it only does for a connected call.
+static _Atomic bool gHurt, gMending;
+static _Atomic int gMends;                       // for this call
+static id asked(id who, NSString *name) {
+    SEL sel = NSSelectorFromString(name);
+    return [who respondsToSelector:sel] ? ((id (*)(id, SEL))objc_msgSend)(who, sel) : nil;
+}
+static long stateOf(id call, NSString *name) {
+    SEL sel = NSSelectorFromString(name);
+    return [call respondsToSelector:sel] ? ((long (*)(id, SEL))objc_msgSend)(call, sel) : -1;
+}
+static void mend(double wait) {
+    if (atomic_load(&gMends) >= 4 || atomic_exchange(&gMending, true)) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        if (!atomic_load(&gHurt) || !liveCall()) { atomic_store(&gMending, false); return; }
+        // 5 is Zalo's number for a connected call. A phone call of the carrier is not ours to touch.
+        id me = asked(NSClassFromString(@"ZrtpVoipService"), @"sharedZrtpVoipService");
+        SEL again = NSSelectorFromString(@"zrtcReInitializeNativeAudio");
+        if (![me respondsToSelector:again] || (stateOf(asked(me, @"callEntity"), @"callState") != 5 &&
+                                               stateOf(asked(me, @"groupCallEntity"), @"groupCallState") != 5)) {
+            atomic_store(&gMending, false);
+            return;
+        }
+        int nth = atomic_fetch_add(&gMends, 1) + 1;
+        NSError *error = nil;
+        BOOL on = [AVAudioSession.sharedInstance setActive:YES error:&error];
+        noteState(@"mending, session", on ? 0 : (long)error.code);
+        if (on) {
+            atomic_store(&gHurt, false);         // Zalo reports it again if it is still so
+            ((void (*)(id, SEL))objc_msgSend)(me, again);
+            PVCallNote(@"mending, sound asked for again", nth);
+        }
+        atomic_store(&gMending, false);
+        if (!on) mend(3);                        // another app still holds the sound
+    });
+}
+void PVCallSoundFault(long code) {
+    PVCallNote(@"speaker or mic fault", code);
+    if (code == 0) { atomic_store(&gHurt, false); return; }   // Zalo's number for "works again"
+    if (!liveCall()) return;
+    atomic_store(&gHurt, true);
+    mend(atomic_load(&gMends) ? 3 : .8);
+}
+static void listenForHurt(void) {
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    [nc addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+        if (!liveCall()) return;
+        atomic_store(&gHurt, true);
+        if ([n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeEnded) mend(.8);
+    }];
+    [nc addObserverForName:AVAudioSessionMediaServicesWereResetNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+        if (liveCall()) { atomic_store(&gHurt, true); mend(1.2); }
+    }];
+    // iOS does not always tell when an interruption is over.
+    [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+        if (atomic_load(&gHurt) && liveCall()) mend(.5);
+    }];
 }
 // After such a call the next one could not be answered and came in as missed. If Zalo's call
 // queue is still held up by the one that is over, write down where it stands.
@@ -165,6 +226,7 @@ static void beat(void) {
         last = now;
         if (liveCall()) atomic_store(&gLiveAt, CACurrentMediaTime());
         else if (CACurrentMediaTime() - atomic_load(&gLiveAt) > 12) {
+            atomic_store(&gHurt, false); atomic_store(&gMends, 0);
             noteState(@"twelve seconds after", 0);   // what is left once a call should be gone
             lookAfterwards();
             dispatch_source_cancel(clock); clock = nil;
@@ -280,11 +342,15 @@ void PVCallComing(void) {
 }
 void PVCallListed(void) {
     atomic_store(&gComing, -1000.0);
-    if (NSThread.isMainThread && liveCall()) beat();
+    int calls = 0;
+    for (CXCall *c in gCalls.calls) if (!c.hasEnded) calls++;
+    if (calls == 1) { atomic_store(&gHurt, false); atomic_store(&gMends, 0); }   // a new call
+    if (NSThread.isMainThread && calls) beat();
 }
 void PVCallGuardStart(CXCallObserver *calls) {
     gCalls = calls;
     atomic_store(&gComing, -1000.0); atomic_store(&gEnding, -1000.0); atomic_store(&gLiveAt, -1000.0);
     listen();
+    listenForHurt();
     gMain = pthread_mach_thread_np(pthread_self());   // called on the main thread, at launch
 }

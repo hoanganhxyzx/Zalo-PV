@@ -12,6 +12,13 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.52
+
+- **Sticker và GIF trong bảng sticker bấm là gửi:** nút của chúng bị một lớp trong suốt nằm đè lên.
+- **Thông báo đầu tiên "Bạn có thông báo mới" và ảnh trong nó:** iOS có thể hiện tin này mà không gọi phần thông báo của Zalo. Khi có tin kế tiếp (kể cả lệnh thu hồi), Zalỏ mở lại tin đó, thay bằng nội dung thật và giữ ảnh. Sau khi cài bản mới, mở Zalo một lần để phần thông báo được khởi động trước.
+- Bảng sticker: ô đen sau nhóm đang chọn và sau nút kho sticker đổi thành kính.
+- **Cuộc gọi bị mất tiếng, "Loa của bạn bị lỗi":** khi iOS hoặc app khác lấy mất âm thanh giữa cuộc gọi, Zalỏ bật lại phiên âm thanh và yêu cầu Zalo mở lại loa, mic.
+
 ## Bản 3.35.51
 
 - **Chống thu hồi khi đã tắt Zalo:** nhận ra ảnh, video, GIF và sticker theo mã loại tin của Zalo thay vì theo chữ trong thông báo. Chưa kịp tải lúc đó thì tải lại từ cùng địa chỉ khi mở Zalo.

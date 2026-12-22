@@ -1810,6 +1810,26 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 }
 %end
 static _Atomic double gStickerAt = -1000;
+%hook StickerCollectionViewCell
+- (void)launcherButtonStickerDidTouchedUp:(id)button {
+    gStickerAt = CACurrentMediaTime();
+    PVLog(@"sticker: pressed");
+    %orig;
+}
+%end
+%hook GIFCollectionViewCell
+- (void)launcherButtonStickerDidTouchedUp:(id)button {
+    gStickerAt = CACurrentMediaTime();
+    PVLog(@"sticker: pressed");
+    %orig;
+}
+%end
+%hook StickerPanelNavigationViewCell
+- (void)updateHighlightedStyle:(BOOL)chosen animated:(BOOL)animated {
+    %orig;
+    PVXGlassStickerTab((UIView *)self);
+}
+%end
 %hook BaseChatTVC
 - (void)stickerPanelView:(id)panel didSelectItemESEntity:(id)item sourceLog:(id)log {
     gStickerAt = CACurrentMediaTime();
@@ -1882,7 +1902,7 @@ static BOOL PVCallMustNotWait(ZrtpVoipService *service, BOOL always) {
 %hook ZrtpVoipService
 // "Loa của bạn bị lỗi" starts here, with Zalo's own number for it.
 - (void)voipStreamOnAudioDeviceError:(id)stream withCode:(long long)code {
-    PVCallNote(@"speaker or mic fault", (long)code);
+    PVCallSoundFault((long)code);
     %orig;
 }
 - (void)runSyncInModuleQueue:(id)block {
