@@ -27,6 +27,16 @@ FOUNDATION_EXPORT void PVGlassBubble(UIButton *bubble);
 FOUNDATION_EXPORT void PVGlassChatBar(UIViewController *vc);
 /// After a screen lays out: glass pills behind the buttons in its header.
 FOUNDATION_EXPORT void PVGlassHeader(UIViewController *vc);
+FOUNDATION_EXPORT void PVGlassPrune(void);
+FOUNDATION_EXPORT BOOL PVGlassCapsuleBehind(UIView *control);
+/// Marks the glass the search header draws for itself (capsule and button discs).
+#define PVHeaderGlassID @"PVHeaderGlass"
+/// Remembers a piece of header glass, so no button lying on it gets a second one.
+FOUNDATION_EXPORT void PVGlassNoteHeader(UIView *pane);
+/// Takes away the discs and pills put on a header's buttons before its own glass came.
+FOUNDATION_EXPORT void PVGlassDropDiscs(UIView *host);
+/// Where a button's picture is drawn, in the button's own coordinates.
+FOUNDATION_EXPORT CGRect PVGlassGlyphRect(UIControl *control);
 /// Before the tab bar lays out: drops or brings back the words under the icons.
 FOUNDATION_EXPORT void PVGlassTabBar(UITabBar *bar);
 /// iOS 26 blurs the top and bottom edges of every list; Zalo's chat list has huge insets,

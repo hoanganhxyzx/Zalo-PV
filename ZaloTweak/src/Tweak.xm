@@ -373,9 +373,243 @@ static BOOL gPVCallConfirmed;
 
 // Nút mở Zalo PV: a card at the top of Zalo's Cài đặt, and a long press on
 // the tab bar (like Facebook PV).
+%hook ZDSTabs
+- (void)layoutSubviews {
+    %orig;
+    PVXGlassStrip((UIView *)self);
+}
+%end
+%hook UIRefreshControl
+- (void)layoutSubviews {
+    %orig;
+    PVXGlassPull((UIView *)self);
+}
+%end
+%hook ZINSIOSRefreshControl
+- (void)layoutSubviews {
+    %orig;
+    PVXGlassPull((UIView *)self);
+}
+%end
+%hook UXRefreshTableHeaderView
+- (void)layoutSubviews {
+    %orig;
+    PVXGlassPull((UIView *)self);
+}
+%end
+%hook ZAFeedReactionInfoView
+- (void)layoutSubviews {
+    %orig;
+    PVXGlassFeed((UIView *)self);
+}
+%end
+
+%hook ZATimelineFeedFooterActionView
+- (void)layoutSubviews {
+    %orig;
+    PVXGlassFeed((UIView *)self);
+}
+%end
+
+%hook FeedFooterViewV2
+- (void)layoutSubviews {
+    %orig;
+    PVXGlassFeed((UIView *)self);
+}
+%end
+
+%hook ZDSBadge
+- (void)layoutSubviews {
+    %orig;
+    PVXGlassBadge((UIView *)self);
+}
+%end
+
+%hook _UIBarBadgeView
+- (void)layoutSubviews {
+    %orig;
+    PVXGlassBadge((UIView *)self);
+}
+%end
+
+%hook StickerPanelView
+- (void)layoutSubviews {
+    %orig;
+    UIView *panel = (UIView *)self;
+    PVXGlassPanel(panel);
+    __weak UIView *weak = panel;   // pages and tabs arrive after the first layout
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        if (weak) PVXGlassPanel(weak);
+    });
+}
+%end
+
+%hook ZACStickerPanelView
+- (void)layoutSubviews {
+    %orig;
+    UIView *panel = (UIView *)self;
+    PVXGlassPanel(panel);
+    __weak UIView *weak = panel;   // pages and tabs arrive after the first layout
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        if (weak) PVXGlassPanel(weak);
+    });
+}
+%end
+
+%hook UI30HoverStickerSuggestionView
+- (void)layoutSubviews {
+    %orig;
+    UIView *panel = (UIView *)self;
+    PVXGlassPanel(panel);
+    __weak UIView *weak = panel;   // pages and tabs arrive after the first layout
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        if (weak) PVXGlassPanel(weak);
+    });
+}
+%end
+
+%hook EmojiKeyboardView
+- (void)layoutSubviews {
+    %orig;
+    UIView *panel = (UIView *)self;
+    PVXGlassPanel(panel);
+    __weak UIView *weak = panel;   // pages and tabs arrive after the first layout
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        if (weak) PVXGlassPanel(weak);
+    });
+}
+%end
+
+%hook ZDSPopoverBubbleView
+- (void)layoutSubviews {
+    %orig;
+    UIView *menu = (UIView *)self;
+    PVXGlassMenu(menu);
+    __weak UIView *weak = menu;   // its items arrive after the first layout
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.15*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        if (weak) PVXGlassMenu(weak);
+    });
+}
+%end
+
+%hook HPGrowingTextView
+- (void)layoutSubviews {
+    %orig;
+    PVComposerFieldResized((UIView *)self);
+    PVXGlassField((UIView *)self);
+}
+%end
+
+%hook ContextMenuView
+- (void)layoutSubviews {
+    %orig;
+    UIView *dialog = (UIView *)self;
+    PVXGlassDialog(dialog);
+    __weak UIView *weak = dialog;   // the content is filled in as it appears
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.12*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        if (weak) PVXGlassDialog(weak);
+    });
+}
+%end
+
+%hook ZDSAbstractDialog
+- (void)layoutSubviews {
+    %orig;
+    UIView *dialog = (UIView *)self;
+    PVXGlassDialog(dialog);
+    __weak UIView *weak = dialog;   // the content is filled in as it appears
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.12*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        if (weak) PVXGlassDialog(weak);
+    });
+}
+%end
+
+%hook CustomizeDialog
+- (void)layoutSubviews {
+    %orig;
+    UIView *dialog = (UIView *)self;
+    PVXGlassDialog(dialog);
+    __weak UIView *weak = dialog;   // the content is filled in as it appears
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.12*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        if (weak) PVXGlassDialog(weak);
+    });
+}
+%end
+
+%hook ToastView
+- (void)layoutSubviews {
+    %orig;
+    UIView *dialog = (UIView *)self;
+    PVXGlassDialog(dialog);
+    __weak UIView *weak = dialog;   // the content is filled in as it appears
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.12*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        if (weak) PVXGlassDialog(weak);
+    });
+}
+%end
+
+%hook ZDSSnackbar
+- (void)layoutSubviews {
+    %orig;
+    UIView *dialog = (UIView *)self;
+    PVXGlassDialog(dialog);
+    __weak UIView *weak = dialog;   // the content is filled in as it appears
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.12*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        if (weak) PVXGlassDialog(weak);
+    });
+}
+%end
+
+%hook ZASocialLikeButton
+- (void)layoutSubviews {
+    %orig;
+    PVXGlassLike((UIView *)self);
+}
+%end
+
+%hook ZSFeedRecentLikesView
+- (void)layoutSubviews {
+    %orig;
+    PVXGlassLikers((UIView *)self);
+}
+%end
+
+%hook ZLFeedRecentLikesView
+- (void)layoutSubviews {
+    %orig;
+    PVXGlassLikers((UIView *)self);
+}
+%end
+
+%hook ZDSChip
+- (void)layoutSubviews {
+    %orig;
+    PVXGlassChip((UIView *)self);
+}
+%end
+
 %hook SettingUI40TableViewController
+- (void)smartSearchControllerViewWillAppear:(id)search {
+    %orig;
+    PVXSettingsSearch((UIViewController *)self, YES);
+}
+// Once more when it is up: rows made during the opening animation.
+- (void)smartSearchControllerViewDidAppear:(id)search {
+    %orig;
+    PVXSettingsSearch((UIViewController *)self, YES);
+}
+- (void)smartSearchControllerViewWillDisappear:(id)search {
+    %orig;
+    PVXSettingsSearch((UIViewController *)self, NO);
+}
+- (void)smartSearchControllerViewDidDisappear:(id)search {
+    %orig;
+    PVXSettingsSearch((UIViewController *)self, NO);
+    dispatch_async(dispatch_get_main_queue(), ^{ PVGlassPrune(); });
+}
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
+    PVXSettingsSearch((UIViewController *)self, NO);
     [PVBookUI addSettingsCardTo:(UIViewController *)self];
 }
 %end
@@ -412,6 +646,23 @@ static void PVAttachTabPress(UIView *v) {
     %orig;
     PVGlassScrollView(self);
     PVXWallList(self);
+}
+%end
+
+%hook UITableView
+- (void)layoutSubviews {
+    %orig;
+    PVXLetterBars(self);
+}
+- (void)didAddSubview:(UIView *)subview {
+    %orig;
+    PVXLetterBar(self, subview);
+}
+%end
+
+%hook CALayer
+- (void)setBackgroundColor:(CGColorRef)color {
+    %orig(PVXFilterLayerColor(self, color));
 }
 %end
 
@@ -852,6 +1103,13 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
     %orig;
     [PVAntiRecall.shared noteCell:(UIView *)self item:item];
     [PVAntiRecall.shared decorateCell:(UIView *)self];
+    // A template card is drawn after the cell is filled in.
+    if ([NSStringFromClass([(id)self class]) isEqualToString:@"ALInstantTableItemCell"]) {
+        __weak UIView *weak = (UIView *)self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            if (weak) PVGlassBubbleCell(weak);
+        });
+    }
 }
 - (void)layoutSubviews {
     %orig;
@@ -929,7 +1187,7 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
 // Before the first frame, so the screen does not flash solid and then change.
 - (void)viewIsAppearing:(BOOL)animated {
     %orig;
-    if (PVIsChatScreen(self)) PVXApplyChatWallpaper(self);
+    if (PVIsChatScreen(self)) { PVXApplyChatWallpaper(self); PVComposerPrepare(self); }
     else PVXApplyAppWallpaper(self);
     PVGlassChatBar(self);
 }
@@ -948,7 +1206,13 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
     PVStyleCallLayout(self, YES);
-    if (PVIsChatScreen(self)) { PVComposerHide(self); [PVBookUI detachFloatButtonFrom:self]; }
+    if (PVIsChatScreen(self)) [PVBookUI detachFloatButtonFrom:self];
+}
+// Not on viewWillDisappear: the bar is still on screen for the whole swipe back.
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    dispatch_async(dispatch_get_main_queue(), ^{ PVGlassPrune(); });
+    if (PVIsChatScreen(self)) PVComposerHide(self);
 }
 - (void)viewDidLayoutSubviews {
     %orig;

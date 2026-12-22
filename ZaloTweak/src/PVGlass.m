@@ -180,24 +180,42 @@ typedef NS_ENUM(NSInteger, PVGlassKind) { PVGlassIncoming, PVGlassOutgoing, PVGl
 
 #pragma mark - Bubbles
 
-static Class PVMsgCellClass(void) {
-    static Class c; static dispatch_once_t once;
-    dispatch_once(&once, ^{ c = NSClassFromString(@"ALMessageTableItemCell"); });
-    return c;
-}
 
-static BOOL PVInMessageCell(UIView *v) {
-    Class c = PVMsgCellClass();
-    if (!c) return NO;
-    UIView *p = v.superview;
-    for (int i = 0; p && i < 5; i++, p = p.superview)
-        if ([p isKindOfClass:c]) return YES;
+// Template messages (OA cards, rich messages, locations) draw bubbles too,
+// but they are not subclasses of the message cell.
+static BOOL PVIsBubbleCell(UIView *v) {
+    static NSArray<Class> *classes; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableArray *found = [NSMutableArray array];
+        for (NSString *name in @[ @"ALMessageTableItemCell", @"ALInstantTableItemCell", @"ALSingleVipRichTableItemCell",
+                                  @"ALIntroduceTableItemCell", @"ALLocationTableItemCell" ]) {
+            Class c = NSClassFromString(name);
+            if (c) [found addObject:c];
+        }
+        classes = found;
+    });
+    for (Class c in classes) if ([v isKindOfClass:c]) return YES;
     return NO;
 }
 
+static BOOL PVInMessageCell(UIView *v) {
+    UIView *p = v.superview;
+    for (int i = 0; p && i < 5; i++, p = p.superview)
+        if (PVIsBubbleCell(p)) return YES;
+    return NO;
+}
+
+static PVGlassLook *PVAttachGlass(UIButton *b, UIView *cell);
+static UIView *PVBubbleCellOf(UIButton *bubble);
+
+/// Zalo hands every bubble background to the button here. For a message bubble
+/// the glass goes in at that very moment and Zalo's picture is kept aside, so it
+/// is never drawn: nothing to paint over or strip afterwards.
 UIImage *PVGlassBubbleImage(UIButton *bubble, UIImage *image, UIControlState state) {
-    // Only once the drawn glass sits in this bubble: never leave it bare.
-    if (!PVGlassBubblesOn() || !PVInMessageCell(bubble) || !objc_getAssociatedObject(bubble, &kBubbleBackKey)) return image;
+    if (!PVGlassBubblesOn()) return image;
+    UIView *cell = PVBubbleCellOf(bubble);
+    if (!cell || (!image && !objc_getAssociatedObject(bubble, &kBubbleBackKey))) return image;
+    PVAttachGlass(bubble, cell);
     NSMutableDictionary *saved = objc_getAssociatedObject(bubble, &kBubbleSavedKey);
     if (!saved) {
         saved = [NSMutableDictionary dictionary];
@@ -214,25 +232,55 @@ static void PVInsertAtBack(UIView *host, UIView *v) {
     ins(host, @selector(insertSubview:atIndex:), v, 0);
 }
 
-void PVGlassBubbleCell(UIView *cell) {
-    if (![cell respondsToSelector:@selector(menuButton)]) return;
-    UIButton *b = ((id (*)(id, SEL))objc_msgSend)(cell, @selector(menuButton));
-    if (![b isKindOfClass:UIButton.class]) return;
-    PVGlassLook *g = objc_getAssociatedObject(b, &kBubbleBackKey);
-    BOOL want = PVGlassBubblesOn() && PVMsgCellClass() && [cell isKindOfClass:PVMsgCellClass()];
-    if (!want) {
-        if (g) { [g removeFromSuperview]; objc_setAssociatedObject(b, &kBubbleBackKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-        NSDictionary *saved = [objc_getAssociatedObject(b, &kBubbleSavedKey) copy];
-        if (saved.count) {
-            objc_setAssociatedObject(b, &kBubbleSavedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            for (NSNumber *st in saved) [b setBackgroundImage:saved[st] forState:st.unsignedIntegerValue];
+/// Cards (a photo with "Quét mã QR" under it, files, links) paint their own
+/// solid panels over the bubble, which hid the glass. Clear the neutral ones
+/// that sit inside the bubble, and remember them so they can be put back.
+static char kFillKey, kFillsKey;
+static void PVClearFills(UIView *v, UIButton *b, NSHashTable *cleared, int depth) {
+    for (UIView *sub in v.subviews) {
+        if (sub.hidden || [sub isKindOfClass:PVGlassLook.class]) continue;
+        UIColor *color = sub.backgroundColor;
+        CGFloat r = 0, g = 0, bl = 0, a = 0;
+        if (color && [[color resolvedColorWithTraitCollection:sub.traitCollection] getRed:&r green:&g blue:&bl alpha:&a] &&
+            a > .6 && MAX(r, MAX(g, bl)) - MIN(r, MIN(g, bl)) < .14) {
+            CGRect f = [sub convertRect:sub.bounds toView:b];
+            CGRect in = CGRectIntersection(f, b.bounds);
+            if (f.size.height >= 24 && f.size.width >= b.bounds.size.width * .75 &&
+                in.size.width * in.size.height >= f.size.width * f.size.height * .9) {
+                objc_setAssociatedObject(sub, &kFillKey, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                [cleared addObject:sub];
+                sub.backgroundColor = UIColor.clearColor;
+                static NSMutableSet *told;
+                if (!told) told = [NSMutableSet set];
+                NSString *name = NSStringFromClass(sub.class);
+                if (told.count < 8 && ![told containsObject:name]) { [told addObject:name]; PVLog(@"ui: bubble fill=%@", name); }
+            }
         }
-        return;
+        if (depth > 0) PVClearFills(sub, b, cleared, depth - 1);
     }
-    PVGlassSay();
-    CGSize s = b.bounds.size;
-    // Too small to be a bubble yet: leave Zalo's own drawing alone this pass.
-    if (s.width < 8 || s.height < 8) return;
+}
+static void PVRestoreFills(UIButton *b) {
+    NSHashTable *cleared = objc_getAssociatedObject(b, &kFillsKey);
+    for (UIView *v in cleared.allObjects) {
+        UIColor *color = objc_getAssociatedObject(v, &kFillKey);
+        if (color) v.backgroundColor = color;
+    }
+    [cleared removeAllObjects];
+}
+
+static UIView *PVBubbleCellOf(UIButton *bubble) {
+    UIView *cell = bubble.superview;
+    for (int i = 0; cell && i < 5; i++, cell = cell.superview) {
+        if (!PVIsBubbleCell(cell)) continue;
+        return [cell respondsToSelector:@selector(menuButton)] &&
+            ((id (*)(id, SEL))objc_msgSend)(cell, @selector(menuButton)) == bubble ? cell : nil;
+    }
+    return nil;
+}
+
+/// The glass as the bubble's own background: at the back, following its size.
+static PVGlassLook *PVAttachGlass(UIButton *b, UIView *cell) {
+    PVGlassLook *g = objc_getAssociatedObject(b, &kBubbleBackKey);
     BOOL out = CGRectGetMidX([b convertRect:b.bounds toView:cell]) > cell.bounds.size.width * 0.5;
     if (!g) {
         g = [[PVGlassLook alloc] initWithKind:out ? PVGlassOutgoing : PVGlassIncoming];
@@ -241,27 +289,102 @@ void PVGlassBubbleCell(UIView *cell) {
         objc_setAssociatedObject(b, &kBubbleBackKey, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     g.kind = out ? PVGlassOutgoing : PVGlassIncoming;
+    // The size can still be zero here; the glass grows with the button and is rounded on layout.
+    CGSize s = b.bounds.size;
     [UIView performWithoutAnimation:^{
         if (g.superview != b) PVInsertAtBack(b, g);
         else if (b.subviews.firstObject != g) [b sendSubviewToBack:g];
         g.frame = b.bounds;
         [g setRadius:MIN(18.0, s.height / 2)];
     }];
+    return g;
+}
+
+// A template card with no bubble behind it: glass inside the card itself, so
+// it can never end up over the card's words.
+static void PVGlassCard(UIView *cell) {
+    static char cardKey, cardFillsKey;
+    for (NSString *name in @[ @"_zinstantView", @"_containInstantView" ]) {
+        Ivar ivar = class_getInstanceVariable(cell.class, name.UTF8String);
+        const char *type = ivar ? ivar_getTypeEncoding(ivar) : NULL;
+        UIView *card = type && type[0] == '@' ? object_getIvar(cell, ivar) : nil;
+        if (![card isKindOfClass:UIView.class] || card.hidden || card.bounds.size.height < 30 ||
+            card.bounds.size.width < 120) continue;
+        NSHashTable *cleared = objc_getAssociatedObject(card, &cardFillsKey);
+        if (!cleared) {
+            cleared = [NSHashTable weakObjectsHashTable];
+            objc_setAssociatedObject(card, &cardFillsKey, cleared, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        PVClearFills(card, (UIButton *)card, cleared, 10);
+        PVGlassLook *g = objc_getAssociatedObject(card, &cardKey);
+        if (!g) {
+            g = [[PVGlassLook alloc] initWithKind:PVGlassIncoming];
+            g.tag = kPillTag + 1;
+            g.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            objc_setAssociatedObject(card, &cardKey, g, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        [UIView performWithoutAnimation:^{
+            if (g.superview != card) PVInsertAtBack(card, g);
+            g.frame = card.bounds;
+            [g setRadius:16];
+        }];
+        return;
+    }
+}
+
+void PVGlassBubbleCell(UIView *cell) {
+    if (![cell respondsToSelector:@selector(menuButton)]) return;
+    UIButton *b = ((id (*)(id, SEL))objc_msgSend)(cell, @selector(menuButton));
+    if (![b isKindOfClass:UIButton.class]) return;
+    PVGlassLook *g = objc_getAssociatedObject(b, &kBubbleBackKey);
+    BOOL want = PVGlassBubblesOn() && PVIsBubbleCell(cell);
+    // Outside ordinary messages the button is only known to sit behind the words
+    // when Zalo gave it a background picture.
+    Class message = NSClassFromString(@"ALMessageTableItemCell");
+    BOOL template = want && message && ![cell isKindOfClass:message];
+    if (template && !b.currentBackgroundImage && ![objc_getAssociatedObject(b, &kBubbleSavedKey) count]) {
+        want = NO;
+        PVGlassCard(cell);
+    }
+    if (!want) {
+        if (g) { [g removeFromSuperview]; objc_setAssociatedObject(b, &kBubbleBackKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        PVRestoreFills(b);
+        NSDictionary *saved = [objc_getAssociatedObject(b, &kBubbleSavedKey) copy];
+        if (saved.count) {
+            objc_setAssociatedObject(b, &kBubbleSavedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            for (NSNumber *st in saved) [b setBackgroundImage:saved[st] forState:st.unsignedIntegerValue];
+        }
+        return;
+    }
+    PVGlassSay();
+    PVAttachGlass(b, cell);
     // Only now, with the glass in place, take Zalo's bubble image off (the hook keeps it).
-    UIImage *cur = [b backgroundImageForState:UIControlStateNormal];
-    if (cur) [b setBackgroundImage:cur forState:UIControlStateNormal];
+    // In every state: an image set for another state before the glass existed stayed
+    // on top of it, so only its clear margin showed the glass.
+    UIControlState states[] = { UIControlStateNormal, UIControlStateHighlighted, UIControlStateSelected,
+        UIControlStateSelected | UIControlStateHighlighted, UIControlStateDisabled, b.state };
+    for (NSUInteger i = 0; i < sizeof states / sizeof *states; i++) {
+        UIImage *cur = [b backgroundImageForState:states[i]];
+        if (cur) [b setBackgroundImage:cur forState:states[i]];
+    }
+    NSHashTable *cleared = objc_getAssociatedObject(b, &kFillsKey);
+    if (!cleared) {
+        cleared = [NSHashTable weakObjectsHashTable];
+        objc_setAssociatedObject(b, &kFillsKey, cleared, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    // The cell, not just the bubble: a card's panel can be the bubble's sibling.
+    if (!b.hidden && b.alpha > .05 && b.bounds.size.height >= 24)
+        PVClearFills(cell, b, cleared, template ? 10 : 4);   // template cards nest deeply
+    if (b.currentBackgroundImage) {
+        static dispatch_once_t left;
+        dispatch_once(&left, ^{ PVLog(@"ui: bubble image left state=%lu", (unsigned long)b.state); });
+    }
 }
 
 void PVGlassBubble(UIButton *bubble) {
-    Class c = PVMsgCellClass();
-    if (!c || !PVGlassBubblesOn()) return;
-    UIView *cell = bubble.superview;
-    for (int i = 0; cell && i < 5; i++, cell = cell.superview) {
-        if (![cell isKindOfClass:c]) continue;
-        if ([cell respondsToSelector:@selector(menuButton)] &&
-            ((id (*)(id, SEL))objc_msgSend)(cell, @selector(menuButton)) == bubble) PVGlassBubbleCell(cell);
-        return;
-    }
+    if (!PVGlassBubblesOn()) return;
+    UIView *cell = PVBubbleCellOf(bubble);
+    if (cell) PVGlassBubbleCell(cell);
 }
 
 #pragma mark - Chat title bar
@@ -387,6 +510,7 @@ void PVGlassChatBar(UIViewController *vc) {
 static BOOL PVHasGlassInside(UIView *v, int depth) {
     if (depth > 2) return NO;
     for (UIView *s in v.subviews) {
+        if (s.tag == kPillTag) continue;
         if ([s isKindOfClass:UIVisualEffectView.class] && s.bounds.size.width >= v.bounds.size.width * 0.7) return YES;
         if (PVHasGlassInside(s, depth + 1)) return YES;
     }
@@ -446,19 +570,200 @@ static void PVCollect(UIView *v, UIWindow *w, CGFloat top, BOOL inGlass, NSMutab
     for (UIView *s in v.subviews) PVCollect(s, w, top, inGlass, out, depth + 1);
 }
 
+// A full screen photo or story viewer, or a page inside one.
+static BOOL PVIsViewer(UIViewController *vc) {
+    Class base = NSClassFromString(@"ZAbstractMediaViewerController");
+    for (; vc; vc = vc.parentViewController) {
+        NSString *name = NSStringFromClass(vc.class);
+        if ([name containsString:@"Picker"] || [name containsString:@"Editable"]) return NO;   // choosing, not viewing
+        if ((base && [vc isKindOfClass:base]) || [name containsString:@"MediaViewer"] || [name containsString:@"PhotoViewer"]) return YES;
+    }
+    return NO;
+}
+// Where the button's picture is drawn, in the button's own coordinates.
+static CGRect PVGlyphRect(UIControl *c) {
+    [c layoutIfNeeded];
+    UIImageView *image = [c isKindOfClass:UIButton.class] ? ((UIButton *)c).imageView : nil;
+    if (!image.image || image.hidden) {
+        image = nil;
+        for (UIView *s in c.subviews)
+            if ([s isKindOfClass:UIImageView.class] && !s.hidden && ((UIImageView *)s).image) { image = (id)s; break; }
+    }
+    CGRect r = image ? [c convertRect:image.bounds fromView:image] : c.bounds;
+    return CGRectIsEmpty(r) || r.size.width > 56 || r.size.height > 56 ? c.bounds : r;
+}
+
+// A lone button's disc lives inside the button, centred on the sign, so it moves,
+// fades and leaves with the button and cannot drift from it or stay behind.
+// A header that already is one long capsule takes no second layer of glass:
+// round discs and field capsules inside it looked stacked on one another.
+static NSHashTable<UIView *> *headerGlass;
+void PVGlassNoteHeader(UIView *pane) {
+    if (!headerGlass) headerGlass = NSHashTable.weakObjectsHashTable;
+    [headerGlass addObject:pane];
+}
+BOOL PVGlassCapsuleBehind(UIView *control) {
+    UIWindow *window = control.window;
+    if (!window) return NO;
+    CGRect rect = [control convertRect:control.bounds toView:window];
+    UIView *top = control;
+    for (int i = 0; top.superview && i < 6; i++) top = top.superview;
+    for (UIView *pane in headerGlass.allObjects)
+        if (!pane.hidden && pane.window == window && [pane isDescendantOfView:top] &&
+            CGRectContainsPoint(CGRectInset([pane convertRect:pane.bounds toView:window],-2,-6),
+                                CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect)))) return YES;
+    UIView *up = control.superview;
+    for (int i = 0; up && i < 6; i++, up = up.superview) {
+        NSMutableArray<UIView *> *near = [NSMutableArray arrayWithArray:up.subviews];
+        for (UIView *child in up.subviews)
+            if ([NSStringFromClass(child.class) containsString:@"NavigationBar"]) [near addObjectsFromArray:child.subviews];
+        for (UIView *v in near) {
+            if (v.hidden || v.alpha < .05 || ![NSStringFromClass(v.class) isEqualToString:@"PVPane"]) continue;
+            CGRect pane = [v convertRect:v.bounds toView:window];
+            if (pane.size.width >= window.bounds.size.width * .8 && pane.size.height >= 34 && pane.size.height <= 64 &&
+                CGRectContainsPoint(CGRectInset(pane, -4, -6), CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect)))) return YES;
+        }
+    }
+    return NO;
+}
+static char kViewerClearedKey, kViewerTimeKey, kDiscsKey;
+static void PVViewerDisc(UIView *b, BOOL on) {
+    PVGlassLook *p = objc_getAssociatedObject(b,&kCtrlPillKey);
+    CGFloat w = b.bounds.size.width, h = b.bounds.size.height;
+    if (!on || w < 22 || h < 22 || w > 190 || h > 64) {
+        if (p) { [p removeFromSuperview]; objc_setAssociatedObject(b,&kCtrlPillKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        UIColor *color = objc_getAssociatedObject(b,&kViewerClearedKey);
+        if (color) { b.backgroundColor = color; objc_setAssociatedObject(b,&kViewerClearedKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        return;
+    }
+    if (!p) {
+        p = [[PVGlassLook alloc] initWithKind:PVGlassPill];
+        p.tag = kPillTag;
+        objc_setAssociatedObject(b,&kCtrlPillKey,p,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGRect disc;
+    if (w <= 66) {
+        CGRect glyph = [b isKindOfClass:UIControl.class] ? PVGlyphRect((UIControl *)b) : b.bounds;
+        CGFloat side = 38;
+        if (b.clipsToBounds) side = MIN(side,MIN(w,h));
+        disc = CGRectMake(CGRectGetMidX(glyph)-side/2,CGRectGetMidY(glyph)-side/2,side,side);
+    } else {
+        CGFloat tall = MIN(38,h);
+        disc = CGRectMake(0,(h-tall)/2,w,tall);
+    }
+    // The button's own grey plate would hide the glass.
+    CGFloat red,green,blue,alpha;
+    if (!objc_getAssociatedObject(b,&kViewerClearedKey) && [b.backgroundColor getRed:&red green:&green blue:&blue alpha:&alpha] &&
+        alpha > .05 && MAX(red,MAX(green,blue)) - MIN(red,MIN(green,blue)) < .08) {
+        objc_setAssociatedObject(b,&kViewerClearedKey,b.backgroundColor,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        b.backgroundColor = UIColor.clearColor;
+    }
+    [UIView performWithoutAnimation:^{
+        p.layer.zPosition = -1;
+        if (p.superview != b) [b insertSubview:p atIndex:0];
+        if (!CGRectEqualToRect(p.frame,disc)) p.frame = disc;
+        [p setRadius:disc.size.height/2];
+    }];
+}
+CGRect PVGlassGlyphRect(UIControl *control) { return PVGlyphRect(control); }
+void PVGlassDropDiscs(UIView *v) {
+    for (UIView *child in v.subviews.copy) {
+        if (child.tag == kPillTag) {
+            if ([child.accessibilityIdentifier isEqualToString:@"PVChatHeaderGlass"]) { child.hidden = YES; continue; }
+            PVRestoreControls(child);
+            [child removeFromSuperview];
+            continue;
+        }
+        if (objc_getAssociatedObject(child,&kCtrlPillKey)) PVViewerDisc(child,NO);
+        PVGlassDropDiscs(child);
+    }
+}
+static void PVViewerNamed(id owner, BOOL on) {
+    static const char *const names[] = { "_closeHeaderButton", "_optionHeaderButton", "_closeButton", "_optionButton",
+        "_saveButton", "_shareButton", "_deleteButton", "_captureFrameButton", "_likeButton", "_commentButton",
+        "_shareBottomButton", "_heartReactionButton", "_rolfReactionButton", "_thumbUpReactionButton" };
+    for (unsigned i = 0; i < sizeof(names)/sizeof(*names); i++) {
+        Ivar ivar = class_getInstanceVariable(object_getClass(owner),names[i]);
+        const char *type = ivar ? ivar_getTypeEncoding(ivar) : NULL;
+        if (!type || type[0] != '@') continue;
+        id view = object_getIvar(owner,ivar);
+        if ([view isKindOfClass:UIView.class]) PVViewerDisc(view,on);
+    }
+}
+static void PVViewerWalk(UIView *v, UIWindow *w, BOOL on, int depth, int *budget) {
+    if (depth > 10 || --*budget < 0 || v.hidden || v.tag == kPillTag || [v isKindOfClass:UIScrollView.class]) return;
+    NSString *name = NSStringFromClass(v.class);
+    if ([name hasPrefix:@"UXSocialMedia"] && [name hasSuffix:@"BarView"]) PVViewerNamed(v,on);
+    if ([v isKindOfClass:UIControl.class]) {
+        if ([v isKindOfClass:UITextField.class] || [v isKindOfClass:UISwitch.class] ||
+            [v isKindOfClass:UISlider.class] || [v isKindOfClass:UISegmentedControl.class]) return;
+        CGRect r = [v convertRect:v.bounds toView:w];
+        BOOL edge = CGRectGetMinY(r) < MAX(20.0,w.safeAreaInsets.top)+64 || CGRectGetMaxY(r) > w.bounds.size.height-180;
+        // Faces are buttons too: leave round photos alone.
+        UIImage *icon = [v isKindOfClass:UIButton.class] ? ((UIButton *)v).currentImage : nil;
+        BOOL face = v.layer.cornerRadius >= MIN(r.size.width,r.size.height)*.42 && v.clipsToBounds && icon && !icon.isSymbolImage &&
+            icon.renderingMode != UIImageRenderingModeAlwaysTemplate && icon.size.width >= 28 && icon.size.height >= 28;
+        if (edge && !face) PVViewerDisc(v,on);
+        return;
+    }
+    for (UIView *child in v.subviews) PVViewerWalk(child,w,on,depth+1,budget);
+}
+static void PVGlassViewer(UIViewController *vc, BOOL later) {
+    UIWindow *w = vc.viewIfLoaded.window;
+    if (!w) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    NSNumber *last = objc_getAssociatedObject(vc,&kViewerTimeKey);
+    if (later || !last || now - last.doubleValue >= .1) {
+        objc_setAssociatedObject(vc,&kViewerTimeKey,@(now),OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        BOOL on = PVGlassHeaderOn();
+        int budget = 500;
+        PVViewerNamed(vc,on);
+        PVViewerWalk(vc.view,w,on,0,&budget);
+    }
+    if (later) return;
+    // The bottom row arrives after the photo does, without laying the screen out again.
+    static char kQueued;
+    if (objc_getAssociatedObject(vc,&kQueued)) return;
+    objc_setAssociatedObject(vc,&kQueued,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIViewController *weak = vc;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,600*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+        UIViewController *again = weak;
+        if (!again) return;
+        objc_setAssociatedObject(again,&kQueued,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        PVGlassViewer(again,YES);
+    });
+}
+
 static BOOL PVIsContainer(UIViewController *vc) {
     return [vc isKindOfClass:UINavigationController.class] || [vc isKindOfClass:UITabBarController.class] ||
            [vc isKindOfClass:UIPageViewController.class] || [vc isKindOfClass:UIAlertController.class] ||
            [vc isKindOfClass:UISplitViewController.class];
 }
 
+// A header disc whose button has left the bar (a search closed, a screen popped)
+// stayed behind, a second circle over the back button. No screen lays it out any
+// more, so every pass sweeps all of them.
+static NSHashTable<PVGlassLook *> *headerPills;
+void PVGlassPrune(void) {
+    for (PVGlassLook *p in headerPills.allObjects) {
+        if (!p.superview) continue;
+        BOOL alive = NO;
+        for (UIControl *c in [objc_getAssociatedObject(p,&kPillCtrlsKey) allObjects])
+            if (c.superview == p.superview && c.window && !c.hidden) { alive = YES; break; }
+        if (!alive) [p removeFromSuperview];
+    }
+}
+
 void PVGlassHeader(UIViewController *vc) {
     PVGlassChatBar(vc);
+    PVGlassPrune();
+    if (PVIsViewer(vc)) { PVGlassViewer(vc,NO); return; }
     NSMutableSet<PVGlassLook *> *pills = objc_getAssociatedObject(vc, &kPillsKey);
     // A chat has the one capsule, so no round pills on top of it.
     if (!PVGlassHeaderOn() || PVXHasSearchGlass(vc) || PVIsChat(vc)) {
         for (PVGlassLook *p in pills) { PVRestoreControls(p); [p removeFromSuperview]; }
         [pills removeAllObjects];
+        for (UIView *b in [objc_getAssociatedObject(vc,&kDiscsKey) allObjects]) PVViewerDisc(b,NO);
         return;
     }
     if (!vc.isViewLoaded || PVIsContainer(vc)) return;
@@ -511,6 +816,19 @@ void PVGlassHeader(UIViewController *vc) {
     NSMutableSet *used = [NSMutableSet set];
     for (NSArray<UIControl *> *g in groups) {
         UIControl *first = g.firstObject;
+        if (PVGlassCapsuleBehind(first)) {
+            for (UIControl *c in g) PVViewerDisc(c,NO);
+            PVGlassLook *old = objc_getAssociatedObject(first, &kCtrlPillKey);
+            if (old && [pills containsObject:old]) { PVRestoreControls(old); [old removeFromSuperview]; [pills removeObject:old]; }
+            continue;
+        }
+        if (g.count == 1) {
+            NSHashTable *discs = objc_getAssociatedObject(vc,&kDiscsKey);
+            if (!discs) { discs = NSHashTable.weakObjectsHashTable; objc_setAssociatedObject(vc,&kDiscsKey,discs,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+            [discs addObject:first];
+            PVViewerDisc(first,YES);
+            continue;
+        }
         UIView *sup = first.superview;
         CGRect u = first.frame;
         for (UIControl *c in g) u = CGRectUnion(u, c.frame);
@@ -532,6 +850,8 @@ void PVGlassHeader(UIViewController *vc) {
             p.tag = kPillTag;
             objc_setAssociatedObject(first, &kCtrlPillKey, p, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [pills addObject:p];
+            if (!headerPills) headerPills = NSHashTable.weakObjectsHashTable;
+            [headerPills addObject:p];
         }
         [used addObject:p];
         UIView *back = first;

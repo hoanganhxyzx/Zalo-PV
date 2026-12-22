@@ -4,7 +4,22 @@
 #import <objc/message.h>
 
 NSString *const PVComposerGlassKey = @"pvx.glass.composer";
-static char sessionKey;
+static char sessionKey, heldKey;
+@class PVComposerSession;
+static NSHashTable<PVComposerSession *> *sessions;
+
+static BOOL neutral(UIColor *color, UIView *view) {
+    CGFloat red,green,blue,alpha;
+    return color && [[color resolvedColorWithTraitCollection:view.traitCollection] getRed:&red green:&green blue:&blue alpha:&alpha] &&
+        alpha > .4 && MAX(red,MAX(green,blue)) - MIN(red,MIN(green,blue)) < .08;
+}
+// While the glass is up, Zalo's repaint of a cleared wrapper is refused. The
+// color it asked for is kept, to be handed back when the glass comes down.
+UIColor *PVComposerFilterColor(UIView *view, UIColor *color) {
+    if (!objc_getAssociatedObject(view,&heldKey) || !neutral(color,view)) return color;
+    objc_setAssociatedObject(view,&heldKey,color,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return UIColor.clearColor;
+}
 
 static BOOL component(UIView *view) {
     return [NSStringFromClass(view.class) containsString:@"KBChatInput"];
@@ -17,7 +32,7 @@ BOOL PVComposerOwnsSurface(UIView *view) {
     return NO;
 }
 static BOOL visible(UIView *v) {
-    return v.window && !v.hidden && v.alpha > .01 && v.userInteractionEnabled;
+    return v.window && !v.hidden && v.alpha > .01;
 }
 // Only search a visible chat's controls. Never walk message cells, text
 // storage, the system keyboard, or another window.
@@ -57,23 +72,35 @@ static UIView *fieldFor(UIViewController *chat) {
 @implementation PVComposerSession {
     __weak UIView *_field;
     UIVisualEffectView *_pane;
-    NSMapTable<UIView *,UIColor *> *_colors;
+    NSHashTable<UIView *> *_cleared;
     NSHashTable<UIView *> *_opaque;
-    BOOL _pending, _stopped;
+    BOOL _pending, _stopped, _clipped;
     NSUInteger _ticket;
 }
 - (void)restore {
-    for (UIView *v in _colors.keyEnumerator.allObjects) {
-        if ([v.backgroundColor isEqual:UIColor.clearColor]) {
-            v.backgroundColor = [_colors objectForKey:v];
+    for (UIView *v in _cleared.allObjects) {
+        UIColor *color = objc_getAssociatedObject(v,&heldKey);
+        objc_setAssociatedObject(v,&heldKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (color && [v.backgroundColor isEqual:UIColor.clearColor]) {
+            v.backgroundColor = color;
             if ([_opaque containsObject:v]) v.opaque = YES;
         }
     }
-    [_colors removeAllObjects];
+    [_cleared removeAllObjects];
     [_opaque removeAllObjects];
     [_pane removeFromSuperview];
     _pane = nil;
+    if (!_clipped) _field.clipsToBounds = NO;
     _field = nil;
+}
+// The glass follows the editor as the message grows, in the same animation.
+- (void)follow:(UIView *)field {
+    UIView *host = field.superview;
+    if (_stopped || field != _field || !_pane || !host || _pane.superview != host) return;
+    CGRect rect = [field convertRect:field.bounds toView:host];
+    if (CGRectIsEmpty(rect) || CGRectEqualToRect(_pane.frame,rect)) return;
+    _pane.frame = rect;
+    _pane.layer.cornerRadius = MIN(20, CGRectGetHeight(rect)*.5);
 }
 - (void)stop {
     _stopped = YES;
@@ -83,10 +110,9 @@ static UIView *fieldFor(UIViewController *chat) {
 - (void)dealloc { [self stop]; }
 - (void)clearNeutral:(UIView *)view {
     UIColor *color = view.backgroundColor;
-    CGFloat red,green,blue,alpha;
-    if (color && [[color resolvedColorWithTraitCollection:view.traitCollection] getRed:&red green:&green blue:&blue alpha:&alpha] &&
-        alpha > .4 && MAX(red,MAX(green,blue)) - MIN(red,MIN(green,blue)) < .08) {
-        [_colors setObject:color forKey:view];
+    if (neutral(color,view)) {
+        objc_setAssociatedObject(view,&heldKey,color,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [_cleared addObject:view];
         if (view.opaque) [_opaque addObject:view];
         view.backgroundColor = UIColor.clearColor;
         view.opaque = NO;
@@ -101,7 +127,12 @@ static UIView *fieldFor(UIViewController *chat) {
 }
 - (void)update {
     if (_stopped) return;
-    UIView *field = fieldFor(self.chat);
+    UIViewController *chat = self.chat;
+    UIView *field = fieldFor(chat);
+    // Leaving or half swiped back: the navigation stack has already moved on,
+    // so the search refuses, while the bar is still being drawn.
+    if (!field && _field.window && !_field.hidden &&
+        (chat.transitionCoordinator || chat.navigationController.topViewController != chat)) field = _field;
     UIView *host = field.superview;
     Class glass = NSClassFromString(@"UIGlassEffect");
     // System glass only (iOS 26+); older iOS keeps Zalo's own composer.
@@ -120,7 +151,8 @@ static UIView *fieldFor(UIViewController *chat) {
         _pane.layer.cornerCurve = kCACornerCurveContinuous;
         _pane.accessibilityIdentifier = @"PVComposerBackground";
         _field = field;
-        _colors = [NSMapTable weakToStrongObjectsMapTable];
+        _clipped = field.clipsToBounds;
+        _cleared = NSHashTable.weakObjectsHashTable;
         _opaque = NSHashTable.weakObjectsHashTable;
     }
     // A sibling, never a child of the growing editor. Keep its native
@@ -135,6 +167,8 @@ static UIView *fieldFor(UIViewController *chat) {
     CGFloat radius = MIN(20, CGRectGetHeight(rect)*.5);
     if (_pane.layer.cornerRadius != radius) _pane.layer.cornerRadius = radius;
     if (_pane.hidden) _pane.hidden = NO;
+    field.clipsToBounds = YES;   // long messages stay inside the frame
+    field.layer.cornerRadius = MIN(radius,16);
     [self clearEditor:field depth:4];
     // Two solid fills were still hiding the whole backdrop after the lens
     // was attached. Touch only those two wrappers, never keyboard contents.
@@ -176,7 +210,14 @@ static UIView *fieldFor(UIViewController *chat) {
         if (s && ticket == s->_ticket) [s schedule];
     });
 }
+- (void)typed:(NSNotification *)note {
+    UIView *text = note.object;
+    if (_field && [text isKindOfClass:UIView.class] && [text isDescendantOfView:_field]) [self changed:nil];
+}
 - (void)start {
+    if (!sessions) sessions = NSHashTable.weakObjectsHashTable;
+    [sessions addObject:self];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(typed:) name:UITextViewTextDidChangeNotification object:nil];
     for (NSString *name in @[UIKeyboardDidChangeFrameNotification,UIKeyboardDidHideNotification,
           UIApplicationDidBecomeActiveNotification,UIAccessibilityReduceTransparencyStatusDidChangeNotification])
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(changed:) name:name object:nil];
@@ -184,6 +225,9 @@ static UIView *fieldFor(UIViewController *chat) {
 }
 @end
 
+void PVComposerFieldResized(UIView *field) {
+    for (PVComposerSession *s in sessions.allObjects) [s follow:field];
+}
 void PVComposerShow(UIViewController *chat) {
     PVComposerSession *s = objc_getAssociatedObject(chat,&sessionKey);
     if (s) { [s schedule]; return; }
@@ -191,6 +235,12 @@ void PVComposerShow(UIViewController *chat) {
     s.chat = chat;
     objc_setAssociatedObject(chat,&sessionKey,s,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [s start];
+}
+// Before the first frame of the push, not after it has finished.
+void PVComposerPrepare(UIViewController *chat) {
+    PVComposerShow(chat);
+    PVComposerSession *s = objc_getAssociatedObject(chat,&sessionKey);
+    [UIView performWithoutAnimation:^{ [s update]; }];
 }
 void PVComposerLayout(UIViewController *chat) {
     [(PVComposerSession *)objc_getAssociatedObject(chat,&sessionKey) schedule];

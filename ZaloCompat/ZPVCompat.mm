@@ -347,6 +347,8 @@ static long long ZCGlobalID(id service) {
 }
 @end
 
+extern "C++" void ZPVInstallCloudProtection(void);
+
 #pragma mark - Install
 
 static BOOL zpvExchange(Class cls, SEL original, SEL replacement) {
@@ -403,6 +405,7 @@ __attribute__((constructor)) static void ZPVCompatInit(void) {
 		      [status[@"nseReceived"] unsignedLongValue],
 		      [status[@"nseCallbacks"] unsignedLongValue],
 		      [status[@"savedWithText"] unsignedLongValue]);
+		ZPVInstallCloudProtection();
 		if (!group) NSLog(@"[Zalo PV] this certificate grants no App Group: extensions cannot share Zalo's data");
 	}
 }

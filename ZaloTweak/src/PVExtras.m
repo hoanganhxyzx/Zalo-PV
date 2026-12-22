@@ -208,6 +208,15 @@ void PVXStart(void) {
 
 #pragma mark - Backup: what goes in
 
+/// The path of an enumerated item under the folder being walked. Cut by depth,
+/// not by the root's length: the enumerator can answer with /private/var/…
+/// for a root given as /var/….
+static NSString *PVXRel(NSURL *u, NSDirectoryEnumerator *en) {
+    NSArray<NSString *> *parts = u.pathComponents;
+    NSUInteger depth = MIN((NSUInteger)en.level, parts.count);
+    return [NSString pathWithComponents:[parts subarrayWithRange:NSMakeRange(parts.count - depth, depth)]];
+}
+
 static NSURL *PVXHome(void) { return [NSURL fileURLWithPath:NSHomeDirectory() isDirectory:YES]; }
 static NSURL *PVXGroup(void) {
     // The compat layer maps Zalo's group to the signer's; this is the real folder.
@@ -238,7 +247,7 @@ static NSArray<NSArray *> *PVXCollect(unsigned long long *total) {
         NSDirectoryEnumerator *en = [fm enumeratorAtURL:src includingPropertiesForKeys:@[ NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey, NSURLFileSizeKey ]
                                                 options:0 errorHandler:^BOOL(NSURL *u, NSError *e) { return YES; }];
         for (NSURL *u in en) {
-            NSString *rel = [u.path substringFromIndex:MIN(src.path.length + 1, u.path.length)];
+            NSString *rel = PVXRel(u, en);
             NSString *inZip = [prefix stringByAppendingPathComponent:rel];
             NSNumber *dir = nil, *isLink = nil, *size = nil;
             [u getResourceValue:&dir forKey:NSURLIsDirectoryKey error:nil];
@@ -433,25 +442,23 @@ static void PVXStartLongJob(NSString *title, PVXLongJob *job) {
     Class req = NSClassFromString(@"BGContinuedProcessingTaskRequest"), sched = NSClassFromString(@"BGTaskScheduler");
     if (req && sched) {
         static dispatch_once_t once;
-        dispatch_once(&once, ^{
-            gJobs = [NSMutableDictionary dictionary];
-            id s = [sched valueForKey:@"sharedScheduler"];
-            SEL reg = NSSelectorFromString(@"registerForTaskWithIdentifier:usingQueue:launchHandler:");
-            void (^handler)(id) = ^(id task) {
-                NSString *ident = [task valueForKey:@"identifier"];
-                PVXLongJob *j; @synchronized (gJobs) { j = gJobs[ident]; [gJobs removeObjectForKey:ident]; }
-                if (!j) { ((void (*)(id, SEL, BOOL))objc_msgSend)(task, NSSelectorFromString(@"setTaskCompletedWithSuccess:"), NO); return; }
-                PVXRunJob(j, task);
-            };
-            @try { ((BOOL (*)(id, SEL, id, id, id))objc_msgSend)(s, reg, [PVXTaskPrefix() stringByAppendingString:@"*"], nil, handler); }
-            @catch (NSException *e) { PVLog(@"backup: continued task unavailable"); }
-        });
+        dispatch_once(&once, ^{ gJobs = [NSMutableDictionary dictionary]; });
         NSString *ident = [PVXTaskPrefix() stringByAppendingString:NSUUID.UUID.UUIDString];
         @synchronized (gJobs) { gJobs[ident] = job; }
+        void (^handler)(id) = ^(id task) {
+            PVXLongJob *j; @synchronized (gJobs) { j = gJobs[ident]; [gJobs removeObjectForKey:ident]; }
+            if (!j) { ((void (*)(id, SEL, BOOL))objc_msgSend)(task, NSSelectorFromString(@"setTaskCompletedWithSuccess:"), NO); return; }
+            PVXRunJob(j, task);
+        };
+        BOOL registered = NO;
+        @try {
+            registered = ((BOOL (*)(id, SEL, id, id, id))objc_msgSend)([sched valueForKey:@"sharedScheduler"],
+                NSSelectorFromString(@"registerForTaskWithIdentifier:usingQueue:launchHandler:"), ident, nil, handler);
+        } @catch (NSException *e) { registered = NO; }
         id r = ((id (*)(id, SEL, id, id, id))objc_msgSend)([req alloc], NSSelectorFromString(@"initWithIdentifier:title:subtitle:"), ident, title, @"Đang bắt đầu…");
         NSError *err = nil;
         BOOL ok = NO;
-        @try { ok = r && ((BOOL (*)(id, SEL, id, NSError **))objc_msgSend)([sched valueForKey:@"sharedScheduler"], NSSelectorFromString(@"submitTaskRequest:error:"), r, &err); }
+        @try { ok = registered && r && ((BOOL (*)(id, SEL, id, NSError **))objc_msgSend)([sched valueForKey:@"sharedScheduler"], NSSelectorFromString(@"submitTaskRequest:error:"), r, &err); }
         @catch (NSException *e) { ok = NO; }
         if (ok) { PVLog(@"backup: continued task"); return; }
         @synchronized (gJobs) { [gJobs removeObjectForKey:ident]; }
@@ -514,11 +521,11 @@ static BOOL PVXUnzip(NSURL *zipURL, NSURL *dst, NSUInteger *countOut, NSString *
         unsigned long long totalIn = (unsigned long long)cdOff, doneIn = 0;
         uint8_t *in = malloc(256 * 1024), *outb = malloc(256 * 1024);
         for (uint64_t n = 0; n < entries && p + 46 <= cdSize; n++) {
+            if (U32(cd + p) != 0x02014b50 || p + 46 + U16(cd + p + 28) + U16(cd + p + 30) > cdSize) break;
+            @autoreleasepool {
             const uint8_t *h = cd + p;
-            if (U32(h) != 0x02014b50) break;
             uint16_t method = U16(h + 10), nameLen = U16(h + 28), extraLen = U16(h + 30), commentLen = U16(h + 32);
             uint64_t csize = U32(h + 20), usize = U32(h + 24), loff = U32(h + 42);
-            if (p + 46 + nameLen + extraLen > cdSize) break;
             NSString *name = [[NSString alloc] initWithBytes:h + 46 length:nameLen encoding:NSUTF8StringEncoding];
             const uint8_t *x = h + 46 + nameLen, *xe = x + extraLen;
             while (x + 4 <= xe) {               // zip64 sizes and offset, in that order, only for the fields that overflowed
@@ -577,6 +584,7 @@ static BOOL PVXUnzip(NSURL *zipURL, NSURL *dst, NSUInteger *countOut, NSString *
             if (stop && stop()) { [fm removeItemAtURL:t error:nil]; @throw [NSException exceptionWithName:@"zip" reason:@"Đã dừng khôi phục" userInfo:nil]; }
             if (!good || produced != usize) { [fm removeItemAtURL:t error:nil]; @throw [NSException exceptionWithName:@"zip" reason:@"Tệp sao lưu bị hỏng hoặc không đủ dung lượng" userInfo:nil]; }
             written++;
+            }
         }
         free(in); free(outb);
         if (countOut) *countOut = written;
@@ -610,14 +618,23 @@ void PVXApplyPendingRestore(void) {
     for (NSString *top in map) {
         NSURL *from = [stage URLByAppendingPathComponent:top];
         NSDirectoryEnumerator *en = [fm enumeratorAtURL:from includingPropertiesForKeys:@[ NSURLIsDirectoryKey ] options:0 errorHandler:nil];
+        NSMutableSet<NSString *> *staged = [NSMutableSet set];
         for (NSURL *u in en) {
             NSNumber *dir = nil; [u getResourceValue:&dir forKey:NSURLIsDirectoryKey error:nil];
-            if (dir.boolValue) continue;
-            NSString *rel = [u.path substringFromIndex:MIN(from.path.length + 1, u.path.length)];
-            NSURL *t = [map[top] URLByAppendingPathComponent:rel];
-            [fm createDirectoryAtURL:t.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-            [fm removeItemAtURL:t error:nil];
-            if ([fm moveItemAtURL:u toURL:t error:nil]) moved++;
+            if (!dir.boolValue) [staged addObject:PVXRel(u, en)];
+        }
+        for (NSString *rel in staged) {
+            @autoreleasepool {
+                if ([rel hasSuffix:@"-shm"]) continue;                  // SQLite rebuilds it
+                NSURL *t = [map[top] URLByAppendingPathComponent:rel];
+                [fm createDirectoryAtURL:t.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+                [fm removeItemAtURL:t error:nil];
+                // A leftover journal from the current database would be replayed onto the restored one.
+                for (NSString *tail in @[ @"-wal", @"-shm", @"-journal" ])
+                    if (![staged containsObject:[rel stringByAppendingString:tail]] || [tail isEqualToString:@"-shm"])
+                        [fm removeItemAtPath:[t.path stringByAppendingString:tail] error:nil];
+                if ([fm moveItemAtURL:[from URLByAppendingPathComponent:rel] toURL:t error:nil]) moved++;
+            }
         }
     }
     [fm removeItemAtURL:stage error:nil];

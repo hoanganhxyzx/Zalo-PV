@@ -49,6 +49,22 @@ FOUNDATION_EXPORT void PVXHeaderLayout(UIView *view);
 /// The colour Zalo itself last asked that header for.
 FOUNDATION_EXPORT UIColor *PVXHeaderWanted(UIView *view);
 FOUNDATION_EXPORT void PVXWallList(UIScrollView *sv);
+/// After a table lays out its rows and section headers: clears the letter bars.
+FOUNDATION_EXPORT void PVXLetterBars(UITableView *table);
+FOUNDATION_EXPORT void PVXSettingsSearch(UIViewController *vc, BOOL searching);
+FOUNDATION_EXPORT void PVXGlassChip(UIView *chip);
+FOUNDATION_EXPORT void PVXGlassFeed(UIView *footer);
+FOUNDATION_EXPORT void PVXGlassBadge(UIView *badge);
+FOUNDATION_EXPORT void PVXGlassPanel(UIView *panel);
+FOUNDATION_EXPORT void PVXGlassMenu(UIView *menu);
+FOUNDATION_EXPORT void PVXGlassDialog(UIView *dialog);
+FOUNDATION_EXPORT void PVXGlassLike(UIView *button);
+FOUNDATION_EXPORT void PVXGlassStrip(UIView *strip);
+FOUNDATION_EXPORT void PVXGlassPull(UIView *control);
+FOUNDATION_EXPORT void PVXGlassLikers(UIView *view);
+FOUNDATION_EXPORT void PVXGlassField(UIView *field);
+FOUNDATION_EXPORT void PVXLetterBar(UITableView *table, UIView *bar);
+FOUNDATION_EXPORT CGColorRef PVXFilterLayerColor(CALayer *layer, CGColorRef color);
 /// Direct cell/header transparency when wallpaper is active (ZaloLiquidGlass technique).
 FOUNDATION_EXPORT void PVXMakeCellTransparent(UIView *cell);
 FOUNDATION_EXPORT BOOL PVXShouldKeepCellClear(UIView *cell, UIColor *color);

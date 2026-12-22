@@ -63,6 +63,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
         else if ([body hasPrefix:@"app: active"]) event = @"app: active";
         else if ([body isEqualToString:@"ui: glass=system"] || [body isEqualToString:@"ui: glass=solid"]) event = body;
         else if ([body hasPrefix:@"ui: glass bubbles="]) event = body;
+        else if ([body hasPrefix:@"ui: letterbar h="] || [body hasPrefix:@"ui: bubble fill="] || [body hasPrefix:@"ui: bubble image left state="]) event = body;
         // Video, hitch and tab lines: numbers, class names and Zalo's own tab names.
         else if (body.length < 200 && [body rangeOfString:
                  @"^(video: file [0-9]{1,5}x[0-9]{1,5} [a-z0-9=. ]{1,80}"
@@ -77,7 +78,7 @@ static NSString *PVPublicDiagnostics(NSString *raw) {
                      @"ghost: on", @"backup: made", @"backup: staged", @"ui: app wallpaper on"] containsObject:body]) event = body;
         // Wallpaper placement: class names and counts only.
         else if ([body hasPrefix:@"ui: cover "] && body.length < 160 &&
-                 [body rangeOfString:@"^ui: cover (search|pushed|chat|screen|pinned|header|chatbar)=[A-Za-z0-9_.]{1,90}( [a-z]+=[0-9]{1,4}){0,4}$"
+                 [body rangeOfString:@"^ui: cover (search|pushed|chat|screen|pinned|header|chatbar|extra)=[A-Za-z0-9_.]{1,90}( [a-z]+=[0-9]{1,4}){0,4}$"
                              options:NSRegularExpressionSearch].location != NSNotFound) event = body;
         else if ([body isEqualToString:@"ui: mirror ready"]) event = body;
         // Voice from a file: steps, seconds and sizes only.
