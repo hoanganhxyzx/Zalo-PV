@@ -30,6 +30,7 @@
 #import "PVExtras.h"
 #import "PVInk.h"
 #import "PVHidden.h"
+#import "PVTranslate.h"
 #import "PVGlass.h"
 #import "PVVoice.h"
 #import "PVUtility.h"
@@ -595,6 +596,7 @@ static BOOL gPVCallConfirmed;
 %hook UI30HoverStickerSuggestionView
 - (void)layoutSubviews {
     %orig;
+    PVTranslateAvoid((UIView *)self);
     UIView *panel = (UIView *)self;
     PVXGlassPanel(panel);
     __weak UIView *weak = panel;   // pages and tabs arrive after the first layout
@@ -636,7 +638,43 @@ static BOOL gPVCallConfirmed;
 }
 %end
 
+// "Dịch" among the things to do with a held message.
+@interface ContextMenuView : UIView
+- (NSArray *)contextMenuArray;
+- (id)chatEntity;
+- (void)hideWithCompletion:(void (^)(void))done animation:(BOOL)animated;
+@end
+static BOOL gMenuOpening;
+%hook ContextMenuHelper
++ (id)parseToContextViewModels:(id)actions chat:(id)chat { id items = %orig; return gMenuOpening ? PVTranslateMenu(items, chat) : items; }
+%end
+%hook BaseChatTVC
+- (void)resetUIAfterSendMessage { %orig; PVTranslateSync(); }
+%end
+
 %hook ContextMenuView
+- (id)initWithActions:(id)actions hasReaction:(BOOL)reaction chatEntity:(id)chat {
+    gMenuOpening = YES;
+    id menu = %orig;
+    gMenuOpening = NO;
+    return menu;
+}
+- (void)updateActions:(id)actions {
+    gMenuOpening = YES;
+    %orig;
+    gMenuOpening = NO;
+}
+// Zalo works out single insertions from its own list of actions, which does not know ours.
+// Given the same action twice it gives up on that and reloads the lot, which is always right.
+- (void)_reloadMenuItemsWithViewModels:(id)items oldTypes:(id)old newTypes:(id)types animated:(BOOL)animated {
+    if (PVTranslateInMenu(items) || PVTranslateInMenu([self contextMenuArray])) old = types = @[ @0, @0 ];
+    %orig(items, old, types, animated);
+}
+- (void)contextMenuCollectionViewCell:(id)cell didTapItemType:(NSInteger)type {
+    if (type != PVTranslateMenuType) { %orig; return; }
+    id chat = [self chatEntity];
+    [self hideWithCompletion:^{ dispatch_async(dispatch_get_main_queue(), ^{ PVTranslateMessage(chat); }); } animation:YES];
+}
 - (void)layoutSubviews {
     %orig;
     UIView *dialog = (UIView *)self;
@@ -743,12 +781,13 @@ static BOOL gPVCallConfirmed;
 
 // Around the message field: its bar, the board under it and the answered message.
 %hook KBChatbarView
-- (void)setFrame:(CGRect)frame { %orig; [PVBookUI floatButtonMakeRoom]; }
-- (void)setCenter:(CGPoint)center { %orig; [PVBookUI floatButtonMakeRoom]; }
+- (void)setFrame:(CGRect)frame { %orig; [PVBookUI floatButtonMakeRoom]; PVTranslateSync(); }
+- (void)setCenter:(CGPoint)center { %orig; [PVBookUI floatButtonMakeRoom]; PVTranslateSync(); }
 - (void)layoutSubviews {
     %orig;
     PVXBarLines((UIView *)self);
     [PVBookUI floatButtonMakeRoom];
+    PVTranslateSync();
 }
 %end
 
@@ -1596,7 +1635,7 @@ static BOOL PVIsChatScreen(UIViewController *vc) {
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
     PVStyleCallLayout(self, YES);
-    if (PVIsChatScreen(self)) [PVBookUI detachFloatButtonFrom:self];
+    if (PVIsChatScreen(self)) { [PVBookUI detachFloatButtonFrom:self]; PVTranslateLeave(self); }
 }
 // Not on viewWillDisappear: the bar is still on screen for the whole swipe back.
 - (void)viewDidDisappear:(BOOL)animated {

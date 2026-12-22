@@ -12,6 +12,12 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.32
+
+- **Dịch tin nhận được:** giữ tin nhắn, chọn **Dịch**. Bản dịch hiện trong một tấm từ dưới lên, có nút Chép, Nghe và đổi ngôn ngữ (25 thứ tiếng).
+- **Dịch tin của mình trước khi gửi:** gõ xong bấm nút **Dịch sang…** ngay trên ô nhập, chữ trong ô đổi sang tiếng đã chọn. Bấm lần nữa để lấy lại câu gốc. Mỗi trò chuyện nhớ ngôn ngữ riêng.
+- **Máy dịch** chọn lần đầu dùng: Google (câu cần dịch được gửi tới Google) hoặc iPhone tự dịch (chữ không rời máy, iOS 18 trở lên). Đổi lại trong Zalỏ Business, mục Dịch tin nhắn.
+
 ## Bản 3.35.31
 
 - **Trò chuyện ẩn** có trang riêng trong Riêng tư, mở bằng Face ID hoặc mật mã iPhone. Trang này liệt kê người và nhóm đang ẩn, để mở trò chuyện hoặc bỏ ẩn.

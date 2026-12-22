@@ -10,6 +10,7 @@
 #import "PVTile.h"
 #import "PVMenu.h"
 #import "PVVoice.h"
+#import "PVTranslate.h"
 #import "PVStyle.h"
 #import "PVCallUI.h"
 #import "PVShare.h"
@@ -28,7 +29,7 @@
 #import "PVExtras.h"
 #import "PVUtility.h"
 
-NSString *PVVersion(void) { return @"3.35.31"; }
+NSString *PVVersion(void) { return @"3.35.32"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -649,6 +650,7 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
     [all addObject:[PVMenuSection title:@"Tin nhắn và cuộc gọi" style:PVMenuRows items:@[
         go(@"Tin đã bị thu hồi", @"tray.full.fill", PVToneOrange, PVCount(PVAntiRecall.shared.records.count, @"tin"), ^{ return [PVAntiRecall archiveController]; }),
         go(@"Cài đặt tự trả lời", @"arrowshape.turn.up.left.fill", PVToneBlue, nil, ^UIViewController *{ return [PVAutoReplyController new]; }),
+        go(@"Dịch tin nhắn", @"character.bubble.fill", PVToneTeal, nil, ^{ return PVTranslateController(); }),
         go(@"Bản ghi âm cuộc gọi", @"waveform", PVToneRed, nil, ^UIViewController *{ return [PVRecordsController new]; }),
         go(@"Tải ảnh, video, Story", @"arrow.down.circle.fill", PVToneGreen, PVCount(PVMedia.shared.recentVideos.count, @"video"), ^{ return [PVMedia videosController]; }),
     ] footer:nil]];
