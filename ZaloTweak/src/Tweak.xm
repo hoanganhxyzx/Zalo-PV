@@ -33,6 +33,7 @@
 #import "PVTranslate.h"
 #import "PVGlass.h"
 #import "PVVoice.h"
+#import "PVAccounts.h"
 #import "PVUtility.h"
 #import "PVMedia.h"
 #import "PVLog.h"
@@ -100,6 +101,11 @@ static BOOL PVHiddenCall(long long thread, BOOL group, BOOL pushed) {
 // at the top while it is open. The messages themselves arrive as before.
 %hook PNSFlowManager
 - (void)processChatLocalNotification:(NSArray *)chats withType:(unsigned long long)type isFromPushKit:(BOOL)push withInfo:(id)info decision:(id)decision {
+    if (PVMedia.shared.blockAds && [chats isKindOfClass:NSArray.class] && chats.count) {
+        NSMutableArray *wanted = [NSMutableArray array];
+        for (id chat in chats) if (!PVXPromoChat(chat)) [wanted addObject:chat];
+        if (wanted.count != chats.count) chats = wanted;
+    }
     if (PVXQuietHidden() && [chats isKindOfClass:NSArray.class] && chats.count) {
         NSMutableArray *shown = [NSMutableArray array];
         for (id chat in chats) if (!PVXHiddenChat(chat)) [shown addObject:chat];
@@ -1012,6 +1018,18 @@ static BOOL gMenuOpening;
 + (void)pressed:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
     [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+    // "Cá nhân" is the last tab: held there, the accounts.
+    UIView *bar = g.view;
+    NSUInteger shown = 0;
+    UIViewController *root = bar.window.rootViewController;
+    if ([root isKindOfClass:UITabBarController.class])
+        for (UITabBarItem *item in ((UITabBarController *)root).tabBar.items) if (item.title.length) shown++;
+    CGFloat part = bar.bounds.size.width/(shown >= 3 && shown <= 6 ? shown : 5);
+    if (bar.bounds.size.width > 200 && [g locationInView:bar].x > bar.bounds.size.width-part) {
+        PVAccountsWarm();
+        PVAccountsPresent(PVBizTop());
+        return;
+    }
     [PVCallUI openList];
 }
 @end
@@ -1173,6 +1191,35 @@ static id PVResolved(id value) {
 - (void)layoutSubviews {
     %orig;
     PVUMaskInboxCell((UIView *)self);
+    PVXRowLight((UIView *)self);
+}
+- (void)setSelected:(BOOL)on { %orig; PVXRowLight((UIView *)self); }
+- (void)setHighlighted:(BOOL)on { %orig; PVXRowLight((UIView *)self); }
+%end
+%hook InboxListItem
+- (void)setBackgroundColor:(UIColor *)color { %orig(PVXRowPaint((UIView *)self, color)); }
+%end
+%hook ReactionSummaryView
+- (void)updateLayoutWithReactionStringArray:(id)list {
+    %orig;
+    UIView *chip = (UIView *)self;
+    PVXGlassReactions(chip);
+    __weak UIView *weak = chip;   // it is shown, and grows, a moment after it is drawn
+    for (NSNumber *wait in @[ @0.0, @0.3, @0.9 ])
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(wait.doubleValue*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            if (weak) PVXGlassReactions(weak);
+        });
+}
+%end
+%hook EmoticonReactionView
+- (void)layoutSubviews { %orig; PVXGlassFaces((UIView *)self); }
+%end
+%hook ChatSeenView
+- (void)layoutSubviews { %orig; PVXGlassSeen((UIView *)self); }
+- (void)showSeenAvatarViewIfNeeded {
+    %orig;
+    __weak UIView *weak = (UIView *)self;   // Zalo has just painted the chip again
+    dispatch_async(dispatch_get_main_queue(),^{ if (weak) PVXGlassSeen(weak); });
 }
 %end
 
@@ -1366,7 +1413,25 @@ static id PVEmptyLike(id r) {
     return r;
 }
 
+// Media Box: the clips, the banner and the suggested accounts are never fetched or built.
+// Zalo's own builders answer nothing in these cases too, so the page simply has no such part.
+%hook MediaboxListDataService
+- (void)fetchVideoChannelData { if (!PVMedia.shared.blockAds) %orig; }
+- (void)fetchSuggestionOAData { if (!PVMedia.shared.blockAds) %orig; }
+- (void)fetchOAAdsMediaBox { if (!PVMedia.shared.blockAds) %orig; }
+- (id)buildVideoChannelSection { return PVMedia.shared.blockAds ? nil : %orig; }
+- (id)buildSuggestionData { return PVMedia.shared.blockAds ? nil : %orig; }
+%end
+%hook MediaBoxListViewModel
+- (BOOL)isWaitingForVideoChannel { return PVMedia.shared.blockAds ? NO : %orig; }
+%end
+%hook QuickActionProcessor
+- (id)getQuickActionMediaBoxWithViewType:(int)type { return PVMedia.shared.blockAds ? nil : %orig; }
+%end
+
 %hook InboxDataManager
+// Zalo asks this for every row, folder and unread count: the one place to leave a chat out.
+- (BOOL)isThreadNoShow:(id)entity { return %orig || PVXPromoThread(entity); }
 - (void)_pullInboxAdsFromServer { if (PVMedia.shared.blockAds) return; %orig; }
 - (void)pullRequestZinstantInboxAdsData { if (PVMedia.shared.blockAds) return; %orig; }
 - (void)handleAdsReceive:(id)ads { if (PVMedia.shared.blockAds) return; %orig; }
@@ -1565,7 +1630,25 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
     NSString *mine = PVXVoiceFile(chat);
     if (!mine) return %orig;
     PVLog(@"voice: upload path used");
+    PVXVoiceOnItsWay(chat, mine);
     return mine;
+}
+%end
+// Zalo's list of accounts is short by a setting of its own. Room for a few more.
+%hook FeatureManager
+- (long long)maxSwitchAccount { return MAX(%orig, 8); }
+%end
+%hook ZAUploadManager
+- (void)uploadFailWithModel:(id)model withInfo:(id)info {
+    NSString *path = [model respondsToSelector:NSSelectorFromString(@"localFilePath")] ? ((id (*)(id, SEL))objc_msgSend)(model, NSSelectorFromString(@"localFilePath")) : nil;
+    %orig;
+    if ([path isKindOfClass:NSString.class]) PVXVoiceRefused(path, info);
+}
+%end
+%hook ZAChatSendingManager
+- (void)__updateSendingStatusWithChat:(id)chat destList:(id)list success:(BOOL)success error:(id)error {
+    %orig;
+    PVXVoiceAnswered(chat, success, error);
 }
 %end
 

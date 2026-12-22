@@ -12,3 +12,9 @@
 
 /// The file behind a voice message made here, for Zalo's uploader; else nil.
 FOUNDATION_EXPORT NSString *PVXVoiceFile(id chat);
+/// Remembers which message a voice file belongs to while it is uploaded.
+FOUNDATION_EXPORT void PVXVoiceOnItsWay(id chat, NSString *path);
+/// Zalo gave up on an upload: logs why and tries once more with a lighter copy.
+FOUNDATION_EXPORT void PVXVoiceRefused(NSString *path, id info);
+/// The server's answer to a message made here.
+FOUNDATION_EXPORT void PVXVoiceAnswered(id chat, BOOL success, id error);

@@ -133,6 +133,46 @@ UIColor *PVInkWord(UIColor *color) {
     return (gDark ? level < .42 : level > .62) ? gFaint : gSoft;
 }
 
+static void inkRow(UIView *v, int depth, int *left) {
+    if (--*left < 0) return;
+    if ([v isKindOfClass:UILabel.class]) {
+        UILabel *label = (UILabel *)v;
+        UIColor *was = label.textColor, *want = PVInkWord(was);
+        if (want != was && ![want isEqual:was]) label.textColor = want;
+        else PVInkLabel(label);   // painted piece by piece
+        return;
+    }
+    if (depth < 6 && ![v isKindOfClass:UISwitch.class]) for (UIView *sub in v.subviews) if (!sub.hidden) inkRow(sub,depth+1,left);
+}
+// The second lines on a settings page ("Chưa liên kết"): some get their grey before the
+// wallpaper is known, or inside a styled text, and stayed too dark to read.
+void PVInkWords(UIView *row) {
+    if (!gInk || !row) return;
+    int left = 40;
+    inkRow(row,0,&left);
+}
+// The one label of a heading, in the colour picked for this wallpaper instead of blue.
+static void countParts(UIView *v, int depth, UILabel *__strong *label, int *parts) {
+    for (UIView *sub in v.subviews) {
+        if (sub.hidden || sub.alpha < .05 || sub.bounds.size.width < 4 || sub.bounds.size.height < 4 ||
+            [NSStringFromClass(sub.class) hasPrefix:@"PV"]) continue;
+        if ([sub isKindOfClass:UILabel.class]) {
+            if (((UILabel *)sub).text.length) { (*parts)++; *label = (UILabel *)sub; }
+        } else if ([sub isKindOfClass:UIControl.class] || ([sub isKindOfClass:UIImageView.class] && ((UIImageView *)sub).image)) *parts += 5;
+        else if (depth < 5) countParts(sub,depth+1,label,parts);
+    }
+}
+BOOL PVInkHeading(UIView *content) {
+    if (!gInk || content.bounds.size.height > 62) return NO;
+    UILabel *label = nil; int parts = 0;
+    countParts(content,0,&label,&parts);
+    if (parts != 1) return NO;
+    if ([label.textColor isEqual:gInk]) return YES;
+    if (toneOf([label.textColor resolvedColorWithTraitCollection:label.traitCollection],NULL) != 2) return NO;
+    label.textColor = gInk;
+    return YES;
+}
+
 // A sign in Zalo's blue or in grey, in the colour that suits the picture. Photos,
 // logos and signs in other colours are left alone.
 static CGImageRef inked(CGImageRef src) CF_RETURNS_RETAINED {
@@ -159,7 +199,10 @@ static CGImageRef inked(CGImageRef src) CF_RETURNS_RETAINED {
     BOOL isBlue = solid && coloured > .45*solid && blue > .92*coloured;
     double mid = plain ? grey/plain : 0;
     BOOL isGrey = solid && coloured < .04*solid && mid > .2 && mid < .78 && white < .1*solid;
-    if (clear > .15*n && solid > 12 && (isBlue || isGrey)) {
+    // The group sign beside a name is a blue plate with a white figure, nearly full.
+    BOOL plate = isBlue || (solid && blue > .4*solid && blue > .85*coloured && white > .08*solid);
+    if (plate && clear > .012*n && solid > 12 && n < 80*80) isBlue = YES; else if (!(clear > .15*n)) isBlue = isGrey = NO;
+    if (solid > 12 && (isBlue || isGrey)) {
         PVRGB ink = rgbOf(isBlue ? gInk : gSoft);
         float full = isBlue ? (float)(strength/coloured) : 1;
         // White on a blue plate would vanish on a light one.

@@ -15,6 +15,8 @@
 #import "PVInk.h"
 #import "PVMenu.h"
 #import "PVUtility.h"
+#import "PVMedia.h"
+#import "../../ZaloCompat/PVPromo.h"
 #import "PVBookUI.h"
 #import "PVLog.h"
 #import "PVGlass.h"
@@ -46,6 +48,24 @@ static NSUserDefaults *PVXD(void) { return NSUserDefaults.standardUserDefaults; 
 
 static NSString *const kNoHistory = @"pvx.nosearchhistory", *const kCalmLens = @"pvx.calmlens", *const kQuietHidden = @"pvx.hiddenquiet", *const kQuietCalls = @"pvx.hiddencalls";
 NSString *const PVXLensNote = @"PVXLensNote";
+static NSString *const kNoMediaBox = @"pvx.nomediabox";
+
+static NSString *nameFrom(id entity, SEL sel) {
+    id name = [entity respondsToSelector:sel] ? ((id (*)(id, SEL))objc_msgSend)(entity, sel) : nil;
+    return [name isKindOfClass:NSString.class] ? name : nil;
+}
+BOOL PVXPromoThread(id entity) {
+    if (!entity) return NO;
+    if (PVMedia.shared.blockAds && PVIsPromoTitle(nameFrom(entity, NSSelectorFromString(@"_displayname")))) return YES;
+    if (![NSUserDefaults.standardUserDefaults boolForKey:kNoMediaBox]) return NO;
+    // The same question Zalo asks before it puts an account into Media Box.
+    Class list = NSClassFromString(@"InboxDataManager");
+    SEL ask = NSSelectorFromString(@"isMessageVipGroupInboxEntity:onlyFindOnMem:");
+    return [list respondsToSelector:ask] && ((BOOL (*)(id, SEL, id, BOOL))objc_msgSend)(list, ask, entity, YES);
+}
+BOOL PVXPromoChat(id chat) {
+    return PVIsPromoTitle(nameFrom(chat, NSSelectorFromString(@"displayname")));
+}
 static BOOL noHistory;
 __attribute__((constructor)) static void PVXReadHistory(void) { noHistory = [NSUserDefaults.standardUserDefaults boolForKey:kNoHistory]; }
 BOOL PVXNoSearchHistory(void) { return noHistory; }
@@ -742,6 +762,7 @@ static PVMenuItem *PVXShade(BOOL chat) {
             PVXSwitch(@"Che màn hình khi đa nhiệm", @"rectangle.on.rectangle.slash", PVToneBlue, nil, kBlur),
             PVXSwitch(@"Che danh sách tin nhắn", @"text.redaction", PVToneBlue, @"Làm mờ ảnh, tên và nội dung", PVUKeyHideList),
             PVXSwitch(@"Hỏi lại trước khi gọi", @"phone.fill", PVToneGreen, nil, kCallConfirm),
+            PVXSwitch(@"Ẩn hẳn mục Media Box", @"shippingbox.fill", PVToneGreen, @"Mất cả tin của trang ngân hàng, cửa hàng nằm trong đó", kNoMediaBox),
         ] footer:nil],
         [PVMenuSection title:@"Tìm kiếm" style:PVMenuRows items:@[
             PVXSwitch(@"Không lưu lịch sử tìm kiếm", @"clock.arrow.circlepath", PVToneOrange, @"Ẩn cả những mục đã tìm trước đó", kNoHistory),

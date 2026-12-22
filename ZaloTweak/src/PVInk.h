@@ -21,3 +21,5 @@ FOUNDATION_EXPORT UIColor *PVInkOfLayer(CALayer *layer);
 FOUNDATION_EXPORT UIImage *PVInkWithoutPlate(UIImage *image);
 /// Greys inside the attributed label in this view (a row's second line).
 FOUNDATION_EXPORT void PVInkLabel(UIView *view);
+FOUNDATION_EXPORT void PVInkWords(UIView *row);
+FOUNDATION_EXPORT BOOL PVInkHeading(UIView *content);   // YES when the row is a heading; colours it

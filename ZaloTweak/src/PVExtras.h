@@ -69,6 +69,8 @@ FOUNDATION_EXPORT BOOL PVXQuietHiddenCalls(void);
 FOUNDATION_EXPORT BOOL PVXHiddenChat(id chatEntity);
 FOUNDATION_EXPORT BOOL PVXHiddenThread(long long threadId, BOOL group);
 /// The magnifier stays its normal colour when a hidden chat has new messages.
+FOUNDATION_EXPORT BOOL PVXPromoThread(id inboxEntity);   // a row of the chat list
+FOUNDATION_EXPORT BOOL PVXPromoChat(id chatEntity);      // a message about to be announced
 FOUNDATION_EXPORT BOOL PVXCalmLens(void);
 FOUNDATION_EXPORT NSString *const PVXLensNote;
 FOUNDATION_EXPORT void PVXGlassTail(UIView *tail);
@@ -96,6 +98,13 @@ FOUNDATION_EXPORT void PVXGlassMore(UIView *item);
 FOUNDATION_EXPORT void PVXBarLines(UIView *bar);
 /// Heart, share and reactions beside a message; the download disc of a file.
 FOUNDATION_EXPORT void PVXGlassChatButtons(UIView *cell);
+FOUNDATION_EXPORT void PVXGlassReactions(UIView *chip);
+FOUNDATION_EXPORT void PVXGlassSeen(UIView *view);
+FOUNDATION_EXPORT void PVXGlassFaces(UIView *view);
+FOUNDATION_EXPORT UIColor *PVXRowPaint(UIView *content, UIColor *color);
+FOUNDATION_EXPORT void PVXRowLight(UIView *cell);
+/// The chat that is sliding away in this navigation, or nil.
+FOUNDATION_EXPORT UIViewController *PVXChatLeaving(UINavigationController *nav);
 FOUNDATION_EXPORT void PVXGlassLike(UIView *button);
 FOUNDATION_EXPORT void PVXGlassStrip(UIView *strip);
 FOUNDATION_EXPORT void PVXGlassPull(UIView *control);

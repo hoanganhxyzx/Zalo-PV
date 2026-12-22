@@ -10,6 +10,7 @@
 #import "PVTile.h"
 #import "PVMenu.h"
 #import "PVVoice.h"
+#import "PVAccounts.h"
 #import "PVTranslate.h"
 #import "PVStyle.h"
 #import "PVCallUI.h"
@@ -29,7 +30,7 @@
 #import "PVExtras.h"
 #import "PVUtility.h"
 
-NSString *PVVersion(void) { return @"3.35.33"; }
+NSString *PVVersion(void) { return @"3.35.34"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -638,6 +639,12 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
         if (!PVChat.isGroup) [now addObject:go(cust ? @"Hồ sơ khách" : @"Lưu khách", cust ? @"person.text.rectangle.fill" : @"person.badge.plus", PVToneOrange, nil, ^{ return [PVBookUI controllerForCurrentChat]; })];
         [all addObject:[PVMenuSection title:[@"Đang chat: " stringByAppendingString:PVChat.displayName ?: @""] style:PVMenuShortcuts items:now footer:nil]];
     }
+    PVAccountsWarm();
+    NSUInteger signedIn = PVAccountCount();
+    PVMenuItem *change = [PVMenuItem row:@"Đổi tài khoản Zalo" symbol:@"person.2.circle.fill" tone:PVToneBlue
+        value:signedIn > 1 ? [NSString stringWithFormat:@"%lu tài khoản", (unsigned long)signedIn] : nil
+        tap:^(UIView *from) { PVAccountsPresent(weak); }];
+    [all addObject:[PVMenuSection title:nil style:PVMenuRows items:@[ change ] footer:nil]];
     [all addObject:[PVMenuSection title:@"Bật tắt nhanh" style:PVMenuTiles items:[self tiles] footer:nil]];
     [all addObject:[PVMenuSection title:@"Bán hàng" style:PVMenuShortcuts items:@[
         go(@"Sổ khách", @"person.2.fill", PVToneOrange, PVCount(PVBook.shared.customers.count, @"khách"), ^{ return [PVBookUI customersController]; }),
@@ -672,7 +679,7 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
         go(@"Nút mở nhanh", @"hand.tap.fill", PVToneOrange, nil, ^UIViewController *{ return [PVButtonsController new]; }),
         test, log,
         go(@"Giới thiệu", @"info", PVToneGray, PVVersion(), ^UIViewController *{ return [PVAboutController new]; }),
-    ] footer:@"Mở lại màn hình này: giữ lâu thanh tab."]];
+    ] footer:@"Mở lại màn hình này: giữ lâu thanh tab. Giữ ở tab Cá nhân thì ra bảng đổi tài khoản."]];
     return all;
 }
 - (void)exportLog:(UIView *)from {

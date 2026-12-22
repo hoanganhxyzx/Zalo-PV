@@ -6,6 +6,8 @@
 static inline BOOL PVIsPromoTitle(NSString *title) {
 	NSString *t = [title.lowercaseString stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 	if (t.length < 4 || t.length > 16) return NO;
+	// News and clips that Media Box pushes on its own.
+	if ([@[ @"zalo video", @"báo mới", @"bao moi", @"baomoi", @"zing mp3", @"zing news", @"znews" ] containsObject:t]) return YES;
 	unichar first = [t characterAtIndex:0];
 	BOOL zed = first == 'z' || first == 0x0225 || first == 0x0291 || first == 0x01B6;
 	if ([t hasPrefix:@"zalo "]) t = [t substringFromIndex:5];

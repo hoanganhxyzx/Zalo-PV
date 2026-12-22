@@ -12,6 +12,16 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.34
+
+- **Đổi tài khoản Zalo một chạm:** giữ lâu tab **Cá nhân**, hoặc dòng "Đổi tài khoản Zalo" trên cùng của Zalỏ Business. Bảng này dùng chức năng chuyển tài khoản có sẵn của Zalo, nên mỗi tài khoản đăng nhập một lần. Tin và cuộc gọi chỉ báo cho tài khoản đang dùng.
+- **Gửi giọng nói từ video, nhạc:** clip ngắn không còn mất hộp hỏi "Gửi". File tạo ra đúng chuẩn thu âm của Zalo (44,1 kHz, 64 kbps). Nếu máy chủ từ chối, Zalỏ tự gửi lại một lần bằng bản nhẹ hơn và ghi mã lỗi vào nhật ký.
+- **Chặn quảng cáo** thêm Media Box: dải "Báo Mới", video gợi ý, trang gợi ý, dòng Zalo Video và thông báo của chúng. Muốn bỏ luôn dòng Media Box: Riêng tư, "Ẩn hẳn mục Media Box".
+- **Vuốt từ chat về danh sách:** hình nền chat không còn đen, thanh trên giữ nguyên tới khi vuốt xong, hết vòng kính trống cạnh nút QR.
+- **Thả cảm xúc:** viên đếm tim giữ kính ngay, không phải vào lại chat. Bảng chọn cảm xúc, nút chuyển giọng nói thành chữ và "Đã nhận" cũng là kính.
+- **Danh sách chat:** số 5+, dấu @ là kính trong, dòng đang chạm sáng lên thay cho mảng xanh.
+- **Cài đặt:** tiêu đề nhóm đổi màu theo nền và bỏ viên kính thừa, dòng phụ dễ đọc hơn, thẻ tài khoản có kính. Trang Media Box có hình nền.
+
 ## Bản 3.35.33
 
 - **"Ai được xem bài đăng này?"** và các trang toàn màn hình mở kiểu trượt lên có hình nền và kính như các trang khác.
