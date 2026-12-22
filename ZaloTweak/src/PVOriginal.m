@@ -8,6 +8,10 @@
 #import <ImageIO/ImageIO.h>
 #import <objc/runtime.h>
 
+@protocol PVAlbumConfig <NSObject>
++ (BOOL)canSendOriginal;
+@end
+
 @protocol PVDocumentTarget <NSObject>
 - (void)didPickDocumentAtURLs:(NSArray<NSURL *> *)urls;
 @end
@@ -49,7 +53,7 @@ static NSURL *PVStoreOriginal(NSURL *source, NSString *suggested, NSURL *folder,
     NSString *ext = name.pathExtension;
     if (!ext.length || ![[UTType typeWithFilenameExtension:ext] isEqual:type]) ext = type.preferredFilenameExtension;
     if (!ext.length) return nil;
-    NSString *stem = name.stringByDeletingPathExtension;
+    NSString *stem = name.stringByDeletingPathExtension.precomposedStringWithCanonicalMapping;
     if (!stem.length || [stem hasPrefix:@"."] || [stem containsString:@":"] ||
         [stem rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound ||
         [stem lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 190) stem = @"Photo";
@@ -75,12 +79,20 @@ static NSURL *PVStoreOriginal(NSURL *source, NSString *suggested, NSURL *folder,
 @property(nonatomic,strong) NSMutableArray<NSURL *> *files;
 @property(nonatomic,copy) NSArray<PHPickerResult *> *results;
 @property(nonatomic,weak) UIAlertController *progress;
-@property(nonatomic) BOOL cancelled, currentCopy, handedOff;
+@property(nonatomic) BOOL cancelled, handedOff;
 @property(nonatomic,strong) NSProgress *load;
 @end
 
 static char ownerKey;
 @implementation PVOriginal
++ (BOOL)cloudAvailable {
+    Class<PVAlbumConfig> config = NSClassFromString(@"ZCFPickerConfig");
+    return [config respondsToSelector:@selector(canSendOriginal)] && [config canSendOriginal];
+}
++ (NSInteger)albumQuality {
+    // Never cache an entitlement across a change of account or plan.
+    return [self cloudAvailable] ? 2 : 1;
+}
 + (PHPickerConfiguration *)pickerConfiguration {
     PHPickerConfiguration *config = [[PHPickerConfiguration alloc] initWithPhotoLibrary:PHPhotoLibrary.sharedPhotoLibrary];
     config.filter = PHPickerFilter.imagesFilter;
@@ -173,17 +185,17 @@ static char ownerKey;
             return;
         }
     }
-    // With picker-only permission, use the current file without a UIImage
-    // round trip. Clearly distinguish it from the unedited camera master.
-    self.currentCopy = YES;
-    NSItemProvider *provider = result.itemProvider;
-    NSString *identifier = nil;
-    for (NSString *candidate in provider.registeredTypeIdentifiers) {
-        if ([[UTType typeWithIdentifier:candidate] conformsToType:UTTypeImage]) { identifier = candidate; break; }
-    }
-    if (!identifier || ![[UTType typeWithIdentifier:identifier] conformsToType:UTTypeImage]) { [self received:nil]; return; }
-    self.load = [provider loadFileRepresentationForTypeIdentifier:identifier completionHandler:^(NSURL *url,NSError *error) {
-        [self received:error ? nil : PVStoreOriginal(url,provider.suggestedName,self.folder,NO)];
+    // Never substitute a rendered copy or a preview for the camera master.
+    [self.progress dismissViewControllerAnimated:YES completion:^{
+        if (self.cancelled || ![self sameChat]) return;
+        UIAlertController *warning = [UIAlertController alertControllerWithTitle:@"Chưa gửi ảnh nào"
+            message:@"Không đọc được bản gốc của một ảnh. Kiểm tra quyền truy cập ảnh đã chọn trong Cài đặt hoặc chọn lại ảnh khác."
+            preferredStyle:UIAlertControllerStyleAlert];
+        [warning addAction:[UIAlertAction actionWithTitle:@"Đóng" style:UIAlertActionStyleCancel handler:nil]];
+        [warning addAction:[UIAlertAction actionWithTitle:@"Cài đặt" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [UIApplication.sharedApplication openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString] options:@{} completionHandler:nil];
+        }]];
+        [self.chat presentViewController:warning animated:YES completion:nil];
     }];
 }
 
@@ -208,8 +220,7 @@ static char ownerKey;
     BOOL direct = self.thread.length && [self.chat respondsToSelector:@selector(didPickDocumentAtURLs:)];
     NSString *title = direct ? [NSString stringWithFormat:@"Gửi %lu tệp ảnh đến %@?",(unsigned long)self.files.count,
         PVChat.displayName ?: @"cuộc trò chuyện này"] : @"Lưu ảnh vào Tệp";
-    NSString *note = self.currentCopy ? @"Có ảnh dùng bản hiện tại do iOS cung cấp. Ảnh khác có thể là bản trước chỉnh sửa." :
-        @"Dùng bản gốc trước khi cắt hoặc chỉnh sửa.";
+    NSString *note = @"Dùng bản gốc trước khi cắt hoặc chỉnh sửa.";
     NSString *message = [NSString stringWithFormat:@"%@ · %@\n%@\nẢnh có thể chứa vị trí chụp. Live Photo chỉ gửi phần ảnh tĩnh.%@",
         count, self.files.count == 1 ? self.files.firstObject.lastPathComponent : @"Không nén lại", note,
         direct ? @"" : @"\nChat này chưa hỗ trợ gửi trực tiếp. Sau khi lưu, chọn Gửi tệp trong Zalo."];

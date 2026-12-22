@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Synthetic images and a local document receiver. No account or network.
 #import "PVOriginal.m"
+static BOOL allowed;
+@interface ZCFPickerConfig : NSObject <PVAlbumConfig>
+@end
+@implementation ZCFPickerConfig
++ (BOOL)canSendOriginal { return allowed; }
+@end
 static __weak UIViewController *current;
 static NSString *thread;
 @implementation PVChat
@@ -24,6 +30,9 @@ static void result(NSString *text) {
 }
 #define CHECK(x) if (!(x)) { result([NSString stringWithFormat:@"FAIL %d: %s",__LINE__,#x]); return; }
 static void exercise(Receiver *chat) {
+    allowed = NO; CHECK([PVOriginal albumQuality] == 1);
+    allowed = YES; CHECK([PVOriginal albumQuality] == 2);
+    allowed = NO; CHECK([PVOriginal albumQuality] == 1);
     current = chat;
     thread = @"chat-A";
     UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(180,120)];
@@ -44,7 +53,9 @@ static void exercise(Receiver *chat) {
     NSURL *two = PVStoreOriginal(a,@"A.png",job.folder,NO);
     NSURL *three = PVStoreOriginal(b,@"../ảnh.jpg",job.folder,YES);
     CHECK(one && two && three && ![one isEqual:two]);
-    CHECK([three.lastPathComponent isEqual:@"ảnh.jpg"]);
+    CHECK([three.URLByDeletingLastPathComponent.path isEqual:job.folder.path]);
+    CHECK([three.lastPathComponent.stringByDeletingPathExtension.precomposedStringWithCanonicalMapping isEqual:@"ảnh"]);
+    CHECK([[UTType typeWithFilenameExtension:three.pathExtension] isEqual:UTTypeJPEG]);
     CHECK([[NSData dataWithContentsOfURL:one] isEqual:png]);
     CHECK([[NSData dataWithContentsOfURL:two] isEqual:png]);
     CHECK([[NSData dataWithContentsOfURL:three] isEqual:jpeg]);
@@ -69,7 +80,7 @@ static void exercise(Receiver *chat) {
     PHPickerConfiguration *config = [PVOriginal pickerConfiguration];
     CHECK(config.selectionLimit == 10);
     CHECK(config.preferredAssetRepresentationMode == PHPickerConfigurationAssetRepresentationModeCurrent);
-    result(@"PASS exact PNG/JPEG bytes, duplicate filenames, invalid images, target switch, cancellation, single handoff, picker");
+    result(@"PASS zCloud HD/original/HD, exact PNG/JPEG bytes, duplicate filenames, invalid images, target switch, cancellation, single handoff, picker");
 }
 @interface Fixture : UIResponder <UIApplicationDelegate>
 @property(nonatomic,strong) UIWindow *window;

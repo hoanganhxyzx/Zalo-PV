@@ -37,6 +37,7 @@
 #import "PVAccounts.h"
 #import "PVUtility.h"
 #import "PVMedia.h"
+#import "PVOriginal.h"
 #import "PVLog.h"
 #import "PVStyle.h"
 #import <AVFoundation/AVFoundation.h>
@@ -1560,12 +1561,7 @@ static id PVEmptyLike(id r) {
 // "Gốc" belongs to a paid zCloud plan and the server decides: asked for without one, the
 // photo came out worse than HD. Zalo's own answer (canSendOriginal) is followed.
 #define PV_ORIG (PVMedia.shared.sendOriginal)
-static long long PVBestQuality(void) {
-    Class c = NSClassFromString(@"ZCFPickerConfig");
-    SEL may = NSSelectorFromString(@"canSendOriginal");
-    return [c respondsToSelector:may] && ((BOOL (*)(id, SEL))objc_msgSend)(c, may) ? 2 : 1;
-}
-#define kPVQualityOriginal PVBestQuality()
+#define kPVQualityOriginal [PVOriginal albumQuality]
 
 %hook UXMediaPickerUnities
 + (long long)getSavedPickerQuality { return PV_ORIG ? kPVQualityOriginal : %orig; }

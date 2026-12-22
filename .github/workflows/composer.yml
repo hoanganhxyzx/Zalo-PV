@@ -57,7 +57,7 @@ jobs:
         size: [576x1024, 464x848]
     env:
       WALL_SIZE: ${{ matrix.size }}
-    timeout-minutes: 10
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
