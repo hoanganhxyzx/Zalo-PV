@@ -27,6 +27,7 @@ extern NSString *const PVRecorderDidChange; // posted on main when state or the 
 + (instancetype)shared;
 - (void)start;                       // installs taps and the call observer
 @property (nonatomic, readonly) BOOL recording;
+@property (nonatomic, readonly) BOOL heard;   // the call's sound has reached the recorder
 @property (nonatomic, readonly) NSDate *recordingSince;
 @property (nonatomic, readonly) NSString *currentName;
 - (void)noteCall:(NSUUID *)uuid name:(NSString *)name; // CallKit caller name

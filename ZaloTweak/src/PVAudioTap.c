@@ -34,6 +34,8 @@ typedef struct {
 static PVRing gRing[PVStreamCount];
 static _Atomic bool gActive = false;
 static _Atomic bool gSeenUnit = false;
+static _Atomic bool gWanted = false;
+void PVAudioTapWant(bool on) { atomic_store(&gWanted, on); }
 
 static void ringPush(PVRing *r, const int16_t *src, uint32_t n) {
     if (!r->data) return;
@@ -83,6 +85,10 @@ typedef struct {
     void *_Atomic origRefCon;
 } PVUnit;
 static PVUnit gUnits[PV_UNITS];
+// Stands in a slot while its unit is being disposed. A new unit can get the old one's
+// address straight away; it must find a slot of its own, and nobody may take this one
+// before the old callbacks are over.
+#define PV_LEAVING ((AudioUnit)(uintptr_t)1)
 static _Atomic int gUnitLock = 0; // only taken on non-real-time setup paths
 
 static PVUnit *unitFor(AudioUnit u, bool create) {
@@ -197,8 +203,9 @@ static OSStatus (*origAudioUnitSetProperty)(AudioUnit, AudioUnitPropertyID, Audi
 static OSStatus (*origAudioComponentInstanceDispose)(AudioComponentInstance);
 
 static OSStatus pvAudioComponentInstanceDispose(AudioComponentInstance unit) {
-    OSStatus st = origAudioComponentInstanceDispose(unit);
     PVUnit *u = unit ? unitFor(unit, false) : NULL;
+    if (u) atomic_store(&u->unit, PV_LEAVING);
+    OSStatus st = origAudioComponentInstanceDispose(unit);
     if (u) {
         atomic_store(&u->origRender, NULL);
         atomic_store(&u->unit, NULL);
@@ -232,7 +239,7 @@ static OSStatus pvRenderTrampoline(void *refCon, AudioUnitRenderActionFlags *fla
 
 static OSStatus pvAudioUnitSetProperty(AudioUnit unit, AudioUnitPropertyID prop, AudioUnitScope scope,
                                        AudioUnitElement elem, const void *data, UInt32 size) {
-    if (!unit || !data || !isVoiceProcessing(unit)) return origAudioUnitSetProperty(unit, prop, scope, elem, data, size);
+    if (!unit || !data || (!atomic_load(&gWanted) && !unitFor(unit, false)) || !isVoiceProcessing(unit)) return origAudioUnitSetProperty(unit, prop, scope, elem, data, size);
     atomic_store(&gSeenUnit, true);
     PVUnit *u = unitFor(unit, true);
     if (!u) return origAudioUnitSetProperty(unit, prop, scope, elem, data, size);

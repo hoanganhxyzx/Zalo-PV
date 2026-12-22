@@ -20,6 +20,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import "PVRecorder.h"
+#import "PVCallGuard.h"
 #import "PVCallUI.h"
 #import "PVAutoReply.h"
 #import "PVBook.h"
@@ -157,6 +158,7 @@ static BOOL PVHiddenCall(long long thread, BOOL group, BOOL pushed) {
         [self reportCallWithUUID:uuid endedAtDate:nil reason:CXCallEndedReasonDeclinedElsewhere];
         return;
     }
+    PVCallComing();
     [PVRecorder.shared noteCall:uuid name:PVNameFromUpdate(update)];
     %orig;
 }
@@ -1681,6 +1683,7 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
     for (CXAction *a in transaction.actions) {
         if (![a isKindOfClass:CXStartCallAction.class]) continue;
         CXStartCallAction *s = (CXStartCallAction *)a;
+        PVCallComing();
         [PVRecorder.shared noteCall:s.callUUID name:s.contactIdentifier.length ? s.contactIdentifier : s.handle.value];
     }
     %orig;
@@ -1688,6 +1691,7 @@ static void PVCloseWeb(UIViewController *vc, int tries) {
 - (void)requestTransactionWithAction:(CXAction *)action completion:(id)completion {
     if ([action isKindOfClass:CXStartCallAction.class]) {
         CXStartCallAction *s = (CXStartCallAction *)action;
+        PVCallComing();
         [PVRecorder.shared noteCall:s.callUUID name:s.contactIdentifier.length ? s.contactIdentifier : s.handle.value];
     }
     %orig;

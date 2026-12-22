@@ -14,6 +14,7 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CallKit/CallKit.h>
+#import "PVCallGuard.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <UserNotifications/UserNotifications.h>
@@ -53,7 +54,8 @@ static NSString *PVFold(NSString *s) {
 
 @implementation PVAutoReply {
     NSTimer *_watch;
-    AVAudioPlayer *_silence;
+    AVAudioPlayer *_silence;      // only on PVAudioQueue
+    _Atomic BOOL _wantSilence;
     CXCallObserver *_calls;
     NSMutableArray<NSString *> *_log;
     NSMutableSet<NSString *> *_pending;
@@ -429,7 +431,7 @@ static BOOL PVIsGenericPushBody(NSString *body) {
     // background; check again shortly after.
     for (NSNumber *d in @[ @1.5, @5, @15 ]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (self.keepAlive && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground && ![self inCall] && !self->_silence.isPlaying)
+            if (self.keepAlive && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground && ![self inCall])
                 [self startSilence];
         });
     }
@@ -438,8 +440,7 @@ static BOOL PVIsGenericPushBody(NSString *body) {
 - (void)interrupted:(NSNotification *)n {
     if ([n.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] != AVAudioSessionInterruptionTypeEnded) return;
     if (self.keepAlive && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground && ![self inCall]) {
-        [_silence stop];
-        [self startSilence];
+        [self startSilenceAgain:YES];
     }
 }
 
@@ -461,12 +462,24 @@ static BOOL PVIsGenericPushBody(NSString *body) {
 
 - (BOOL)inCall {
     for (CXCall *c in _calls.calls) if (!c.hasEnded) return YES;
-    return NO;
+    return PVCallNear();
 }
 - (void)callObserver:(CXCallObserver *)o callChanged:(CXCall *)call {
-    if (!call.hasEnded) [self stopSilence];
-    else if (self.keepAlive && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground && ![self inCall])
-        [self startSilence];
+    if (!call.hasEnded) { [self stopSilence]; return; }
+    if (!self.keepAlive || UIApplication.sharedApplication.applicationState != UIApplicationStateBackground) return;
+    // Zalo is still putting the call's audio away, and restarts it when the session changes
+    // under it: that could leave its call queue busy when the next call comes. Wait a little.
+    __block UIBackgroundTaskIdentifier task = [UIApplication.sharedApplication beginBackgroundTaskWithExpirationHandler:^{
+        [UIApplication.sharedApplication endBackgroundTask:task]; task = UIBackgroundTaskInvalid;
+    }];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (self.keepAlive && UIApplication.sharedApplication.applicationState == UIApplicationStateBackground && ![self inCall])
+            [self startSilence];
+        dispatch_async(PVAudioQueue(), ^{ dispatch_async(dispatch_get_main_queue(), ^{
+            if (task == UIBackgroundTaskInvalid) return;
+            [UIApplication.sharedApplication endBackgroundTask:task]; task = UIBackgroundTaskInvalid;
+        }); });
+    });
 }
 
 - (NSData *)silentWav {
@@ -482,23 +495,29 @@ static BOOL PVIsGenericPushBody(NSString *body) {
     return d;
 }
 
-- (void)startSilence {
-    if (_silence.isPlaying) return;
-    NSError *err = nil;
-    AVAudioSession *s = AVAudioSession.sharedInstance;
-    [s setCategory:AVAudioSessionCategoryPlayback withOptions:AVAudioSessionCategoryOptionMixWithOthers error:&err];
-    [s setActive:YES error:nil];
-    if (!_silence) _silence = [[AVAudioPlayer alloc] initWithData:[self silentWav] error:&err];
-    _silence.numberOfLoops = -1;
-    _silence.volume = 1;   // the sound itself is silence; at volume 0 iOS may not count it as playing
-    BOOL ok = [_silence play];
-    _holdsAudio = ok;
+- (void)startSilence { [self startSilenceAgain:NO]; }
+- (void)startSilenceAgain:(BOOL)again {
+    _wantSilence = YES;
+    dispatch_async(PVAudioQueue(), ^{
+        if (!self->_wantSilence) return;
+        if (again) [self->_silence stop];
+        if (self->_silence.isPlaying) return;
+        NSError *err = nil;
+        AVAudioSession *s = AVAudioSession.sharedInstance;
+        [s setCategory:AVAudioSessionCategoryPlayback withOptions:AVAudioSessionCategoryOptionMixWithOthers error:&err];
+        [s setActive:YES error:nil];
+        if (!self->_silence) self->_silence = [[AVAudioPlayer alloc] initWithData:[self silentWav] error:&err];
+        self->_silence.numberOfLoops = -1;
+        self->_silence.volume = 1;   // the sound itself is silence; at volume 0 iOS may not count it as playing
+        BOOL ok = [self->_silence play];
+        dispatch_async(dispatch_get_main_queue(), ^{ if (self->_wantSilence) self->_holdsAudio = ok; });
+        [self note:ok ? @"giữ Zalo chạy nền" : [NSString stringWithFormat:@"không giữ được nền: %@", err.localizedDescription ?: @"?"]];
+    });
     // Whatever stops it (a voice message, another app), start again before iOS freezes Zalo.
     if (!_watch) _watch = [NSTimer scheduledTimerWithTimeInterval:4 repeats:YES block:^(NSTimer *t) {
         if (UIApplication.sharedApplication.applicationState != UIApplicationStateBackground || !self.keepAlive) return;
-        if (![self inCall] && !self->_silence.isPlaying) [self startSilence];
+        if (![self inCall]) [self startSilence];
     }];
-    [self note:ok ? @"giữ Zalo chạy nền" : [NSString stringWithFormat:@"không giữ được nền: %@", err.localizedDescription ?: @"?"]];
 }
 
 - (void)forgetReplied { [NSUserDefaults.standardUserDefaults removeObjectForKey:kLastReplied]; }
@@ -506,9 +525,13 @@ static BOOL PVIsGenericPushBody(NSString *body) {
     _holdsAudio = NO;
     // During a call the watch goes on, to pick up after it; in the open app it is not needed.
     if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) { [_watch invalidate]; _watch = nil; }
-    if (!_silence.isPlaying) return;
-    [_silence stop];
-    [self note:@"thôi giữ nền"];
+    if (!_wantSilence) return;
+    _wantSilence = NO;
+    dispatch_async(PVAudioQueue(), ^{
+        if (self->_wantSilence || !self->_silence.isPlaying) return;
+        [self->_silence stop];
+        [self note:@"thôi giữ nền"];
+    });
 }
 
 #pragma mark - Replying

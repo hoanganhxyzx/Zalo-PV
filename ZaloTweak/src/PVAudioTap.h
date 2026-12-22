@@ -26,6 +26,9 @@ typedef enum { PVStreamMic = 0, PVStreamRemote = 1, PVStreamCount = 2 } PVStream
 /// Installs the AudioToolbox rebinds (PVRebind). Safe to call once at load.
 void PVAudioTapInstall(void);
 
+/// Whether calls are recorded. While off, a call's audio unit is left exactly as Zalo set it up.
+void PVAudioTapWant(bool on);
+
 /// Arms capture: rings reset, start times cleared, the notice beep queued.
 void PVAudioTapBegin(void);
 /// Stops capture. Samples already in the rings stay readable.

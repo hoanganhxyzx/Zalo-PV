@@ -12,6 +12,12 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.36
+
+- **Bấm nghe cuộc gọi đến bị đơ:** trong Zalo, nút nghe, nút tắt và cả lúc thoát ra màn hình chính đều đứng chờ một hàng đợi xử lý cuộc gọi, nên hàng đợi đó kẹt là không bấm được gì. Bản này gỡ những chỗ Zalỏ chen vào âm thanh đúng lúc nghe máy: nhạc chuông, nhạc chờ, chế độ giữ nền và ghi âm.
+- **Ghi âm cuộc gọi** chỉ mở file sau khi cuộc gọi đã có tiếng khoảng 2 giây. Đoạn đầu được giữ sẵn trong bộ nhớ nên bản ghi vẫn đủ từ câu đầu tiên. Tắt ghi âm thì Zalỏ không đụng vào âm thanh cuộc gọi.
+- Nếu cuộc gọi còn kẹt quá 4 giây, nhật ký ghi lại phần nào của máy đang chờ phần nào (không ghi tên, số hay nội dung).
+
 ## Bản 3.35.35
 
 - **Gửi giọng nói từ video, nhạc:** mỗi tin giữ dưới 290 KB. Nhật ký cho thấy các file trên khoảng 320 KB đều bị từ chối khi tải lên. Clip dài hơn một phút rưỡi được chia thành nhiều tin nối nhau, bảng hỏi trước khi gửi ghi rõ số tin.

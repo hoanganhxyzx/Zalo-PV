@@ -5,6 +5,7 @@
 #import "PVUtility.h"
 #endif
 #import "PVBookUI.h"
+#import "PVCallGuard.h"
 #if !TARGET_OS_SIMULATOR && !defined(PV_STYLE_DEMO)
 #import "PVLog.h"
 #endif
@@ -286,6 +287,7 @@ void PVStyleKnowProvider(CXProvider *provider) {
 }
 // The song, or the switch, changed after Zalo had registered.
 static void PVRegisterRing(void) {
+    if (PVCallNear()) return;   // not while iOS is using it; done again after the call
     for (CXProvider *provider in gProviders.allObjects) {
         CXProviderConfiguration *config = provider.configuration;
         if (config) provider.configuration = config;   // the hook dresses it
@@ -306,12 +308,14 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
 @property(nonatomic,strong) AVPlayerLooper *wallLooper;
 @property(nonatomic,strong) AVPlayerLayer *wallLayer;
 @property(nonatomic,strong) AVAudioPlayer *player, *cachedWait, *cachedRing;
-@property(nonatomic) NSUInteger generation, audition;
+@property(nonatomic) NSUInteger generation;
+@property(atomic) NSUInteger audition;
 @property(nonatomic) BOOL blocked;
 @property(nonatomic,weak) UIWindow *callWindow;
 @property(nonatomic,strong) UIImage *pendingPicture;
 @property(nonatomic) NSUInteger retries;
 @property(nonatomic) BOOL retryScheduled;
+// These four are only used on PVAudioQueue.
 @property(nonatomic) BOOL hasSession;
 @property(nonatomic,copy) AVAudioSessionCategory prevCategory;
 @property(nonatomic,copy) AVAudioSessionMode prevMode;
@@ -373,13 +377,19 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
 - (void)silence {
     BOOL preview = _player != nil && _phase == PVIdle;
     _audition++;
-    [_player stop]; _player = nil;
-    if (_hasSession && _phase == PVIdle) {
+    AVAudioPlayer *playing = _player;
+    _player = nil;
+    // Only a preview borrows the audio session, and only outside a call is it given back:
+    // switching it off under a call cuts that call's sound or freezes it.
+    if (playing) dispatch_async(PVAudioQueue(), ^{
+        [playing stop];
+        if (!self.hasSession) return;
+        self.hasSession = NO;
+        if (PVCallNear()) return;
         AVAudioSession *s = AVAudioSession.sharedInstance;
         [s setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
-        if (_prevCategory) [s setCategory:_prevCategory mode:_prevMode ?: AVAudioSessionModeDefault options:_prevOptions error:nil];
-        _hasSession = NO;
-    }
+        if (self.prevCategory) [s setCategory:self.prevCategory mode:self.prevMode ?: AVAudioSessionModeDefault options:self.prevOptions error:nil];
+    });
     if (preview) [NSNotificationCenter.defaultCenter postNotificationName:PVPreviewChanged object:self];
 }
 - (void)clear {
@@ -401,26 +411,23 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
         PVMakeReady(PVRingtone);
         PVMakeReady(PVWaiting);
         dispatch_async(dispatch_get_main_queue(), ^{ PVRegisterRing(); });
+        if (![NSUserDefaults.standardUserDefaults boolForKey:PVStyleActive]) return;
         AVAudioPlayer *w = PVAssetName(PVWaiting).length ? PVLoadPlayer(PVReadySound(PVWaiting) ?: PVPlayableAudioURL(PVWaiting) ?: PVLocalAsset(PVWaiting)) : nil;
         AVAudioPlayer *r = PVAssetName(PVRingtone).length ? PVLoadPlayer(PVReadySound(PVRingtone) ?: PVPlayableAudioURL(PVRingtone) ?: PVLocalAsset(PVRingtone)) : nil;
-        [w prepareToPlay];
-        [r prepareToPlay];
-        dispatch_async(dispatch_get_main_queue(), ^{
-            self.cachedWait = w;
-            self.cachedRing = r;
+        dispatch_async(PVAudioQueue(), ^{
+            // Preparing a player takes hold of the phone's audio: never around a call.
+            if (!PVCallNear()) { [w prepareToPlay]; [r prepareToPlay]; }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.cachedWait = w;
+                self.cachedRing = r;
+            });
         });
     });
 }
 - (void)applyHiFiRingbackSession {
     AVAudioSession *s = AVAudioSession.sharedInstance;
-    if (!self.hasSession) {
-        self.prevCategory = s.category;
-        self.prevMode = s.mode;
-        self.prevOptions = s.categoryOptions;
-        self.hasSession = YES;
-    }
-    // Exit narrowband VoiceChat mode (8kHz phone EQ) while ringing/waiting;
-    // restored immediately on connect/hangup so calls and recording work normally.
+    // Exit narrowband VoiceChat mode (8kHz phone EQ) while the other phone rings. Zalo
+    // sets up its own session again when the call connects; it is never undone from here.
     if ([s.category isEqualToString:AVAudioSessionCategoryPlayAndRecord]) {
         if (![s.mode isEqualToString:AVAudioSessionModeDefault]) {
             AVAudioSessionCategoryOptions opts = s.categoryOptions | AVAudioSessionCategoryOptionMixWithOthers;
@@ -448,31 +455,39 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
             if (preview) [PVBookUI toast:@"Không phát được âm thanh lúc này."];
             return;
         }
-        AVAudioSession *session = AVAudioSession.sharedInstance;
-        if (preview) {
-            if (!self.hasSession) {
-                self.prevCategory = session.category;
-                self.prevMode = session.mode;
-                self.prevOptions = session.categoryOptions;
-                self.hasSession = YES;
-            }
-            [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:nil];
-            [session setActive:YES error:nil];
-        } else {
-            [self applyHiFiRingbackSession];
-        }
-        player.currentTime = 0;
         player.volume = PVStyleSetting(PVStyleVolume, 0.8f, 1.0f);
         player.numberOfLoops = preview ? 0 : -1;
         player.delegate = self;
-        if (![player play]) {
-            if (preview) [PVBookUI toast:@"Không phát được âm thanh lúc này."];
-            return;
-        }
         self.player = player;
+        BOOL waiting = !preview && self.phase == PVOutgoing;
+        dispatch_async(PVAudioQueue(), ^{
+            if (token != self.audition) return;   // answered or hung up meanwhile
+            if (preview) {
+                AVAudioSession *session = AVAudioSession.sharedInstance;
+                if (!self.hasSession) {
+                    self.prevCategory = session.category;
+                    self.prevMode = session.mode;
+                    self.prevOptions = session.categoryOptions;
+                    self.hasSession = YES;
+                }
+                [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:0 error:nil];
+                [session setActive:YES error:nil];
+            } else if (waiting) {
+                [self applyHiFiRingbackSession];
+            }   // an incoming call: the session is iOS's to switch, the song just plays in it
+            if (token != self.audition) return;
+            player.currentTime = 0;
+            BOOL ok = [player play];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (token != self.audition) return;
 #if !TARGET_OS_SIMULATOR && !defined(PV_STYLE_DEMO)
-        if (!preview && gCallSeen > 0) PVLog(@"style: sound started after %d ms", (int)((CACurrentMediaTime() - gCallSeen) * 1000));
+                if (ok && !preview && gCallSeen > 0) PVLog(@"style: sound started after %d ms", (int)((CACurrentMediaTime() - gCallSeen) * 1000));
 #endif
+                if (ok) return;
+                [self silence];
+                if (preview) [PVBookUI toast:@"Không phát được âm thanh lúc này."];
+            });
+        });
         if (preview) [NSNotificationCenter.defaultCenter postNotificationName:PVPreviewChanged object:self];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(preview ? 30 : 90)*NSEC_PER_SEC),dispatch_get_main_queue(),^{
             if (token == self.audition) [self silence];
@@ -481,7 +496,6 @@ static NSString *const PVPreviewChanged = @"PVStylePreviewChanged";
     if (pre) { startWith(pre); return; }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
         AVAudioPlayer *player = PVLoadPlayer((preview ? nil : PVReadySound(asset)) ?: PVPlayableAudioURL(asset) ?: PVLocalAsset(asset));
-        [player prepareToPlay];
         dispatch_async(dispatch_get_main_queue(),^{ startWith(player); });
     });
 }
@@ -610,7 +624,14 @@ static void mountCallArt(UIImageView *wall, UIView *host) {
     PVAsset vidAsset = self.phase == PVConnected ? PVConnectedImage : PVRingingImage;
     NSURL *vidURL = PVLocalVideo(vidAsset);
     if (vidURL && [NSFileManager.defaultManager fileExistsAtPath:vidURL.path]) {
-        AVPlayerItem *item = [AVPlayerItem playerItemWithURL:vidURL];
+        // The picture alone: a player with a sound track, even muted, joins in the call's audio.
+        AVURLAsset *clip = [AVURLAsset URLAssetWithURL:vidURL options:nil];
+        AVAssetTrack *film = [clip tracksWithMediaType:AVMediaTypeVideo].firstObject;
+        AVMutableComposition *mute = [AVMutableComposition composition];
+        AVMutableCompositionTrack *reel = film ? [mute addMutableTrackWithMediaType:AVMediaTypeVideo preferredTrackID:kCMPersistentTrackID_Invalid] : nil;
+        BOOL cut = [reel insertTimeRange:film.timeRange ofTrack:film atTime:kCMTimeZero error:nil];
+        if (cut) reel.preferredTransform = film.preferredTransform;
+        AVPlayerItem *item = cut ? [AVPlayerItem playerItemWithAsset:mute] : [AVPlayerItem playerItemWithURL:vidURL];
         AVQueuePlayer *qp = [AVQueuePlayer new];
         qp.muted = YES; qp.actionAtItemEnd = AVPlayerActionAtItemEndNone;
         qp.preventsDisplaySleepDuringVideoPlayback = NO;
@@ -696,8 +717,8 @@ void PVStyleCallsChanged(CXCallObserver *calls, CXCall *changed) {
     engine.calls = calls;
     // stop drops what was prepared: get it ready again for the next call.
     if (changed.hasEnded && [engine.known containsObject:changed.UUID])
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{
-            if (engine.phase == PVIdle) [engine preloadAudio];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,7*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+            if (engine.phase == PVIdle && !PVCallNear()) [engine preloadAudio];
         });
     if (changed.hasEnded) [engine.known removeObject:changed.UUID];
     if (changed.hasEnded || changed.hasConnected || changed.isOnHold) [engine silence];
@@ -736,12 +757,13 @@ void PVStyleStart(void) { (void)PVStyleEngine.shared; }
 // new one goes on from the same spot instead of playing over it.
 float PVStyleTakeOver(AVAudioPlayer *next) {
     PVStyleEngine *e = PVStyleEngine.shared;
-    [e applyHiFiRingbackSession];
+    // An incoming song leaves the session alone: iOS is about to hand it to the call.
+    if (![next.url.lastPathComponent hasPrefix:@"ring"]) [e applyHiFiRingbackSession];
     if (e.phase == PVOutgoing) {
         // Dial tone, then ringback: the song goes on, it does not start over.
         AVAudioPlayer *playing = e.player.isPlaying ? e.player : gZaloWaiting;
         if (playing && playing != next && next.duration > 1) next.currentTime = fmod(playing.currentTime, next.duration);
-        if (e.player.isPlaying) [e silence];
+        if (e.player.isPlaying) dispatch_async(dispatch_get_main_queue(), ^{ [e silence]; });
     }
     gZaloWaiting = next;
     return PVStyleSetting(PVStyleVolume,0.8f,1.0f);

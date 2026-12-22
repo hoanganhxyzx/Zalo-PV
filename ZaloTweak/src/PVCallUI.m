@@ -30,7 +30,7 @@
 #import "PVExtras.h"
 #import "PVUtility.h"
 
-NSString *PVVersion(void) { return @"3.35.35"; }
+NSString *PVVersion(void) { return @"3.35.36"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -818,7 +818,7 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
 }
 
 - (void)refresh {
-    if (PVRecorder.shared.recording) [self showPill]; else [self hidePill];
+    if (PVRecorder.shared.heard) [self showPill]; else [self hidePill];
 }
 
 - (void)showPill {

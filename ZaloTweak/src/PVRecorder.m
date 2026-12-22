@@ -11,6 +11,7 @@
 #import "PVRecorder.h"
 #import "PVAudioTap.h"
 #import "PVLog.h"
+#import "PVCallGuard.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <CallKit/CallKit.h>
@@ -87,6 +88,9 @@ static double PVSeconds(uint64_t machDelta) {
     OSStatus st = ExtAudioFileCreateWithURL((__bridge CFURLRef)p.url, kAudioFileM4AType, &aac, NULL,
                                             kAudioFileFlags_EraseFile, &_file);
     if (st != noErr) { PVLog(@"stream %d: cannot create AAC part (%d) at %.0f Hz", (int)_stream, (int)st, rate); _file = NULL; return NO; }
+    // Apple's software encoder: the hardware one belongs to the audio system the call is using.
+    UInt32 maker = kAppleSoftwareAudioCodecManufacturer;
+    ExtAudioFileSetProperty(_file, kExtAudioFileProperty_CodecManufacturer, sizeof maker, &maker);
     AudioStreamBasicDescription pcm = {0};
     pcm.mFormatID = kAudioFormatLinearPCM;
     pcm.mFormatFlags = kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked;
@@ -164,13 +168,16 @@ static double PVSeconds(uint64_t machDelta) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [self tidyRecordings]; });
     }];
     _names = [NSMutableDictionary dictionary];
+    PVAudioTapWant([NSUserDefaults.standardUserDefaults boolForKey:PVRecKeyEnabled]);
     PVAudioTapInstall();
     _observer = [CXCallObserver new];
+    PVCallGuardStart(_observer);
     [_observer setDelegate:self queue:dispatch_get_main_queue()];
     PVLog(@"ready, auto-record %@", [NSUserDefaults.standardUserDefaults boolForKey:PVRecKeyEnabled] ? @"on" : @"off");
 }
 
 - (void)noteCall:(NSUUID *)uuid name:(NSString *)name {
+    PVAudioTapWant([NSUserDefaults.standardUserDefaults boolForKey:PVRecKeyEnabled]);   // before the call sets up its audio
     if (uuid) dispatch_async(dispatch_get_main_queue(),^{ PVStyleKnownCall(uuid,self->_observer); });
     if (!uuid || name.length == 0) return;
     dispatch_async(dispatch_get_main_queue(), ^{ self->_names[uuid] = name; });
@@ -180,6 +187,7 @@ static double PVSeconds(uint64_t machDelta) {
 - (NSString *)currentName { return _call ? (_names[_call] ?: @"Cuộc gọi Zalo") : nil; }
 
 - (void)callObserver:(CXCallObserver *)observer callChanged:(CXCall *)call {
+    PVCallListed();
     PVStyleCallsChanged(observer,call);
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     if (call.hasEnded) {
@@ -216,10 +224,23 @@ static double PVSeconds(uint64_t machDelta) {
     PVAudioTapBegin();
     PVStreamWriter *mic = _mic, *remote = _remote;
     dispatch_group_t writing = _writing;
+    NSUUID *uuid = _call;
     dispatch_group_enter(writing);
     _writer = [[NSThread alloc] initWithBlock:^{
+        // Setting up files and an encoder uses the same audio system the call is only just
+        // starting in. Wait until the call has been heard for a while; the rings hold what
+        // was said meanwhile, so the recording still begins with the first word.
+        BOOL settled = NO;
         while (!NSThread.currentThread.isCancelled) {
-            @autoreleasepool { [mic drain]; [remote drain]; }
+            if (!settled) {
+                uint64_t a = PVAudioTapStartTime(PVStreamMic), b = PVAudioTapStartTime(PVStreamRemote);
+                uint64_t first = a && b ? MIN(a, b) : MAX(a, b);
+                if (first && PVSeconds(mach_absolute_time() - first) > 2) {
+                    settled = YES;
+                    dispatch_async(dispatch_get_main_queue(), ^{ [self heardCall:uuid]; });
+                }
+            }
+            if (settled) @autoreleasepool { [mic drain]; [remote drain]; }
             [NSThread sleepForTimeInterval:0.1];
         }
         [mic close]; [remote close];
@@ -227,7 +248,12 @@ static double PVSeconds(uint64_t machDelta) {
     }];
     _writer.qualityOfService = NSQualityOfServiceUserInitiated;
     [_writer start];
-    PVLog(@"recording %@ call %@ (unit seen: %d)", _outgoing ? @"outgoing" : @"incoming", self.currentName, PVAudioTapSeenCallUnit());
+    PVLog(@"recording %@ call (unit seen: %d)", _outgoing ? @"outgoing" : @"incoming", PVAudioTapSeenCallUnit());
+}
+- (void)heardCall:(NSUUID *)uuid {
+    if (![_call isEqual:uuid]) return;
+    _heard = YES;
+    _recordingSince = [NSDate dateWithTimeIntervalSinceNow:-2];
     [NSNotificationCenter.defaultCenter postNotificationName:PVRecorderDidChange object:self];
 }
 
@@ -242,6 +268,7 @@ static double PVSeconds(uint64_t machDelta) {
     dispatch_group_t writing = _writing;
     PVAudioTapEnd();
     [_writer cancel];
+    _heard = NO;
     _call = nil; _writer = nil; _mic = _remote = nil; _recordingSince = nil;
     [NSNotificationCenter.defaultCenter postNotificationName:PVRecorderDidChange object:self];
 
