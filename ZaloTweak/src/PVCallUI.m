@@ -10,6 +10,7 @@
 #import "PVTile.h"
 #import "PVMenu.h"
 #import "PVVoice.h"
+#import "PVOriginal.h"
 #import "PVAccounts.h"
 #import "PVTranslate.h"
 #import "PVStyle.h"
@@ -30,7 +31,7 @@
 #import "PVExtras.h"
 #import "PVUtility.h"
 
-NSString *PVVersion(void) { return @"3.35.48"; }
+NSString *PVVersion(void) { return @"3.35.49"; }
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
 
@@ -630,6 +631,12 @@ static NSString *PVCount(NSUInteger n, NSString *unit) { return n ? [NSString st
             go(@"Gửi mẫu", @"text.bubble.fill", PVToneBlue, nil, ^{ return [PVBookUI templatesControllerPicking:YES]; }),
             go(@"Gửi sản phẩm", @"shippingbox.fill", PVToneTeal, nil, ^{ return [PVBizPlus catalogControllerPicking:YES]; }), nil];
         UIViewController *chat = PVChat.current;
+        if (chat) {
+            __weak UIViewController *target = chat;
+            [now insertObject:[PVMenuItem row:@"Gửi ảnh gốc" symbol:@"photo.on.rectangle.angled" tone:PVToneBlue value:@"dạng tệp" tap:^(UIView *from) {
+                [weak dismissViewControllerAnimated:YES completion:^{ if (target) [PVOriginal offerFrom:target]; }];
+            }] atIndex:0];
+        }
         if ([PVVoice canSendFrom:chat]) {
             __weak UIViewController *open = chat;
             [now insertObject:[PVMenuItem row:@"Gửi giọng nói" symbol:@"waveform" tone:PVTonePink value:@"video, nhạc" tap:^(UIView *from) {

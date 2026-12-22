@@ -12,6 +12,16 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.49
+
+Bản này gộp hai nhánh đang làm song song. Cần thay cả hai tệp `ZaloPV.dylib` và `ZaloPVCompat.dylib`.
+
+- Trong **Tải ảnh, video, Story → Ưu tiên Gốc · zCloud**, kiểm tra mức chất lượng tài khoản được dùng. Bật công tắc rồi gửi từ album của Zalo để ảnh hiện trong chat. Nếu Zalo chưa cấp quyền Gốc, album dùng HD.
+- Trong chat cá nhân hoặc nhóm, chạm nút cặp → **Gửi ảnh gốc**. Chọn tối đa 10 ảnh, xem lại tên người nhận và dung lượng rồi xác nhận **Gửi tệp**. Người nhận tải tệp để có ảnh không bị PV nén lại.
+- Khi có quyền đọc ảnh đã chọn, PV lấy bản gốc trước chỉnh sửa. Nếu iOS chỉ cấp bản hiện tại, PV dừng cả lượt gửi tệp. Tệp có thể chứa vị trí chụp. Live Photo chỉ lấy ảnh tĩnh.
+- Nếu màn hình chat không nhận tệp trực tiếp, chọn **Lưu vào Tệp** rồi dùng chức năng gửi tệp của Zalo. Quyền zCloud do Zalo quyết định.
+- **Chống thu hồi:** tin chỉ biết qua thông báo nay ghi rõ là ảnh, video hay tin thoại, kèm việc có giữ được tệp hay không.
+
 ## Bản 3.35.48
 
 Bản này có **hai tệp** cần thay cùng lúc: `ZaloPV.dylib` và `ZaloPVCompat.dylib` (tệp thứ hai chạy trong tiện ích thông báo).

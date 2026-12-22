@@ -38,6 +38,7 @@
 #import "PVAccounts.h"
 #import "PVUtility.h"
 #import "PVMedia.h"
+#import "PVOriginal.h"
 #import "PVLog.h"
 #import "PVStyle.h"
 #import <AVFoundation/AVFoundation.h>
@@ -271,6 +272,15 @@ static NSArray<NSURL *> *PVLocalCopies(NSArray<NSURL *> *urls) {
 %hook ZaloTableViewController
 - (void)didPickDocumentAtURLs:(NSArray *)urls {
     if (![urls isKindOfClass:NSArray.class] || !urls.count) { %orig; return; }
+    // An original-photo batch is already local and confirmed for this
+    // conversation. Dispatch it now rather than after a queue round trip.
+    NSURL *first = urls.firstObject;
+    if ([first isKindOfClass:NSURL.class] && first.isFileURL &&
+        [first.URLByDeletingLastPathComponent.URLByDeletingLastPathComponent.lastPathComponent isEqual:@"PVImport"] &&
+        [NSThread isMainThread] && PVChat.current == (UIViewController *)self) {
+        %orig;
+        return;
+    }
     PVLog(@"file: picked %lu", (unsigned long)urls.count);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSArray *local = PVLocalCopies(urls);
@@ -1556,12 +1566,7 @@ static id PVEmptyLike(id r) {
 // "Gốc" belongs to a paid zCloud plan and the server decides: asked for without one, the
 // photo came out worse than HD. Zalo's own answer (canSendOriginal) is followed.
 #define PV_ORIG (PVMedia.shared.sendOriginal)
-static long long PVBestQuality(void) {
-    Class c = NSClassFromString(@"ZCFPickerConfig");
-    SEL may = NSSelectorFromString(@"canSendOriginal");
-    return [c respondsToSelector:may] && ((BOOL (*)(id, SEL))objc_msgSend)(c, may) ? 2 : 1;
-}
-#define kPVQualityOriginal PVBestQuality()
+#define kPVQualityOriginal [PVOriginal albumQuality]
 
 %hook UXMediaPickerUnities
 + (long long)getSavedPickerQuality { return PV_ORIG ? kPVQualityOriginal : %orig; }

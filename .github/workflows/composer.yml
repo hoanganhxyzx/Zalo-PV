@@ -1,13 +1,13 @@
 name: Chat composer
 on:
   push:
-    branches: [fix/composer-334, fix/wall-video-335, fix/glass-wallpaper-335, main]
+    branches: [gop/3.35.49, feature/original-photos, fix/composer-334, fix/wall-video-335, fix/glass-wallpaper-335, main]
 permissions:
   contents: read
 jobs:
   iphone:
     if: "!startsWith(github.event.head_commit.message, 'Tests only')"
-    runs-on: macos-15
+    runs-on: ${{ github.ref_name == 'feature/original-photos' && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -59,14 +59,14 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   simulator:
-    runs-on: macos-15
+    runs-on: ${{ github.ref_name == 'feature/original-photos' && 'macos-15-intel' || 'macos-15' }}
     strategy:
       fail-fast: false
       matrix:
         size: [576x1024, 464x848]
     env:
       WALL_SIZE: ${{ matrix.size }}
-    timeout-minutes: 10
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:

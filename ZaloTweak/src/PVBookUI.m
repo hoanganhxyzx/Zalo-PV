@@ -19,6 +19,7 @@
 #import "PVCallUI.h"
 #import "PVShare.h"
 #import "PVVoice.h"
+#import "PVOriginal.h"
 #import "PVMenu.h"
 #import "PVBizPlus.h"
 #import <objc/runtime.h>
@@ -781,6 +782,8 @@ enum { SInfo, STags, SNote, SOrders, SAppts, SActions, SCount };
     NSMutableArray<PVMenuItem *> *items = [NSMutableArray array];
     UIViewController *chat = PVChat.current;
     __weak UIViewController *open = chat;
+    if (chat)
+        [items addObject:[PVMenuItem row:@"Gửi ảnh gốc" symbol:@"photo.on.rectangle.angled" tone:PVToneBlue value:@"dạng tệp" tap:^(UIView *from) { if (open) [PVOriginal offerFrom:open]; }]];
     if ([PVVoice canSendFrom:chat])
         [items addObject:[PVMenuItem row:@"Gửi giọng nói" symbol:@"waveform" tone:PVTonePink value:@"video, nhạc" tap:^(UIView *from) { if (open) [PVVoice offerFrom:open]; }]];
     [items addObject:[PVMenuItem row:@"Mẫu trả lời" symbol:@"text.bubble.fill" tone:PVToneBlue value:nil tap:^(UIView *from) {

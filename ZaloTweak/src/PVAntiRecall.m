@@ -11,6 +11,7 @@
 #import "PVAntiRecall.h"
 #import "PVUtility.h"
 #import "PVKeep.h"
+#import "../../ZaloCompat/PVPushMedia.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 #import "PVBook.h"
 #import "PVBookUI.h"
@@ -489,6 +490,9 @@ static BOOL PVNothingIn(NSDictionary *snap) { return !snap[@"media"] && PVIsPlac
         BOOL words = t.length && ![t hasPrefix:@"{"] && ![t hasPrefix:@"["] && ![t hasPrefix:@"http"];
         return words ? [NSString stringWithFormat:@"%@: %@", label, t] : label;
     }
+    // Known from its notice alone ("[Hình ảnh]"): say what it was, and that the file is not here.
+    NSString *noticed = [t hasPrefix:@"["] && t.length < 60 ? PVPushKind(t) : nil;
+    if (noticed) return [[PVKeep labelOf:@{ @"kind": noticed }] stringByAppendingString:@" (chỉ biết qua thông báo, không giữ được tệp)"];
     if ([t hasPrefix:@"{"] || [t hasPrefix:@"["]) {
         id j = [NSJSONSerialization JSONObjectWithData:[t dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
         if ([j isKindOfClass:NSDictionary.class]) {
