@@ -246,9 +246,10 @@ static void listenForHurt(void) {
 // A call that was over in Zalo stayed on the Dynamic Island: Zalo had closed its own screen
 // and iOS still listed it, by then as a "Messenger video" call. Two apps signed with one
 // certificate can go by one name for iOS's call service; the one that registers last owns
-// the calls of both, and what the other says about its own call is no longer heard. So Zalo
-// registers again, which makes it the owner, and then ends the call: first with the provider
-// it has, then with a new one, and last with the request iOS's own red button makes.
+// the calls of both, and what the other says about its own call is no longer heard. First
+// comes the request iOS's own red button makes, which leaves the owner as it is. Registering
+// anew with a new provider works too (3.35.55 did that), but then Messenger, still open
+// behind, got no more calls: only if the request did not help.
 // Looked at every second on the main thread while iOS lists a call.
 static BOOL gTalked;                             // main thread only, like the next ones
 static int gQuietFor, gWay;
@@ -265,17 +266,17 @@ static void closeForgotten(void) {
         gQuietFor = gWay = 0; closeTask(NO);
         return;
     }
-    if (gWay > 3) return;                        // all three tried
+    if (gWay > 2) return;                        // both tried
     BOOL screen = NO;                            // Zalo's call screen, also when made small
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
         if ([scene isKindOfClass:UIWindowScene.class])
             for (UIWindow *w in ((UIWindowScene *)scene).windows)
                 if (!w.hidden && [NSStringFromClass(w.class) isEqualToString:@"ZaloCallWindow"]) screen = YES;
     closeTask(YES);
-    if (++gQuietFor < (screen ? 8 : 2) + gWay * 2) return;
+    if (++gQuietFor < (screen ? 8 : 2) + gWay * 3) return;
     id flow = asked(NSClassFromString(@"CallKitFlowManager"), @"sharedCallKitFlowManager");
     SEL ours = NSSelectorFromString(@"_isZaloCallWithCXCall:"), end = NSSelectorFromString(@"_reportEndCallWithUUID:");
-    if (![flow respondsToSelector:ours] || ![flow respondsToSelector:end]) { gWay = 4; closeTask(NO); return; }
+    if (![flow respondsToSelector:ours] || ![flow respondsToSelector:end]) { gWay = 3; closeTask(NO); return; }
     NSMutableArray<NSUUID *> *left = [NSMutableArray array];
     BOOL other = NO;
     for (CXCall *c in gCalls.calls) {
@@ -288,10 +289,12 @@ static void closeForgotten(void) {
     void (^report)(void) = ^{ for (NSUUID *one in left) ((void (*)(id, SEL, id))objc_msgSend)(flow, end, one); };
     switch (++gWay) {
         case 1: {
-            CXProvider *now = asked(asked(flow, @"handler"), @"provider");
-            CXProviderConfiguration *same = [now isKindOfClass:CXProvider.class] ? now.configuration : nil;
-            if (same) now.configuration = same;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ if (!talking()) report(); });
+            static CXCallController *asker;
+            if (!asker) asker = [[CXCallController alloc] initWithQueue:dispatch_get_main_queue()];
+            for (NSUUID *one in left)
+                [asker requestTransaction:[[CXTransaction alloc] initWithAction:[[CXEndCallAction alloc] initWithCallUUID:one]] completion:^(NSError *error) {
+                    PVCallNote(@"asked the system to end it", error.code);
+                }];
             break;
         }
         case 2: {
@@ -302,15 +305,6 @@ static void closeForgotten(void) {
             [old invalidate];
             ((void (*)(id, SEL))objc_msgSend)(owner, anew);   // makes the provider and answers for it, as at launch
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (!talking()) report(); });
-            break;
-        }
-        case 3: {
-            static CXCallController *asker;
-            if (!asker) asker = [[CXCallController alloc] initWithQueue:dispatch_get_main_queue()];
-            for (NSUUID *one in left)
-                [asker requestTransaction:[[CXTransaction alloc] initWithAction:[[CXEndCallAction alloc] initWithCallUUID:one]] completion:^(NSError *error) {
-                    PVCallNote(@"asked the system to end it", error.code);
-                }];
             break;
         }
         default:

@@ -12,11 +12,14 @@
 
 Trên màn hình chính ứng dụng tên **Zalỏ**.
 
+## Bản 3.35.58
+
+- **Tắt cuộc Zalo xong thì Messenger đang mở phía sau không nhận được cuộc gọi:** do Zalỏ đăng ký lại phần cuộc gọi với iOS để tắt cuộc bị dính. Giờ Zalỏ yêu cầu iOS kết thúc như khi bấm nút đỏ, không giành phần của Messenger; chỉ đăng ký lại nếu cách đó không được.
+
 ## Bản 3.35.57
 
 - **Bản ghi hình bị trắng:** cách quay màn hình của iOS chỉ lấy cửa sổ chính của Zalo, không lấy cửa sổ cuộc gọi. Giờ ghi thẳng hình người bên kia, kèm hình của bạn ở góc; không còn bảng hỏi quyền ghi màn hình, và thu nhỏ cuộc gọi vẫn ghi tiếp.
 - **"Loa của bạn bị lỗi" sau khi có cuộc gọi Messenger chen vào:** Zalỏ chờ cuộc kia xong rồi bật lại tiếng, không dùng hết lượt thử giữa chừng.
-- Cuộc gọi dính trên Dynamic Island: đã xác nhận iOS nhả cuộc gọi sau khi Zalỏ đăng ký lại.
 
 ## Bản 3.35.56
 
